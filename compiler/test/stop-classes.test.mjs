@@ -58,3 +58,12 @@ test('a stop returned by next carries its class, and the report prints the verdi
     assert.match(buildReport(s.dir, run).text, /\*\*Verdict:\*\* WAITING-OWNER/);
   } finally { s.cleanup(); }
 });
+
+test('a run that timed out or ended with steps left and no recorded stop is not reported as done', () => {
+  const s = setup(plan);
+  try {
+    const base = { plan: 'docs/plans/p.md', steps: ['1'], startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), counters: {} };
+    assert.match(buildReport(s.dir, { ...base, endReason: 'timeout' }).text, /\*\*Verdict:\*\* WAITING-TIME/);
+    assert.match(buildReport(s.dir, base).text, /\*\*Verdict:\*\* CONTINUE/);
+  } finally { s.cleanup(); }
+});
