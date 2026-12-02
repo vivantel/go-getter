@@ -51,7 +51,7 @@ function withLock(main, fn) {
   try {
     return fn();
   } finally {
-    rmdirSync(lock, { recursive: false });
+    rmdirSync(lock);
   }
 }
 
