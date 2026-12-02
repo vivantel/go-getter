@@ -1,0 +1,110 @@
+# One flow for running a plan — plan
+
+**Status legend**: `[ ]` pending | `[~]` in progress | `[x]` done | `[!]` blocked | `[>]` moved to another plan. Update a step's marker in place as you work; re-reading this file alone must tell any session what remains. Step fields as in `docs/plans/archive/v0.2-agent-core-hardening.md` (decision 0069). `‖` marks steps that can run in parallel.
+
+**Goal**: one entry point (`plan next`), one skill (`run-plan`), five stop classes, human decisions settled once on a start sheet.
+
+Read first: the design `docs/plans/assets/single-run-flow-design.md` and the decision `draft-single-run-flow`. Every implementation step is a test that fails on the current code for the stated reason and passes after; never edit a test to pass. Issues are created with `go-getter plan issue` after a person approves each write (AGENTS.md), so no step carries an `Issue:` yet.
+
+## Phase 1 — Slice 1: the loop reads the right plan and speaks in classes
+
+### S0 Accept the decision — [x]
+Class: plan · Needs: none
+Do: the owner accepts `draft-single-run-flow` and the design note.
+Done-when: the decision's status is `active` with `accepted-by`.
+Result 2026-12-02 · accepted as written; phase boundary is the `## Phase N` heading; context count is a hook counter with a prose fallback.
+
+### S1 A run reads the plan from its own branch — [ ]
+Class: implement · Effort: medium · Needs: S0 · Check: `node --test compiler/test/plan-next-branch.test.mjs`
+Scope: `compiler/src/plan-stale.mjs`, `compiler/src/commands/plan.mjs`, `compiler/src/runs/next.mjs`, `compiler/test/plan-next-branch.test.mjs`
+Do: before `plan next` reads the plan in a run, fetch, merge `origin/<default>` into the current branch, then read the working copy. Refuse (exit 1, named cause) on a conflict, a dirty tree or a failed fetch. Today a behind branch only prints a warning (`staleWarning`) and `nextInRun` has no check.
+Done-when: with a checkout behind origin whose default marks step 1.1 done, the test fails before (1.1 listed ready) and passes after (1.1 not listed; the merge is in the branch); a conflicting plan edit, a dirty tree and an unreachable remote each refuse.
+
+### S2 Stop codes map to the five classes — [ ]
+Class: implement · Effort: low · Needs: S0 · Check: `node --test compiler/test/stop-classes.test.mjs`
+Scope: `compiler/src/runs/next.mjs`, `compiler/src/runs/report.mjs`, `compiler/test/stop-classes.test.mjs`
+Do: add one table code -> class (`owner`: human-needed, plan-unapproved, spend-cap; `time`: window, timeout; `blocked`: needs-open, red-attempts; `external`: external-red; `continue`: context, phase). Every stop carries `class`; the report prints the verdict from it. `repeated-denial` is removed from the stops (S7 queues it).
+Done-when: the test fails before (no `class` on a stop) and passes after: every code of the table yields its class, an unmapped code fails the test, and no code appears in two classes.
+
+## Phase 2 — Gates and the missing stop
+
+### S3 A gated step is not ready — [ ]
+Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/plan-gates.test.mjs`
+Scope: `compiler/src/plan.mjs`, `compiler/src/commands/plan.mjs`, `compiler/test/plan-gates.test.mjs`
+Do: accept a `Window:` field (ISO date) in the parser; `plan next` skips a step with `Human:` or `Owner: human` and returns an `owner` stop, and a step whose `Window` is in the future returns a `time` stop with the date. Today `nextSteps` lists them as ready.
+Done-when: the test fails before (all three listed ready) and passes after (owner stop for the first two, time stop with the date for the third; a past window is ready; an unknown field value is still a parse problem).
+
+### S4 External red has a stop, and CI watch has its exact form — [ ]
+Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/external-red.test.mjs`
+Scope: `compiler/src/runs/next.mjs`, `compiler/src/runs/record.mjs`, `compiler/src/commands/plan.mjs`, `compiler/test/external-red.test.mjs`
+Do: `plan attempt <id> --external "<cause>"` records a red check whose cause is outside the diff; `plan next` then returns `external-red` (class `external`) with the cause, counting no fix attempt. `plan next` output names `go-getter watch --until done -- <command>` for a CI wait.
+Done-when: the test fails before (an unknown flag; no stop) and passes after: an external record stops the run with the cause, two ordinary attempts still give `red-attempts`, and the watch form is printed.
+
+### S5 The run record decides autonomy — [ ]
+Class: implement · Effort: high · Needs: S1, S3, S4 · Check: `node --test compiler/test/plan-next-record.test.mjs`
+Scope: `compiler/src/commands/plan.mjs`, `compiler/src/commands/run.mjs`, `compiler/src/runs/next.mjs`, `compiler/test/plan-next-record.test.mjs`
+Do: `plan next` with no flag applies caps, grants and counted stops when a run record exists, and the manual listing otherwise. `--auto` and `run next` call the same function and print a deprecation notice.
+Done-when: the test fails before (plain `plan next` ignores the record's stops) and passes after: same plan, with and without a record, gives the stop or the listing; `--auto` output is unchanged apart from the notice.
+
+## Phase 3 — Decide once, ask once
+
+### S6 The queue and a generated State section — [ ]
+Class: implement · Effort: high · Needs: S5 · Check: `node --test compiler/test/run-queue-state.test.mjs`
+Scope: `compiler/src/runs/queue.mjs` (new), `compiler/src/runs/state.mjs` (new), `compiler/src/commands/plan.mjs`, `compiler/test/run-queue-state.test.mjs`
+Do: `plan queue add|list` records items `blocking`, `default` or `fyi` (id, question, options, recommendation, proceeds-meanwhile) in the run record; `plan state` writes the State section from the markers, the record and the issue state, leaving open gaps and the next step to the agent. A `default` item does not stop; a `blocking` one stops as `owner`.
+Done-when: the test fails before (no verbs) and passes after: the three classes behave as stated, items are deduplicated, and State regenerates identically from the same inputs.
+
+### S7 The start sheet and queued denials — [ ]
+Class: implement · Effort: high · Needs: S6 · Check: `node --test compiler/test/start-sheet.test.mjs`
+Scope: `compiler/src/plan-approval.mjs`, `compiler/src/runs/shapes.mjs`, `compiler/src/hook.mjs`, `compiler/src/commands/plan.mjs`, `compiler/test/start-sheet.test.mjs`
+Do: `plan approve` prints and records one sheet (plan hash, shapes, long-lead actions, defaults, caps, `delivery`, `empty-run`); approving it is the one act that starts a run. A shape the sheet did not list is denied, queued as an item and its steps skipped; a second denial of it no longer stops the run. The always-human set stays denied. Any actor may end a run.
+Done-when: the test fails before (separate `approve`, `--grant`, person-only `stop`; a repeated denial stops the run) and passes after: one approval starts the run, an unforeseen shape becomes a queue item and the run continues with other steps, the always-human set is still refused, and an agent's `plan stop` is allowed.
+
+### S8 Empty run and delivery answers — [ ]
+Class: implement · Effort: medium · Needs: S6 · Check: `node --test compiler/test/empty-run.test.mjs`
+Scope: `compiler/src/runs/report.mjs`, `compiler/src/ship.mjs`, `templates/` (pack answers), `compiler/test/empty-run.test.mjs`
+Do: add the answers `empty-run` (`none` default, `note-pr`) and `delivery` (`per-step`, `per-phase` default, `per-run`) with a recommended option each. A run with nothing to do reports only and commits a State note only onto a branch with an open PR; `ship` opens the PR at the unit the answer names.
+Done-when: the test fails before (an empty run opens a PR; no answers) and passes after for each value of both answers.
+
+### S9 A claimed slot is never taken — [ ]
+Class: implement · Effort: low · Needs: S0 · Check: `node --test compiler/test/worktree-claimed.test.mjs`
+Scope: `compiler/src/worktree.mjs`, `compiler/test/worktree-claimed.test.mjs`
+Do: `worktree new` for a branch whose worktree is dirty or has unpushed commits refuses and names the slot; the caller takes another slot or stops as `owner`. Needs the Node 26 fix of branch `fix/worktree-lock-rmdir` to run here.
+Done-when: the test fails before (the dirty worktree is returned as `existing`) and passes after (refusal naming the slot; a clean one is still reused).
+
+### S10 The termenbox parameters become project answers — [ ]
+Class: implement · Effort: medium · Needs: S8 · Check: `node --test compiler/test/run-parameters.test.mjs`
+Scope: `templates/` (pack questions), `compiler/src/runs/params.mjs` (new), `compiler/test/run-parameters.test.mjs`
+Do: answers for slot tool, landing, CI log read, Finish checks, disk floor, commit subject format, attribution and the ci-repo ask, each with one recommended option (guardrail `pack-questions-have-a-recommended-default`), read the way `run-grants` is.
+Done-when: the test fails before (unknown answers) and passes after: each answer is read with its default, and `go-getter-init` lists each with exactly one recommended option.
+
+## Phase 4 — Skill, notice, deletion
+
+### S11 The phase stop and the context stop — [ ]
+Class: implement · Effort: medium · Needs: S6 · Check: `node --test compiler/test/continue-stops.test.mjs`
+Scope: `compiler/src/runs/next.mjs`, `compiler/src/hook.mjs`, `compiler/src/runs/record.mjs`, `compiler/test/continue-stops.test.mjs`
+Do: `plan next` returns a `continue` stop (code `phase`) when the last step of a `## Phase N` heading is done and steps of a later phase remain; the pre-tool hook counts the parent's own tool calls in the run record, and `plan next` returns `continue` (code `context`) at 150 (a project answer). A change of area is never a reason.
+Done-when: the test fails before (neither code exists) and passes after: the phase stop fires once per boundary and not mid-phase, the counter ignores subagent calls and survives compaction, and the count is read from the record.
+
+### S12 Host checks on a real host — [ ]
+Class: explore · Needs: S7, S11 · Human: a person runs the checks on a real host
+Do: (1) grant a shape on the start sheet and observe whether the host's own permission classifier prompts again; (2) check that the hook payload lets the counter tell the parent's calls from a subagent's.
+Done-when: both results, per host, are a fact, and the decision is corrected where it claims otherwise.
+
+### S13 The `run-plan` skill — [ ]
+Class: implement · Effort: high · Needs: S6, S7, S8, S10 · Check: `node --test compiler/test/run-plan-skill.test.mjs`
+Scope: `skills/run-plan/`, `plugins/go-getter/skills/run-plan/`, `skills/autonomous-run/`, `docs/skills/working-a-change.md`, `compiler/test/run-plan-skill.test.mjs`
+Do: write `run-plan` (loop, stops, queue, State, delivery, 20-line report with the meter line) and `delegation.md` ported from termenbox's `delegate-to-subagents` in host-neutral wording; `autonomous-run` becomes a one-line pointer. Diff the termenbox skill against decisions 0156 and 0031 and the guardrails first and record what is already covered.
+Done-when: the test fails before (no skill) and passes after: the skill and `delegation.md` exist, name no host or host tool, contain each rule of the design's synthesis table, and the pointer resolves; `go-getter check neutral` passes.
+
+### S14 Deprecation release — [ ]
+Class: implement · Effort: low · Needs: S5, S13 · Human: the owner releases; releases, tags and publishing are a person's act
+Check: `node --test compiler/test/run-deprecation.test.mjs`
+Do: notices on `run`, `--auto` and the `autonomous-run` pointer; INSTALLING text; the changelog entry via `go-getter:changelog`.
+Done-when: the test fails before (no notice on `--auto`) and passes after; the release is cut by a person.
+
+### S15 Delete the old surfaces — [ ]
+Class: implement · Effort: low · Needs: S14 · Human: runs a release after S14
+Check: `node --test compiler/test/run-removed.test.mjs`
+Do: delete `commands/run.mjs`, the `--auto` spelling and the `autonomous-run` pointer, with their tests.
+Done-when: the test fails before (the commands exist) and passes after; `go-getter check` passes.
