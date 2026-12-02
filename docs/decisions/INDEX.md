@@ -33,8 +33,8 @@ id,title,tags,status
 0037-compaction-timing,"Context is compacted at task boundaries","practice-packs, harness, cost",active
 0038-agent-roster,"Work is delegated to planner, explorer, implementer, reviewer and tester agents","practice-packs, agent-roles, harness",active
 0039-reviewer-access,"The reviewer reports findings and changes nothing","practice-packs, agent-roles, harness",active
-0040-parallel-isolation,"Each parallel task runs in its own git worktree","practice-packs, agent-roles, harness",active
-0041-worktree-location,"Task worktrees live next to the repository","practice-packs, agent-roles, harness",active
+0040-parallel-isolation,"Each parallel task runs in its own git worktree","practice-packs, agent-roles, harness",superseded
+0041-worktree-location,"Task worktrees live next to the repository","practice-packs, agent-roles, harness",deprecated
 0043-human-escalation,"Agents hand over to a human when blocked, before irreversible or outward-facing actions, and on a guardrail denial","practice-packs, agent-roles, harness",active
 0044-handoff-contract,"Handoffs are a brief in, then a result and evidence out","practice-packs, agent-roles, harness",active
 0045-restricted-paths,"Restricted data lives at a declared list of paths","practice-packs, governance, security",active
@@ -189,6 +189,18 @@ id,title,tags,status
 0212-vendor-the-core-by-pin,"Vendor the core at a kms release tag, checked by check core-pin and updated by core update","knowledge-base, vendoring, packaging",active
 0213-skill-moves-from-kms,"go-getter keeps roadmap, refactor-plan, brainstorm, clarify and changelog unchanged; kms deprecates its copies","knowledge-base, packaging",active
 0214-core-skill-evals-live-in-kms,"Core skill evals stay in kms; go-getter runs the conformance fixtures and its own harness evals","eval, knowledge-base",active
+0215-parallel-isolation,"Parallel tasks run in slots of a worktree pool","practice-packs, agent-roles, harness",active
+0216-pool-size,"The pool holds 10 slots","practice-packs, agent-roles, harness",active
+0217-pool-warm,"The pool keeps 2 free slots warm","practice-packs, agent-roles, harness",active
+0218-pool-warm-command,"The pool warms a slot with `none`","practice-packs, agent-roles, harness",active
+0219-pool-base,"Pool slots start from `master`","practice-packs, agent-roles, harness",active
+0220-pool-claim-grace,"A claim is safe from reaping for 600 seconds","practice-packs, agent-roles, harness",active
+0221-pool-session-ttl,"A session claim lapses after 43200 seconds","practice-packs, agent-roles, harness",active
+0222-pool-scratch,"Untracked files matching `none` do not make a slot unclean","practice-packs, agent-roles, harness",active
+0223-pool-branch-pattern,"Pool branches match `^(feat|fix|docs|chore|ci|test|refactor|perf|build|style|revert)/[a-z0-9][a-z0-9._-]*$`","practice-packs, agent-roles, harness",active
+0224-pool-only,"The main checkout is on for edits under the pool","practice-packs, agent-roles, harness",active
+0225-free-pushed-slot,"A slot whose branch is pushed with an open pull request is freed after 24 hours","harness",active
+0226-block-is-never-a-dead-end,"A block or a prompt names a fix an agent can run; auto-resolve runs only reversible fixes and never weakens a deny","harness, coordination, guardrail",active
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-h14-one-intent-reader-resolves-approvals-against-the-last-proposal,"One small-model reader turns what the user typed into release, grant, revoke or approve, and resolves ""go ahead"" against the agent's last proposal","hooks, enforcement, security",draft
@@ -197,3 +209,7 @@ draft-plan-autonomy,"Autonomy is a property of an approved plan, started and sto
 draft-release-request-survives-merges,"A release request is bound to the version it asks for, not to the default branch head","hooks, enforcement, security",draft
 draft-single-run-flow,"A plan is run by one loop, plan next; autonomy is the run record and the human decisions are settled once, in advance, on a start sheet","coordination, hooks, enforcement",active
 draft-verbs-the-verb-system-is-nouns-actions-and-recipes,"The verb system is a closed set of nouns, atomic noun-action verbs, and recipes that compose them","architecture, compiler, enforcement",draft
+draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess","practice-packs, harness, guardrail, coordination",active
+draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active
+draft-wp-pool-state-lives-in-the-main-checkouts-go-getter-dir,"Pool state lives per repository in `<main checkout>/.go-getter/pool/`, git-ignored and shared by every slot","practice-packs, harness, coordination",active
+draft-wp-release-returns-the-slot-and-never-deletes-the-branch,"Releasing a pool slot returns the slot and leaves the branch; only reap deletes a branch it proved merged","practice-packs, harness, coordination",active
