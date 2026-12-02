@@ -20,13 +20,15 @@ Scope: `compiler/src/plan-stale.mjs`, `compiler/src/commands/run.mjs`, `compiler
 Do: before `plan next` reads the plan in a run, fetch, merge `origin/<default>` into the current branch, then read the working copy. Refuse (exit 1, named cause) on a conflict, a dirty tree or a failed fetch. Today a behind branch only prints a warning (`staleWarning`) and `nextInRun` has no check.
 Done-when: with a checkout behind origin whose default marks step 1.1 done, the test fails before (1.1 listed ready) and passes after (1.1 not listed; the merge is in the branch); a conflicting plan edit, a dirty tree and an unreachable remote each refuse.
 
-### S2 Stop codes map to the five classes — [ ]
+### S2 Stop codes map to the five classes — [x]
 Class: implement · Effort: low · Needs: S0 · Check: `node --test compiler/test/stop-classes.test.mjs`
 Scope: `compiler/src/runs/next.mjs`, `compiler/src/runs/report.mjs`, `compiler/test/stop-classes.test.mjs`
 Do: add one table code -> class (`owner`: human-needed, plan-unapproved, spend-cap; `time`: window, timeout; `blocked`: needs-open, red-attempts; `external`: external-red; `continue`: context, phase). Every stop carries `class`; the report prints the verdict from it. `repeated-denial` is removed from the stops (S7 queues it).
 Done-when: the test fails before (no `class` on a stop) and passes after: every code of the table yields its class, an unmapped code fails the test, and no code appears in two classes.
 
 ## Phase 2 — Gates and the missing stop
+Progress 2026-12-02 · go-getter · feat/run-stop-classes · done: `STOP_CLASSES`, `STOP_VERDICTS` and `classOf` in `runs/next.mjs`; every stop from `nextInRun` carries `class`; the report prints `**Verdict:**` from it; `stop-classes.test.mjs` (4 tests, unmapped code throws, no code in two classes) · deviation: `repeated-denial` stays as an `owner` stop until S7, because removing it now would let a step retry a denied call with no stop; S7 removes it · next: S3.
+
 
 ### S3 A gated step is not ready — [ ]
 Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/plan-gates.test.mjs`

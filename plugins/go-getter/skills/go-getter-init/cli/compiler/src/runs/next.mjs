@@ -11,6 +11,22 @@ import { activeRun, noteStop } from './record.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
 
+// Every stop code belongs to one class, named by what unblocks the run (decision draft-single-run-flow item 3, plan step S2).
+// `repeated-denial` stays in `owner` until step S7 turns a denied shape into a queue item and removes the stop.
+export const STOP_CLASSES = {
+  'human-needed': 'owner', 'plan-unapproved': 'owner', 'spend-cap': 'owner', 'no-run': 'owner', 'repeated-denial': 'owner',
+  window: 'time', timeout: 'time',
+  'needs-open': 'blocked', 'red-attempts': 'blocked',
+  'external-red': 'external',
+  context: 'continue', phase: 'continue',
+};
+export const STOP_VERDICTS = { owner: 'WAITING-OWNER', time: 'WAITING-TIME', blocked: 'BLOCKED', external: 'WAITING-EXTERNAL', continue: 'CONTINUE' };
+export function classOf(code) {
+  const cls = STOP_CLASSES[code];
+  if (!cls) throw new Error(`unmapped stop code: ${code}`);
+  return cls;
+}
+
 export const MAX_ATTEMPTS = 2;
 export const MAX_DENIALS = 2;
 
@@ -61,9 +77,9 @@ function freeSlots(project) {
 // { step } for the next step to do, { done: true } when the range is finished, { stop: { code, step?, reason } } otherwise.
 export function nextInRun(project, { env = process.env, record = true } = {}) {
   const run = activeRun(project, { env });
-  if (!run) return { stop: { code: 'no-run', reason: 'no run is active' } };
+  if (!run) return { stop: { code: 'no-run', class: classOf('no-run'), reason: 'no run is active' } };
   const stop = (code, reason, step) => {
-    const s = { code, ...(step ? { step } : {}), reason };
+    const s = { code, class: classOf(code), ...(step ? { step } : {}), reason };
     if (record) noteStop(project, s, { env });
     return { stop: s };
   };
