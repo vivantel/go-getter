@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { readPlan } from '../plan.mjs';
 import { originRepo } from '../trackers/github.mjs';
 import { cleanGitEnv } from '../git-env.mjs';
-import { spentUsd, spendCoverageOf } from './next.mjs';
+import { STOP_VERDICTS, STOP_CLASSES, spentUsd, spendCoverageOf } from './next.mjs';
 import { settleSpend } from '../spend/index.mjs';
 
 // The ref merges land on: the remote default branch, else a local main or master, else the current branch.
@@ -73,6 +73,7 @@ export function buildReport(project, run, { env = process.env, spendExec } = {})
     ...(open.length ? open.map((s) => `- ${s.id} ${s.title}: ${reasonFor(s)}`) : ['- none']),
     '',
     `**Pull requests merged:** ${prs.length ? prs.map((n) => link('pull', n)).join(', ') : 'none'}`,
+    `**Verdict:** ${run.stop ? STOP_VERDICTS[run.stop.class ?? STOP_CLASSES[run.stop.code]] ?? 'UNKNOWN' : 'DONE'}`,
     `**Stops:** ${run.stop ? `${run.stop.code}${run.stop.step ? ` at step ${run.stop.step}` : ''}: ${run.stop.reason}` : 'none'}`,
     `**Denials:** ${denials.length ? denials.join('; ') : 'none'}`,
     `**Fix attempts:** ${attempts.length ? attempts.map(([s, n]) => `step ${s} ×${n}`).join('; ') : 'none'}`,
