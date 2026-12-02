@@ -56,7 +56,7 @@ export function syncRunBranch(root) {
   try {
     git(root, ['fetch', '--quiet', 'origin'], { timeout: FETCH_TIMEOUT_MS });
   } catch {
-    return { ok: false, reason: `fetch failed; the plan on this branch may be behind ${base}, so it is not read` };
+    return { ok: false, reason: `fetch failed; the plan on this branch may be behind ${base}, so it is not read; restore access to origin and run again` };
   }
   let behind;
   try {
