@@ -39,7 +39,7 @@ test('the tracker answer is "allow": plan issue create, comment and close run wi
   }
 });
 
-test('go-getter pr and ship run without a stop here, a raw push is sent to pr and a raw merge to ship', () => {
+test('go-getter pr and ship run without a stop here, a raw push is no longer redirected, a raw pr create goes to pr and a raw merge to ship', () => {
   for (const runner of ['go-getter', 'node compiler/bin/go-getter.mjs']) {
     for (const verb of ['pr', 'ship']) {
       const d = evaluatePreTool(repo, bash(`${runner} ${verb} --why "x"`), 'claude-code');
@@ -48,9 +48,12 @@ test('go-getter pr and ship run without a stop here, a raw push is sent to pr an
     }
   }
   const raw = evaluatePreTool(repo, bash('git push origin HEAD'), 'claude-code');
-  assert.equal(raw.deny, true);
-  assert.match(raw.reason, /go-getter pr/);
-  assert.doesNotMatch(raw.reason, /merges on green/);
+  // draft-allow-raw-push: a raw push of a work branch is not redirected (force, default-branch and secret pushes stay gated elsewhere).
+  assert.doesNotMatch(raw.reason ?? '', /go-getter pr|go-getter ship/);
+  const create = evaluatePreTool(repo, bash('gh pr create --fill'), 'claude-code');
+  assert.equal(create.deny, true);
+  assert.match(create.reason, /go-getter pr/);
+  assert.doesNotMatch(create.reason, /merges on green/);
   const merge = evaluatePreTool(repo, bash('gh pr merge 7 --squash'), 'claude-code');
   assert.equal(merge.deny, true);
   assert.match(merge.reason, /go-getter ship.*merges on green/);
