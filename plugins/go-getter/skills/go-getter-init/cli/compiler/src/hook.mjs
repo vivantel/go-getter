@@ -16,12 +16,14 @@ import { listWorktrees } from './worktree.mjs';
 import { stopKey, stopReason, logStop } from './gate-stop.mjs';
 import { settlePending, addPendingApproval, approvePending } from './telemetry/approval-pending.mjs';
 import { recordApproval } from './telemetry/record.mjs';
+import { namedFix, addPendingBlock, settleBlocks } from './telemetry/block-outcome.mjs';
 import { parseRelease, looksLikeReleaseTalk, promptTexts, recordRequest, claimRequest } from './release-request.mjs';
 import { cleanGitEnv, defaultBranch } from './git-env.mjs';
 import { goGetterCommand, goGetterCall } from './invocation.mjs';
 import { shellOperands, commandWords, unwrapWords } from './shell.mjs';
 import { parseRunArgs, sharedApproved } from './secrets/use.mjs';
 import { approved as personallyApproved, addPending, storeDir, relativeSecretPath, addPendingShape, takePendingShape, addShape, shapeApproved, addSessionGrant, revokeSessionGrant } from './secrets/approvals.mjs';
+import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
 import { shapeAllowance, trackerWriteInRun } from './runs/shapes.mjs';
 
 import { MAX_MESSAGE_CHARS } from './grant-intent.mjs';
@@ -260,7 +262,7 @@ function gatedCommand(entry, payload, host, project) {
     const dir = worktreeCd(command, project);
     const moved = !dir && /(?:^|[;&|(]\s*)(?:cd|pushd)\s/.test(command);
     for (const h of hits) {
-      const state = h.stateful ? (moved ? { safe: false, why: 'the command changes directory first, so the state it acts on cannot be read' } : stateCheck(h.id, h.segment, dir ?? project)) : null;
+      const state = h.stateful ? (moved ? { safe: false, why: 'the command changes directory first, so the state it acts on cannot be read (start the command with `cd <worktree> &&`, or send the stateful step as its own command, to have it judged)' } : stateCheck(h.id, h.segment, dir ?? project)) : null;
       if (state?.safe) continue;
       hit = { ...h, why: state?.why };
       break;
@@ -573,12 +575,16 @@ export function evaluatePreTool(project, payload, host) {
   const command = shellCommand(payload) ?? toolName(payload);
   settlePending(project, { session, command, host }); // what an earlier ask in this session left open is now answered or expired
   const result = decidePreTool(project, payload, host);
+  settleBlocks(project, { session, command, allowed: !result.deny, host }); // what an earlier denial led to
   if (result.deny) recordDenial(project, result);
   if (result.deny || result.ask) {
     const guardrail = decidedBy(result);
-    logStop(project, host, { taskClass: result.stopClass ?? guardrail ?? 'hook', outcome: result.deny ? 'blocked' : 'escalated', trigger: result.deny ? 'deny' : 'ask', guardrail });
+    const { fix, verb } = namedFix(result.reason);
+    logStop(project, host, { taskClass: result.stopClass ?? guardrail ?? 'hook', outcome: result.deny ? 'blocked' : 'escalated', trigger: result.deny ? 'deny' : 'ask', guardrail, hook: 'pre-tool', fix });
+    const block = { guardrail: guardrail ?? 'unknown', hook: 'pre-tool', fix };
     // An ask waits for a person: its answer is recorded as an approval once it is known (telemetry/approval-pending.mjs).
-    if (result.ask) addPendingApproval(project, { session, command, action: result.approvalAction ?? result.stopClass, host });
+    if (result.ask) addPendingApproval(project, { session, command, action: result.approvalAction ?? result.stopClass, host, block });
+    else addPendingBlock(project, { session, command, ...block, verb, host });
   }
   return result;
 }
@@ -696,6 +702,18 @@ const POLICY_FILES = [{ dir: 'docs/guardrails', status: /^(?:active)$/ }, { dir:
 const WRITE_TOOLS = new Set(['write', 'edit', 'multiedit', 'notebookedit', 'write_file', 'replace', 'create', 'str_replace_editor', 'delete', 'apply_patch']);
 const WRITER_COMMANDS = new Set(['rm', 'mv', 'cp', 'tee', 'install', 'truncate', 'dd', 'ln', 'touch', 'chmod', 'chown', 'patch', 'ed', 'rsync', 'unlink', 'shred']);
 
+// Copy-like commands write only their destination: the last operand, or the `-t`/`--target-directory` one. Their sources are read.
+const COPIERS = new Set(['cp', 'install', 'rsync', 'ln']);
+function writtenOperands(base, args) {
+  if (!COPIERS.has(base)) return args;
+  const t = args.findIndex((a) => /^(?:-t|--target-directory)$/.test(a));
+  if (t >= 0 && args[t + 1] !== undefined) return [args[t + 1]];
+  const eq = args.find((a) => a.startsWith('--target-directory='));
+  if (eq) return [eq.slice('--target-directory='.length)];
+  const operands = args.filter((a) => !a.startsWith('-'));
+  return operands.length ? [operands.at(-1)] : [];
+}
+
 function policyFile(project, abs) {
   const rel = path.relative(project, abs).split(path.sep).join('/');
   const hit = POLICY_FILES.find((p) => path.dirname(rel) === p.dir && rel.endsWith('.md') && !rel.endsWith('INDEX.md'));
@@ -716,14 +734,16 @@ function policyWriteRefusal(project, payload, host) {
   if (typeof command === 'string') {
     const commands = effectiveCommands(command);
     if (commands === null) return null; // approvalsStoreRefusal already stops a body that cannot be read
-    const redirect = /(?:^|[^<>=&|-])>>?(?![&(])/.test(command);
+    // a redirect to /dev/null writes nothing (`2>/dev/null` on a read must not make its operands look written)
+    const redirect = /(?:^|[^<>=&|-])>>?(?![&(])/.test(command.replace(/(?:\d|&)?>>?\s*\/dev\/null\b/g, ' '));
     const resolve = (w, cwd) => path.resolve(cwd, w.startsWith('~/') ? path.join(os.homedir(), w.slice(2)) : w);
     for (const { words, cwd } of walkCwd(commands, project)) {
       const base = path.basename(words[0]);
       const writes = redirect || WRITER_COMMANDS.has(base) || ((base === 'sed' || base === 'perl') && words.some((w) => /^(?:-[A-Za-z]*i|--in-place)/.test(w))) || (INTERPRETERS.has(base) && words.some((w) => /^-[A-Za-z]*[ec]$/.test(w)));
       if (!writes) continue;
-      const text = words.slice(1).join(' ');
-      for (const w of [...words.slice(1), ...(INTERPRETERS.has(base) ? text.split(/[\s"'`;|&<>()=,]+/) : [])]) {
+      const args = writtenOperands(base, words.slice(1));
+      const text = args.join(' ');
+      for (const w of [...args, ...(INTERPRETERS.has(base) ? text.split(/[\s"'`;|&<>()=,]+/) : [])]) {
         if (w && !w.startsWith('-') && (hit = policyFile(project, resolve(w, cwd)))) break;
       }
       if (hit) break;
@@ -795,6 +815,18 @@ function decidePreTool(project, payload, host) {
       if (gated) return { deny: true, guardrail: e.guardrail, stopClass: gated.class, reason: `blocked by guardrail ${e.guardrail}: ${stopReason({ command: gated.command, id: gated.class, lost: `it is ${gated.class}: nothing in this checkout undoes it`, canAsk: false, grant: gateArgs(e.parsed.args).grantable.includes(gated.id) ? gated.id : undefined })}` };
       const byIdentity = identityGate(project, e, payload, host);
       if (byIdentity) return byIdentity;
+      continue;
+    }
+    if (e.parsed.id === 'pool-isolation') {
+      const kind = TOOLS[toolName(payload)?.toLowerCase()];
+      if (kind !== 'file' && kind !== 'shell') continue;
+      let refusal = null;
+      try {
+        refusal = isolationRefusal({ cwd: payload.cwd ? path.resolve(payload.cwd) : project, kind, tool: toolName(payload), command: shellCommand(payload), paths: kind === 'file' ? writePaths(toolInput(payload)) : [] });
+      } catch {
+        // an unreadable checkout leaves the call to the other guardrails
+      }
+      if (refusal) return { deny: true, guardrail: e.guardrail, stopClass: 'pool-isolation', reason: refusalReason(e.guardrail, refusal) };
       continue;
     }
     if (e.parsed.id === 'deny-effect-tools') {

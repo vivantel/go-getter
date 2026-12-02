@@ -1,7 +1,8 @@
 ---
 id: draft-plan-autonomy
 title: Autonomy is a property of an approved plan, started and stopped with plan commands; go-getter run is a deprecated alias
-status: active
+status: superseded
+superseded-by: draft-single-run-flow
 accepted-by: sergemso
 date: 2026-11-16
 tags: [coordination, hooks, enforcement]

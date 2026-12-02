@@ -10,7 +10,7 @@ go-getter sets up the **agent harness** (the 12 components around a model: orche
 
 Decisions, facts, guardrails and procedures live in `docs/` in the knowledge-base format:
 
-- `docs/{facts,decisions}/NNNN-slug.md`, `docs/{guardrails,skills}/slug.md`. A new fact or decision may be filed as `draft-<unit>-<slug>`; `go-getter artifacts assign` gives it the next free number and rewrites references (existing `NNNN` files are unchanged).
+- `docs/{facts,decisions}/NNNN-slug.md`, `docs/{guardrails,skills}/slug.md`. A new fact or decision may be filed as `draft-<unit>-<slug>`; `go-getter artifacts assign <path>…` gives only those drafts the next free number and rewrites references to them; with no path it previews what it would number, and `--all` numbers every draft (existing `NNNN` files are unchanged).
 - Frontmatter `id, title, status, date, tags`; tags only from `docs/skills/tags.md`.
 - `INDEX.md` files are generated from frontmatter: run `go-getter artifacts index`, never hand-edit them (`check indexes` fails on drift or a duplicate number).
 - Committed decisions are immutable: supersede to change what they commit to; wording and factual corrections may edit in place (0067).
@@ -34,7 +34,7 @@ At each plan phase boundary run `go-getter:lint`; at each release run `go-getter
 
 ## Remaining work
 
-Open work is this repository's GitHub issues: each pending step in `docs/plans/` names its issue (`Issue: #N`) and keeps the step text and its done-when. `go-getter plan next|status` read the issues' state. Create and close issues only with `go-getter plan issue` (a human approves each write). Finished plans are in `docs/plans/archive/`. Update the markers as you go.
+Open work is this repository's GitHub issues: each pending step in `docs/plans/` names its issue (`Issue: #N`) and keeps the step text and its done-when. `go-getter plan next|status` read the issues' state. Create and close issues only with `go-getter plan issue` (a human approves each write). Finished plans are in `docs/plans/archive/`. Update the markers as you go. New plans, and any plan that crosses projects (kms, go-getter, virage), are filed in `vivantel/akasha` under `docs/plans/`; plans already here finish here.
 
 <!-- go-getter:start -->
 ## Guardrails
@@ -83,6 +83,7 @@ Blocked by host hooks where the host supports it:
 - Writes to the plan tracker follow the project's answer (`tracker-writes-follow-the-answer`)
 - A step is not done while its verification checks fail (`verification-gate-blocks-done`)
 - Watches start through go-getter watch, --until done for CI runs and long commands (`watches-use-the-wrapper`)
+- Work happens in a pool slot, not in the main checkout (`work-happens-in-pool-worktrees`)
 
 Advisory:
 
@@ -95,8 +96,8 @@ Advisory:
 - Noisy work is delegated only when the cost model says the handoff is cheaper (`noisy-work-rule`)
 - A fact, guardrail or derivation-note states one thing (`one-statement-one-job`)
 - Every figure in the paper cites a command that reproduces it and the side of an intervention it comes from (`paper-numbers-are-reproducible`)
-- Parallel tasks must each use their own worktree (`parallel-tasks-use-worktrees`)
 - Detailed procedures live in skills loaded on demand (`procedure-delivery-rule`)
+- A slot is released as soon as its work is done (`release-the-slot-when-work-is-done`)
 - Facts, guardrails and procedures use the shortest phrasing that preserves meaning (`token-economy`)
 
 <!-- go-getter:end -->

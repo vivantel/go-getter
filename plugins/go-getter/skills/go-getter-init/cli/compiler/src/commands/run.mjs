@@ -8,6 +8,7 @@ import { readPlan, repoRoot, unapprovedReason } from '../plan.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
 import { settleSpend } from '../spend/index.mjs';
 import { nextInRun } from '../runs/next.mjs';
+import { syncRunBranch } from '../plan-stale.mjs';
 import { buildReport, reportStep, runPlanPath } from '../runs/report.mjs';
 import { planIssue, relPlan } from '../trackers/write.mjs';
 import { APPROVABLE, isApprovable, normaliseFree } from '../gate.mjs';
@@ -51,6 +52,12 @@ export default async function runCommand({ args, quiet }) {
     // The next step of the range, or why the run stops and hands over (exit 1). Metadata only.
     if (sub === 'next' && rest.every((a) => a === '--json')) {
       const active = activeRun(project);
+      // The plan is read from this branch after the default branch is merged into it, or not read at all (plan step S1).
+      const synced = active ? syncRunBranch(project) : { ok: true };
+      if (!synced.ok) {
+        console.error(`run: ${synced.reason}`);
+        return 1;
+      }
       if (active?.spendCapUsd) settleSpend(project, active);
       const r = nextInRun(project);
       if (rest.includes('--json')) console.log(JSON.stringify(r, null, 2));

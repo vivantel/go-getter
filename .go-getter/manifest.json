@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "packs": {
     "checkpointing": "0.2.0",
     "context": "0.3.1",
@@ -8,7 +8,7 @@
     "data-policy": "0.6.0",
     "git-workflow": "0.1.3",
     "hitl": "0.7.0",
-    "orchestration": "0.1.5",
+    "orchestration": "0.1.6",
     "restricted-data": "0.6.0",
     "sanitization": "0.7.0",
     "telemetry": "0.1.0",
@@ -43,7 +43,7 @@
       "hash": "sha256:0daa64fc1d6c0c5972cab3c29be8d66c73b0baa6aef7e4ada92ff986ae9c27ba"
     },
     ".go-getter/bin/go-getter": {
-      "hash": "sha256:863c0ea2a368e466dec1106c73fefc5baf5c95afd0077ee81b88bfeeffcb45e6",
+      "hash": "sha256:e16914036394f4a239c8d6e4a3e28ca25c16fc7cc363fea6ebe99dd936df350e",
       "mode": "755"
     },
     "CLAUDE.md": {
@@ -68,7 +68,7 @@
           "source",
           "ref"
         ],
-        "value": "v0.6.0"
+        "value": "v0.7.0"
       },
       {
         "kind": "key",
@@ -334,7 +334,7 @@
     "AGENTS.md": [
       {
         "kind": "block",
-        "hash": "sha256:2890c568b0d4ba1105b9a0f2377d02493b147a44a1fc7f4a8fde93b010e21489"
+        "hash": "sha256:46cf86d54f3247a967ea7470e2e7d906488776aa4f208b9f67efb505cc8db673"
       }
     ],
     "git-config": [
