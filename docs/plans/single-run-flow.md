@@ -14,9 +14,9 @@ Do: the owner accepts `draft-single-run-flow` and the design note.
 Done-when: the decision's status is `active` with `accepted-by`.
 Result 2026-12-02 · accepted as written; phase boundary is the `## Phase N` heading; context count is a hook counter with a prose fallback.
 
-### S1 A run reads the plan from its own branch — [ ]
+### S1 A run reads the plan from its own branch — [x]
 Class: implement · Effort: medium · Needs: S0 · Check: `node --test compiler/test/plan-next-branch.test.mjs`
-Scope: `compiler/src/plan-stale.mjs`, `compiler/src/commands/plan.mjs`, `compiler/src/runs/next.mjs`, `compiler/test/plan-next-branch.test.mjs`
+Scope: `compiler/src/plan-stale.mjs`, `compiler/src/commands/run.mjs`, `compiler/test/plan-next-branch.test.mjs`
 Do: before `plan next` reads the plan in a run, fetch, merge `origin/<default>` into the current branch, then read the working copy. Refuse (exit 1, named cause) on a conflict, a dirty tree or a failed fetch. Today a behind branch only prints a warning (`staleWarning`) and `nextInRun` has no check.
 Done-when: with a checkout behind origin whose default marks step 1.1 done, the test fails before (1.1 listed ready) and passes after (1.1 not listed; the merge is in the branch); a conflicting plan edit, a dirty tree and an unreachable remote each refuse.
 
