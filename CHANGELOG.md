@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0] - 2026-12-03
+
+### Added
+
+- plan: every stop of a run carries a class and the report prints its verdict (#404)
+- core: vendor kms 0.18.2 parse and lookup fixtures (#401)
+- telemetry: log which hook failed and why, and count hook errors in metrics day (#399)
+- telemetry: log which hook and guardrail blocked, the fix it named and what the block led to (#398)
+
+### Fixed
+
+- plan: a run report without a recorded stop no longer says DONE when it timed out or has steps left (#405)
+
 ## [0.7.0] - 2026-11-23
 
 ### Added
