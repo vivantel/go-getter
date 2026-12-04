@@ -9,7 +9,7 @@ const CLASSES_LINE = /^[A-Za-z][A-Za-z-]*$/;
 // A parsed step as plain data, without the file-only `line`; optional keys are left out, never undefined.
 export function stepData(s) {
   const step = { id: s.id, title: s.title, state: s.state, parallel: s.parallel, class: s.class, needs: [...s.needs], fields: { ...s.fields } };
-  for (const key of ['effort', 'tier', 'data', 'check', 'doneWhen']) if (s[key] !== undefined) step[key] = s[key];
+  for (const key of ['effort', 'tier', 'data', 'check', 'doneWhen', 'human', 'owner', 'window']) if (s[key] !== undefined) step[key] = s[key];
   if (s.fields.Issue !== undefined) step.issue = s.fields.Issue;
   return step;
 }

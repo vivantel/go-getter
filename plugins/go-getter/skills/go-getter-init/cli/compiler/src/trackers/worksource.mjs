@@ -6,7 +6,7 @@
 // Ops: list {} -> { steps }; get { id } -> { step }; create { id?, title, class?, needs?, doneWhen? } -> { step } (id is
 // required where a source cannot assign one, as the file source cannot; a tracker assigns its own);
 // setState { id, state } -> { step }; comment { id, text } -> {}.
-// A step is plain data: { id, title, state, parallel, class, needs, fields, check?, doneWhen?, issue?, effort?, tier?, data? }.
+// A step is plain data: { id, title, state, parallel, class, needs, fields, check?, doneWhen?, issue?, effort?, tier?, data?, human?, owner?, window? }.
 // `list` answers with the summary of each step (SUMMARY_KEYS: no `fields`, no bodies); `get` answers with the whole step.
 //
 // Budgets (decision 0140), held here for every source alike. The initial limits are chosen from the measured size of the
@@ -30,7 +30,7 @@ export const LIMITS = {
   cacheMs: 60000, // how long a network source's read is kept
 };
 const TEXT_KEY_LIMIT = { title: 'title', doneWhen: 'doneWhen' };
-const SUMMARY_KEYS = ['id', 'title', 'state', 'parallel', 'class', 'needs', 'issue', 'doneWhen', 'issueState', 'fileState', 'mismatch'];
+const SUMMARY_KEYS = ['id', 'title', 'state', 'parallel', 'class', 'needs', 'issue', 'doneWhen', 'issueState', 'fileState', 'mismatch', 'human', 'owner', 'window'];
 export const ERROR_CODES = ['unknown-op', 'unsupported', 'invalid-args', 'unknown-step', 'invalid-plan', 'unavailable'];
 
 // What an answer must hold for its op; anything else is `unavailable`, since a source's data is untrusted.

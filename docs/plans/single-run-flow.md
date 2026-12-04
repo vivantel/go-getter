@@ -30,11 +30,13 @@ Done-when: the test fails before (no `class` on a stop) and passes after: every 
 Progress 2026-12-02 · go-getter · feat/run-stop-classes · done: `STOP_CLASSES`, `STOP_VERDICTS` and `classOf` in `runs/next.mjs`; every stop from `nextInRun` carries `class`; the report prints `**Verdict:**` from it; `stop-classes.test.mjs` (4 tests, unmapped code throws, no code in two classes) · deviation: `repeated-denial` stays as an `owner` stop until S7, because removing it now would let a step retry a denied call with no stop; S7 removes it · next: S3.
 
 
-### S3 A gated step is not ready — [ ]
+### S3 A gated step is not ready — [x]
 Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/plan-gates.test.mjs`
 Scope: `compiler/src/plan.mjs`, `compiler/src/commands/plan.mjs`, `compiler/test/plan-gates.test.mjs`
 Do: accept a `Window:` field (ISO date) in the parser; `plan next` skips a step with `Human:` or `Owner: human` and returns an `owner` stop, and a step whose `Window` is in the future returns a `time` stop with the date. Today `nextSteps` lists them as ready.
 Done-when: the test fails before (all three listed ready) and passes after (owner stop for the first two, time stop with the date for the third; a past window is ready; an unknown field value is still a parse problem).
+Progress 2026-12-04 · go-getter · feat/gated-step-not-ready · done: `Window:` parses (ISO date, else a parse problem); `stepGate` and `nextStops` in `plan.mjs`; `plan next` no longer lists a `Human:`, `Owner: human` or future-`Window` step, and with nothing else ready prints or returns `{ stop, stops }` (`owner` or `time` class, the date in `until`); a run stops with code `window` on a future date; the file source and the list summary now carry `human`, `owner` and `window` (they were dropped before, so the gate could not see them through `plan next`); `plan-gates.test.mjs` (6 tests), and `plan-unit.test.mjs` no longer expects an `Owner: human` step to be offered · changed output: `plan next --json` with only gated steps ready returns an object with `stop`, where it returned an empty array · next: S4.
+
 
 ### S4 External red has a stop, and CI watch has its exact form — [ ]
 Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/external-red.test.mjs`

@@ -143,8 +143,10 @@ test('nextSteps offers a step only when its cross-plan Needs are done', () => {
 
 test('nextSteps lists the unit fields only when a step sets them', () => {
   const plan = parsePlan(UNIT, 'alpha.md');
-  const [a1, a2] = nextSteps({ ...plan, steps: plan.steps.filter((s) => s.id !== 'A2') }, 4, new Map());
-  assert.deepEqual([a1.owner, a1.priority, a1.scope], ['human', 2, ['src/a/**', 'shared-schema']]);
+  const only = plan.steps.filter((s) => s.id !== 'A2');
+  assert.equal(nextSteps({ ...plan, steps: only }, 4, new Map()).some((o) => o.id === 'A1'), false, 'an Owner: human step is gated, not ready (plan step S3)');
+  const [a1, a2] = nextSteps({ ...plan, steps: only.map((s) => (s.id === 'A1' ? { ...s, owner: 'agent' } : s)) }, 4, new Map());
+  assert.deepEqual([a1.owner, a1.priority, a1.scope], ['agent', 2, ['src/a/**', 'shared-schema']]);
   assert.equal(a2.owner, undefined);
   assert.deepEqual(Object.keys(a2).sort(), ['class', 'doneWhen', 'id', 'option', 'parallel', 'title']);
 });
