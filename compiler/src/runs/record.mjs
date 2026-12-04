@@ -101,6 +101,19 @@ export function noteEvent(project, kind, step, key = null, { env = process.env, 
   return count;
 }
 
+// Records a red check whose cause is outside the diff (plan step S4): it counts no fix attempt, and `run next` stops on it as
+// `external-red` with this cause (one line, at most 200 characters). Returns the cause, or null when no run is active or `step` is not in it.
+export function noteExternal(project, step, cause, { env = process.env, now = () => new Date() } = {}) {
+  const { data, key: slot, entry } = load(project, env, now());
+  const run = entry.active;
+  if (!run || !run.steps.includes(step)) return null;
+  const text = String(cause).replace(/\s+/g, ' ').trim().slice(0, 200);
+  (run.counters ??= { attempts: {}, denials: {} }).external = { ...run.counters.external, [step]: text };
+  data.projects[slot] = entry;
+  write(data, env);
+  return text;
+}
+
 // Records why `run next` stopped, for the report: { code, step, at }.
 export function noteStop(project, stop, { env = process.env, now = () => new Date() } = {}) {
   const t = now();

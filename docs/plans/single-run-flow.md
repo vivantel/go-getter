@@ -38,11 +38,13 @@ Done-when: the test fails before (all three listed ready) and passes after (owne
 Progress 2026-12-04 · go-getter · feat/gated-step-not-ready · done: `Window:` parses (ISO date, else a parse problem); `stepGate` and `nextStops` in `plan.mjs`; `plan next` no longer lists a `Human:`, `Owner: human` or future-`Window` step, and with nothing else ready prints or returns `{ stop, stops }` (`owner` or `time` class, the date in `until`); a run stops with code `window` on a future date; the file source and the list summary now carry `human`, `owner` and `window` (they were dropped before, so the gate could not see them through `plan next`); `plan-gates.test.mjs` (6 tests), and `plan-unit.test.mjs` no longer expects an `Owner: human` step to be offered · changed output: `plan next --json` with only gated steps ready returns an object with `stop`, where it returned an empty array · next: S4.
 
 
-### S4 External red has a stop, and CI watch has its exact form — [ ]
+### S4 External red has a stop, and CI watch has its exact form — [x]
 Class: implement · Effort: medium · Needs: S2 · Check: `node --test compiler/test/external-red.test.mjs`
 Scope: `compiler/src/runs/next.mjs`, `compiler/src/runs/record.mjs`, `compiler/src/commands/plan.mjs`, `compiler/test/external-red.test.mjs`
 Do: `plan attempt <id> --external "<cause>"` records a red check whose cause is outside the diff; `plan next` then returns `external-red` (class `external`) with the cause, counting no fix attempt. `plan next` output names `go-getter watch --until done -- <command>` for a CI wait.
 Done-when: the test fails before (an unknown flag; no stop) and passes after: an external record stops the run with the cause, two ordinary attempts still give `red-attempts`, and the watch form is printed.
+Progress 2026-12-04 · go-getter · feat/external-red-stop · done: `plan attempt <id> --external "<cause>"` records the cause (one line, 200 characters, in the run record, no fix attempt counted); `run next` then stops as `external-red` (class `external`) naming the cause, and a co-dispatched step with a recorded cause is skipped; `plan next` and `run next` print `go-getter watch --until done -- <command>`; the `autonomous-run` skill lists the stop; `external-red.test.mjs` (4 tests) · limit: the record is per step and is not cleared by a later attempt; a person ends the run or edits the step, S6 will turn it into a queue item · next: S5.
+
 
 ### S5 The run record decides autonomy — [ ]
 Class: implement · Effort: high · Needs: S1, S3, S4 · Check: `node --test compiler/test/plan-next-record.test.mjs`
