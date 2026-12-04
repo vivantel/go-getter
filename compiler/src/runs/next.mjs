@@ -11,21 +11,8 @@ import { activeRun, noteStop } from './record.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
 
-// Every stop code belongs to one class, named by what unblocks the run (decision draft-single-run-flow item 3, plan step S2).
-// `repeated-denial` stays in `owner` until step S7 turns a denied shape into a queue item and removes the stop.
-export const STOP_CLASSES = {
-  'human-needed': 'owner', 'plan-unapproved': 'owner', 'spend-cap': 'owner', 'no-run': 'owner', 'repeated-denial': 'owner',
-  window: 'time', timeout: 'time',
-  'needs-open': 'blocked', 'red-attempts': 'blocked',
-  'external-red': 'external',
-  context: 'continue', phase: 'continue',
-};
-export const STOP_VERDICTS = { owner: 'WAITING-OWNER', time: 'WAITING-TIME', blocked: 'BLOCKED', external: 'WAITING-EXTERNAL', continue: 'CONTINUE' };
-export function classOf(code) {
-  const cls = STOP_CLASSES[code];
-  if (!cls) throw new Error(`unmapped stop code: ${code}`);
-  return cls;
-}
+export { STOP_CLASSES, STOP_VERDICTS, classOf } from './stop-classes.mjs';
+import { classOf } from './stop-classes.mjs';
 
 export const MAX_ATTEMPTS = 2;
 export const MAX_DENIALS = 2;
@@ -97,6 +84,7 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     // A plan-class step drafts a design for the owner's sign-off, so a run stops on it by default (the same as `Human:`).
     if (step.class === 'plan' && !step.human) return stop('human-needed', `step ${id} is a plan-class step: its design needs the owner's sign-off`, id);
     if (step.human) return stop('human-needed', `step ${id} needs a person: ${step.human}`, id);
+    if (step.window && step.window > new Date().toISOString().slice(0, 10)) return stop('window', `step ${id} may not start before ${step.window}`, id);
     if (step.state === 'blocked') return stop('human-needed', `step ${id} is blocked`, id);
     const attempts = run.counters?.attempts?.[id] ?? 0;
     if (attempts >= MAX_ATTEMPTS) return stop('red-attempts', `step ${id} failed ${attempts} fix attempts`, id);

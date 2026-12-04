@@ -22,7 +22,7 @@ export const STATE_MARKER = Object.fromEntries(Object.entries(MARKERS).map(([mar
 export const PLAN_DIR = path.join('docs', 'plans');
 export const OWNERS = ['human', 'agent', 'either'];
 const META = {
-  Class: CLASSES, Effort: EFFORTS, Tier: TIERS, Data: DATA_CLASSES, Needs: null, Check: null, Issue: null, Human: null,
+  Class: CLASSES, Effort: EFFORTS, Tier: TIERS, Data: DATA_CLASSES, Needs: null, Check: null, Issue: null, Human: null, Window: null,
   Scope: null, Owner: OWNERS, 'Owner-id': null, Accept: null, Parent: null, Priority: null, Flag: null, Budget: null, 'Needs-capability': null,
 };
 // A header block takes the step fields plus the unit's own id.
@@ -66,6 +66,10 @@ function applyField(target, label, key, value, at, problems) {
   else if (key === 'Data') target.data = value;
   else if (key === 'Check') target.check = stripTicks(value);
   else if (key === 'Human') target.human = value;
+  else if (key === 'Window') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) problems.push(`${at}: ${label} has a Window "${value}" that is not an ISO date (YYYY-MM-DD)`);
+    else target.window = value;
+  }
   else if (key === 'Issue') {
     const ref = parseRef(value);
     if (!ref) problems.push(`${at}: ${label} has a malformed Issue "${value}" (#123, owner/repo#123, PROJ-123 or an issue URL)`);
@@ -409,8 +413,22 @@ export function unitStates(root) {
 
 // Pending steps whose Needs are all done, in plan order, at most 4. `parallel` marks an option the plan
 // declares parallel (`‖`) when another option is also declared parallel. `external` holds the states of other plans' units.
-export function nextSteps(plan, max = MAX_OPTIONS, external = new Map()) {
-  const ready = plan.steps.filter((s) => s.state === 'pending' && !openNeeds(plan, s, external).length).slice(0, max);
+// Why a step may not be started now, or null (plan step S3): a person is needed (`Human:`, `Owner: human`) or its `Window:` date is ahead.
+// The code and class are those of a run's stops (runs/stop-classes.mjs), so the manual loop and a run name the same thing.
+export function stepGate(step, now = new Date()) {
+  if (step.human) return { step: step.id, code: 'human-needed', class: 'owner', reason: `step ${step.id} needs a person: ${step.human}` };
+  if (step.owner === 'human') return { step: step.id, code: 'human-needed', class: 'owner', reason: `step ${step.id} is owned by a person (Owner: human)` };
+  if (step.window && step.window > now.toISOString().slice(0, 10)) return { step: step.id, code: 'window', class: 'time', until: step.window, reason: `step ${step.id} may not start before ${step.window}` };
+  return null;
+}
+
+// The gated steps whose Needs are all done, in plan order: the stops `plan next` reports when it has no step to offer.
+export function nextStops(plan, external = new Map(), { now = new Date() } = {}) {
+  return plan.steps.filter((s) => s.state === 'pending' && !openNeeds(plan, s, external).length).map((s) => stepGate(s, now)).filter(Boolean);
+}
+
+export function nextSteps(plan, max = MAX_OPTIONS, external = new Map(), { now = new Date() } = {}) {
+  const ready = plan.steps.filter((s) => s.state === 'pending' && !openNeeds(plan, s, external).length && !stepGate(s, now)).slice(0, max);
   const parallelCount = ready.filter((s) => s.parallel).length;
   return ready.map((s, i) => ({
     option: i + 1,
@@ -440,7 +458,8 @@ export function formatStatus(status) {
   return lines.join('\n');
 }
 
-export function formatNext(options) {
+export function formatNext(options, stops = []) {
+  if (!options.length && stops.length) return stops.map((s) => `stop (${s.class}): ${s.reason}`).join('\n');
   if (!options.length) return 'no step is ready: every pending step needs one that is not done';
   return options
     .map((o) => `${o.option}. ${o.id} ${o.title}${o.issue ? ` ${o.issue}` : ''} (${o.class})${o.parallel ? ` ${PARALLEL}` : ''}${o.doneWhen ? `\n   Done-when: ${o.doneWhen}` : ''}`)
