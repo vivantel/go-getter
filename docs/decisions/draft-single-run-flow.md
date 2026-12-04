@@ -35,3 +35,12 @@ Three flows overlap, and the heaviest, `run`, binds authority with several separ
 - **Delegation as a second skill:** shorter skills, but it splits the one skill the owner asked for.
 - **One PR per run as the only mode:** cheapest to merge, but large to review and one red check holds every step; hence the answer.
 - **Cost accepted:** an unforeseen grant costs a skipped step until the next stop; the meter `unforeseen grants per run` shows whether the prediction works.
+
+## Amendment 2026-12-04
+
+Owner, 2026-12-04: there are not to be several hard-to-tell commands for running a plan, and every execution is as autonomous as possible. This amends item 1 only (its "none present is the manual loop"); every other item stands.
+
+1. **There is no manual mode.** `go-getter plan next` always acts as a run: it applies the caps, the grants and the counted stop codes of the run record. Where no record exists and the plan is approved, the first call opens one from the project's answers (caps, grants, `delivery`, `empty-run`); where the plan is not approved it stops as `owner` with code `plan-unapproved` and names the one act that approves it (the start sheet, item 4). The old listing of ready steps remains only as `plan status` and `plan next --json` for a reader that wants to look, and it never starts or advances a run.
+2. **One way to start.** Approving the plan is the single act that grants autonomy (item 4); nothing else is needed to run, and nothing in a flag or a second command changes how autonomous a run is. `plan next --auto`, `plan start --auto` and `go-getter run` stay as deprecated spellings for one release and print a notice, as item 1 said.
+3. **What this costs.** A person who wants to take steps one at a time no longer has a mode for it; they stop the run (`plan stop`, which any actor may call) or read `plan status`. The first call of a loop on an unapproved plan is a stop, not a listing.
+

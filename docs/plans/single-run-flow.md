@@ -49,8 +49,8 @@ Progress 2026-12-04 · go-getter · feat/external-red-stop · done: `plan attemp
 ### S5 The run record decides autonomy — [ ]
 Class: implement · Effort: high · Needs: S1, S3, S4 · Check: `node --test compiler/test/plan-next-record.test.mjs`
 Scope: `compiler/src/commands/plan.mjs`, `compiler/src/commands/run.mjs`, `compiler/src/runs/next.mjs`, `compiler/test/plan-next-record.test.mjs`
-Do: `plan next` with no flag applies caps, grants and counted stops when a run record exists, and the manual listing otherwise. `--auto` and `run next` call the same function and print a deprecation notice.
-Done-when: the test fails before (plain `plan next` ignores the record's stops) and passes after: same plan, with and without a record, gives the stop or the listing; `--auto` output is unchanged apart from the notice.
+Do: `plan next` always acts as a run (decision amendment 2026-12-04): with a run record it applies the caps, grants and counted stops; with none and an approved plan it opens a record from the project's answers; with none and an unapproved plan it stops as `owner` (`plan-unapproved`) naming the approval act. The manual listing is only `plan status` and `plan next --json`, which never start or advance a run. `--auto` and `run next` call the same function and print a deprecation notice.
+Done-when: the test fails before (plain `plan next` ignores the record's stops and lists steps) and passes after: the same plan gives the record's stop with a record, opens a record and returns the step when approved, stops as `owner` with `plan-unapproved` when not; `--auto` output is unchanged apart from the notice; `plan status` and `plan next --json` start nothing.
 
 ## Phase 3 — Decide once, ask once
 
