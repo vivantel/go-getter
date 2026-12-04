@@ -70,11 +70,13 @@ Scope: `compiler/src/runs/report.mjs`, `compiler/src/ship.mjs`, `templates/` (pa
 Do: add the answers `empty-run` (`none` default, `note-pr`) and `delivery` (`per-step`, `per-phase` default, `per-run`) with a recommended option each. A run with nothing to do reports only and commits a State note only onto a branch with an open PR; `ship` opens the PR at the unit the answer names.
 Done-when: the test fails before (an empty run opens a PR; no answers) and passes after for each value of both answers.
 
-### S9 A claimed slot is never taken — [ ]
+### S9 A claimed slot is never taken — [x]
 Class: implement · Effort: low · Needs: S0 · Check: `node --test compiler/test/worktree-claimed.test.mjs`
 Scope: `compiler/src/worktree.mjs`, `compiler/test/worktree-claimed.test.mjs`
 Do: `worktree new` for a branch whose worktree is dirty or has unpushed commits refuses and names the slot; the caller takes another slot or stops as `owner`. Needs the Node 26 fix of branch `fix/worktree-lock-rmdir` to run here.
 Done-when: the test fails before (the dirty worktree is returned as `existing`) and passes after (refusal naming the slot; a clean one is still reused).
+Progress 2026-12-04 · go-getter · feat/claimed-slot-never-taken · done: in pool mode `worktree new` for a branch whose claimed slot holds changed files or unpushed commits refuses with code `WORKTREE_CLAIMED`, naming the slot and the way out (continue there if it is yours, take another branch, or stop and ask the owner); a clean claimed slot is still returned as existing; `worktree-claimed.test.mjs` (3 tests); the Node 26 lock fix the step names is already on master (the lock moved to `pool/lock.mjs`) · limit: only pool mode; without the pool `worktree new` still returns an existing worktree of the same directory and branch · next: S4.
+
 
 ### S10 The termenbox parameters become project answers — [ ]
 Class: implement · Effort: medium · Needs: S8 · Check: `node --test compiler/test/run-parameters.test.mjs`

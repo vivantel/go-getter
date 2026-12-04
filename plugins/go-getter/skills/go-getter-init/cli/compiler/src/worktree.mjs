@@ -78,6 +78,8 @@ export function worktreeDir(main, location, slug) {
 
 // Marks the refusal at the concurrency limit, so a caller can clean and retry once.
 export const WORKTREE_LIMIT = 'WORKTREE_LIMIT';
+// Marks the refusal of a claimed slot that holds unsaved work.
+export const WORKTREE_CLAIMED = 'WORKTREE_CLAIMED';
 
 // Pool mode (isolation `worktree-pool`): `new` is `pool acquire`, `clean` is `pool reap`, `list` shows slots. Off, nothing changes.
 export function poolMode(main) {
@@ -92,7 +94,17 @@ function newPoolWorktree(main, slug, branch, from) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
   const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
-  if (held) return { path: held.dir, branch: name, slot: held.slot, existing: true };
+  if (held) {
+    // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
+    // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
+    const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
+    const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
+    if (found.dirty.length || found.unpushed.length) {
+      const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+      throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
+    }
+    return { path: held.dir, branch: name, slot: held.slot, existing: true };
+  }
   let got;
   try {
     got = acquire(main, { branch: name });
