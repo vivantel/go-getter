@@ -4,7 +4,7 @@ Status: accepted with decision `draft-single-run-flow` (2026-12-02). Not a decis
 
 ## Aim
 
-Three ways to run a plan (manual `plan` loop, `plan --auto` / `run`, termenbox `/run-plan`) become one: `go-getter plan next` in a loop, one skill (`run-plan`, delegation included, a verb like the other skills; nothing in the name implies a non-autonomous mode), one report. Autonomy is a property of the run record. HITL is resolved once, in advance, in batch; nothing asks mid-run. Ceremony is deleted, not merged.
+Three ways to run a plan (manual `plan` loop, `plan --auto` / `run`, termenbox `/run-plan`) become one: `go-getter plan next` in a loop, one skill (`run-plan`, delegation included, a verb like the other skills; nothing in the name implies a non-autonomous mode), one report. Autonomy is a property of the run record. HITL is resolved once, in advance, in batch; nothing asks mid-run. There is no manual mode (amendment 2026-12-04 of the decision): `plan next` always acts as a run, and a plan that is not approved stops as `owner` naming the one act that approves it. Ceremony is deleted, not merged.
 
 ## State machine
 
@@ -67,7 +67,7 @@ Slot tool, landing command, CI-log command, Finish checks, disk floor, commit su
 
 1. Slice 1: `plan next` reads the run's branch; class mapping in code. Additive.
 2. `Window:` and `Human:` gates in `plan next`.
-3. `plan next` detects the run record; `--auto` and `run` stay as spellings.
+3. `plan next` always acts as a run: it uses the run record, or opens one from the project's answers when the plan is approved, or stops as `owner` (`plan-unapproved`); `--auto` and `run` stay as spellings.
 4. Start sheet; `plan approve` becomes its one act.
 5. Queue, generated State, `delivery`, `empty-run`, slot refusal, parameter answers.
 6. New skill `run-plan` (loop, stops, queue, report; delegation as its `delegation.md`) replaces `autonomous-run`; `autonomous-run` becomes a one-line pointer to it, and `working-a-change` points to it.
