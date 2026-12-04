@@ -77,3 +77,25 @@ test('plan next prints the stop when only gated steps are ready, and a run stops
     assert.match(n.stop.reason, new RegExp(future));
   } finally { r.cleanup(); }
 });
+
+test('a run neither stops late nor co-dispatches: later gated steps are not handed out with the first', () => {
+  const future = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const r = repo([step(1), step(2, ` · Window: ${future}`), step(3, ' · Owner: human'), step(4)]);
+  try {
+    startRun(r.dir, { plan: 'docs/plans/p.md', steps: ['1', '2', '3', '4'] });
+    const n = nextInRun(r.dir);
+    assert.equal(n.step.id, '1');
+    assert.deepEqual(n.steps.map((s) => s.id), ['1', '4'].slice(0, n.steps.length), 'only ungated steps are offered with the first');
+    assert.equal(n.steps.some((s) => ['2', '3'].includes(s.id)), false);
+  } finally { r.cleanup(); }
+});
+
+test('a run stops on a first step that is Owner: human, as it does for Human:', () => {
+  const r = repo([step(1, ' · Owner: human')]);
+  try {
+    startRun(r.dir, { plan: 'docs/plans/p.md', steps: ['1'] });
+    const n = nextInRun(r.dir);
+    assert.equal(n.stop.code, 'human-needed');
+    assert.equal(n.stop.class, 'owner');
+  } finally { r.cleanup(); }
+});
