@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { activeRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> | stop`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };

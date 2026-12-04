@@ -3,7 +3,7 @@
 // `--grant` change what an agent may do, so a person runs them; the hook refuses an agent's call to either.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { activeRun, lastRun, startRun, endRun, noteEvent, DEFAULT_HOURS } from '../runs/record.mjs';
+import { activeRun, lastRun, startRun, endRun, noteEvent, noteExternal, DEFAULT_HOURS } from '../runs/record.mjs';
 import { readPlan, repoRoot, unapprovedReason } from '../plan.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
 import { settleSpend } from '../spend/index.mjs';
@@ -38,6 +38,9 @@ function parseStart(rest) {
 
 const describe = (r) => `plan ${r.plan}, steps ${r.steps.join(', ')} (through ${r.through}), started ${r.startedAt}, times out ${r.timeoutAt}${r.spendCapUsd ? `, spend cap $${r.spendCapUsd}` : ''}${r.grants.length ? `, grants: ${r.grants.join(', ')}` : ''}`;
 
+// The exact form of a CI wait (plan step S4): one final result, no streaming.
+export const WATCH_HINT = 'To wait for CI or a long command: go-getter watch --until done -- <command>';
+
 export default async function runCommand({ args, quiet }) {
   const [sub, ...rest] = args;
   if (!quiet) console.error('run: deprecated, use go-getter plan start --auto | next --auto | attempt | stop | status (draft decision plan-autonomy)');
@@ -65,12 +68,22 @@ export default async function runCommand({ args, quiet }) {
         const line = (st) => `step ${st.id} ${st.title}\n${st.brief}`;
         console.log(`next: ${line(r.step)}`);
         for (const st of r.steps.slice(1)) console.log(`parallel: ${line(st)}`);
+        console.log(WATCH_HINT);
       }
       else if (r.done) console.log('the run range is finished; a person ends the run with: go-getter run end');
       else console.log(`stop (${r.stop.code}): ${r.stop.reason}; hand over to the user`);
       return r.step ? 0 : r.done ? 0 : 1;
     }
     // One failed fix attempt on a step (red CI or a failing check); two stop the run on that step.
+    // A red check whose cause is outside the diff: recorded as such, counting no fix attempt; `run next` then stops as external-red.
+    if (sub === 'attempt' && rest[1] === '--external') {
+      const cause = rest.slice(2).join(' ').trim();
+      if (!cause) throw new Error('attempt --external needs the cause, one line: plan attempt <id> --external "<cause>"');
+      const text = noteExternal(project, rest[0], cause);
+      if (text === null) throw new Error(`no active run has step ${rest[0]}`);
+      console.log(`external cause recorded for step ${rest[0]}: ${text}; the run stops on it, no fix attempt counted`);
+      return 0;
+    }
     if (sub === 'attempt' && rest.length === 1) {
       const n = noteEvent(project, 'attempt', rest[0]);
       if (n === null) throw new Error(`no active run has step ${rest[0]}`);

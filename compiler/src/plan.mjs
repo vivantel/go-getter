@@ -463,7 +463,7 @@ export function formatNext(options, stops = []) {
   if (!options.length) return 'no step is ready: every pending step needs one that is not done';
   return options
     .map((o) => `${o.option}. ${o.id} ${o.title}${o.issue ? ` ${o.issue}` : ''} (${o.class})${o.parallel ? ` ${PARALLEL}` : ''}${o.doneWhen ? `\n   Done-when: ${o.doneWhen}` : ''}`)
-    .join('\n');
+    .join('\n') + '\nTo wait for CI or a long command: go-getter watch --until done -- <command>';
 }
 
 // The plan's text with `Issue: <reference>` as the first line of a step's block (the heading's next line).

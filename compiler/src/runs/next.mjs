@@ -86,6 +86,8 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     const gate = stepGate(step);
     if (gate) return stop(gate.code, gate.reason, id);
     if (step.state === 'blocked') return stop('human-needed', `step ${id} is blocked`, id);
+    const outside = run.counters?.external?.[id];
+    if (outside) return stop('external-red', `step ${id} is red for a cause outside the diff: ${outside}; record it in the report, do not fix it here, do not land`, id);
     const attempts = run.counters?.attempts?.[id] ?? 0;
     if (attempts >= MAX_ATTEMPTS) return stop('red-attempts', `step ${id} failed ${attempts} fix attempts`, id);
     const repeated = Object.entries(run.counters?.denials?.[id] ?? {}).find(([, n]) => n >= MAX_DENIALS);
@@ -102,6 +104,7 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
       const cand = byId.get(later);
       if (!cand || cand.state !== 'pending' || stepGate(cand) || cand.class === 'plan') continue;
       if (openNeeds(plan, cand, external).length) continue;
+      if (run.counters?.external?.[later]) continue;
       const n = run.counters?.attempts?.[later] ?? 0;
       if (n >= MAX_ATTEMPTS || Object.values(run.counters?.denials?.[later] ?? {}).some((d) => d >= MAX_DENIALS)) continue;
       const scope = effectiveScope(cand);
