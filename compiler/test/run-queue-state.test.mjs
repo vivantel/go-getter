@@ -2,7 +2,7 @@
 // repeats are deduplicated) and `plan state` writes a State section that regenerates identically and keeps the agent's own lines.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,13 +22,21 @@ function setup() {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
   execFileSync('git', ['config', 'user.name', 'Owner'], { cwd: dir });
   const env = { ...process.env, GO_GETTER_HOME: path.join(base, 'home') };
-  const saved = process.env.GO_GETTER_HOME;
+  // The hook recognises `go-getter` only when it resolves to this checkout's CLI, so the test puts one on PATH.
+  const bin = path.join(base, 'bin');
+  mkdirSync(bin);
+  symlinkSync(cli, path.join(bin, 'go-getter'));
+  const saved = { PATH: process.env.PATH, GO_GETTER_HOME: process.env.GO_GETTER_HOME };
+  process.env.PATH = `${bin}${path.delimiter}${saved.PATH}`;
   process.env.GO_GETTER_HOME = env.GO_GETTER_HOME;
   return {
     dir, plan: path.join(dir, 'docs/plans/p.md'),
     cli: (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, env, encoding: 'utf8' }),
     ask: (command) => { const r = evaluatePreTool(dir, { tool_name: 'Bash', tool_input: { command } }, 'claude-code'); return r.deny ? (r.reason ?? 'blocked') : null; },
-    cleanup: () => { saved === undefined ? delete process.env.GO_GETTER_HOME : (process.env.GO_GETTER_HOME = saved); rmSync(base, { recursive: true, force: true }); },
+    cleanup: () => {
+      for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+      rmSync(base, { recursive: true, force: true });
+    },
   };
 }
 
