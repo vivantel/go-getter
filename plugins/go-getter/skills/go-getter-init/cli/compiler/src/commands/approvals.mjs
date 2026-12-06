@@ -13,7 +13,7 @@ import { recordApproval } from '../telemetry/record.mjs';
 import { releaseApprovalId, releaseHead } from '../release.mjs';
 import { pendingRequests } from '../release-request.mjs';
 
-const USAGE = 'usage: go-getter approvals list [--json] | add <secret-path> -- <command> [args...] | allow <shape> | revoke (<id> | <shape> | --all)';
+const USAGE = 'usage: go-getter approvals list [--json] | add <secret-path> -- <command> [args...] | allow <shape> | release <version> [<sha>] | revoke (<id> | <shape> | --all)';
 
 const describe = (e) => `${e.id}  ${e.path}  ${e.command.join(' ')}  ${e.current ? 'current' : 'STALE: the code changed since it was approved'}  (${e.files} file${e.files === 1 ? '' : 's'}, approved ${e.approvedAt.slice(0, 10)})`;
 
