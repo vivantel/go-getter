@@ -2,7 +2,7 @@
 
 **Status legend**: `[ ]` pending | `[~]` in progress | `[x]` done | `[!]` blocked | `[>]` moved to another plan. Update a step's marker in place as you work; re-reading this file alone must tell any session what remains. Step fields as in `docs/plans/archive/v0.2-agent-core-hardening.md` (decision 0069). `‖` marks steps that can run in parallel.
 
-**Goal**: one entry point (`plan next`), one skill (`run-plan`), five stop classes, human decisions settled once on a start sheet.
+**Goal**: one entry point (`plan run`, owner decision of 2026-12-06; `plan next` and the other spellings become deprecated aliases), one skill (`run-plan`), five stop classes, human decisions settled once on a start sheet.
 
 Read first: the design `docs/plans/assets/single-run-flow-design.md` and the decision `draft-single-run-flow`. Every implementation step is a test that fails on the current code for the stated reason and passes after; never edit a test to pass. Issues are created with `go-getter plan issue` after a person approves each write (AGENTS.md), so no step carries an `Issue:` yet.
 
@@ -46,9 +46,16 @@ Done-when: the test fails before (an unknown flag; no stop) and passes after: an
 Progress 2026-12-04 · go-getter · feat/external-red-stop · done: `plan attempt <id> --external "<cause>"` records the cause (one line, 200 characters, in the run record, no fix attempt counted); `run next` then stops as `external-red` (class `external`) naming the cause, and a co-dispatched step with a recorded cause is skipped; `plan next` and `run next` print `go-getter watch --until done -- <command>`; the `autonomous-run` skill lists the stop; `external-red.test.mjs` (4 tests) · limit: the record is per step and is not cleared by a later attempt; a person ends the run or edits the step, S6 will turn it into a queue item · next: S5.
 
 
+### S4b Subcommand table and generated help — [ ]
+Class: implement · Effort: medium · Needs: S4 · Check: `node --test compiler/test/subcommand-table.test.mjs`
+Scope: `compiler/src/command-table.mjs`, `compiler/src/subcommand-table.mjs` (new), `compiler/bin/go-getter.mjs`, `compiler/src/commands/plan.mjs`, `compiler/src/commands/work.mjs`, `compiler/src/commands/pool.mjs`, `compiler/src/commands/queue.mjs`, `compiler/src/commands/worktree.mjs`, `compiler/src/commands/checkpoint.mjs`, `compiler/src/commands/approvals.mjs`, `compiler/src/commands/measure.mjs`, `compiler/test/subcommand-table.test.mjs`
+Do: every verb with subcommands (the ones above and any other whose usage line lists `a|b|c`) gets one row per subcommand: `name`, one-sentence `summary`, `usage`, `flags` (name, value, meaning), `status` (`current` or `deprecated`, a deprecated row names `replacedBy`). Single-purpose verbs keep their one row. Help is generated from the table and from nothing else: `go-getter <verb>` with no subcommand lists them one per line with a `[deprecated -> <replacedBy>]` mark, `go-getter <verb> <sub> --help` prints that row, `go-getter help --json` prints the whole table. No behaviour change.
+Done-when: the test fails before (no per-subcommand help, no table) and passes after: every dispatch case in a listed module has a row and every row has a case, every flag a module reads is listed, every `replacedBy` names an existing row, `plan` and `work` print their subcommand lists, and `help --json` parses.
+Decision: owner, 2026-12-06: table for multi-subcommand verbs only; the single entry point is named `plan run`.
+
 ### S5 The run record decides autonomy — [ ]
-Class: implement · Effort: high · Needs: S1, S3, S4 · Check: `node --test compiler/test/plan-next-record.test.mjs`
-Scope: `compiler/src/commands/plan.mjs`, `compiler/src/commands/run.mjs`, `compiler/src/runs/next.mjs`, `compiler/test/plan-next-record.test.mjs`
+Class: implement · Effort: high · Needs: S1, S3, S4, S4b · Check: `node --test compiler/test/plan-next-record.test.mjs`
+Scope: `compiler/src/commands/plan.mjs`, `compiler/src/commands/run.mjs`, `compiler/src/runs/next.mjs`, `compiler/src/subcommand-table.mjs`, `compiler/test/plan-next-record.test.mjs`
 Do: `plan next` always acts as a run (decision amendment 2026-12-04): with a run record it applies the caps, grants and counted stops; with none and an approved plan it opens a record from the project's answers; with none and an unapproved plan it stops as `owner` (`plan-unapproved`) naming the approval act. The manual listing is only `plan status` and `plan next --json`, which never start or advance a run. `--auto` and `run next` call the same function and print a deprecation notice.
 Done-when: the test fails before (plain `plan next` ignores the record's stops and lists steps) and passes after: the same plan gives the record's stop with a record, opens a record and returns the step when approved, stops as `owner` with `plan-unapproved` when not; `--auto` output is unchanged apart from the notice; `plan status` and `plan next --json` start nothing.
 
