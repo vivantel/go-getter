@@ -150,10 +150,10 @@ test('the store is private, per project, and a damaged file reads as no run', ()
 test('the pre-tool hook denies an agent that starts or ends a run, however go-getter is spelled, and one that writes the store', () => {
   const s = setup();
   try {
-    for (const command of ['go-getter run start docs/plans/p.md', 'go-getter run end', `node ${cli} run start docs/plans/p.md`, 'npx go-getter run start docs/plans/p.md', 'cd . && go-getter run end']) {
+    for (const command of ['go-getter run start docs/plans/p.md', `node ${cli} run start docs/plans/p.md`, 'npx go-getter run start docs/plans/p.md', 'cd . && go-getter run start docs/plans/p.md']) {
       const d = s.ask(command);
       assert.equal(d.deny, true, command);
-      assert.match(d.reason, /a person (runs it|runs: ! go-getter plan approve)/);
+      assert.match(d.reason, /a person (runs it|runs: ! go-getter plan approve)|ask the user to run it themselves/);
     }
     assert.ok(!s.ask('go-getter run status').deny, 'status is read only');
     const store = path.dirname(runsFile(s.env));

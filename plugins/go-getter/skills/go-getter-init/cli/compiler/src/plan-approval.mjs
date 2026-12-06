@@ -42,7 +42,8 @@ const locate = (file) => {
 // { <step id>: hash of the step's Do, Done-when and Check text }.
 export function stepHashes(text) {
   const out = {};
-  for (const s of parsePlan(text).steps) out[s.id] = sha(JSON.stringify([s.fields.Do ?? '', s.fields['Done-when'] ?? '', s.fields.Check ?? ''])).slice(0, 16);
+  // `Grants:` joins the hash only when a step has one, so an approval made before the start sheet stays current.
+  for (const s of parsePlan(text).steps) out[s.id] = sha(JSON.stringify([s.fields.Do ?? '', s.fields['Done-when'] ?? '', s.fields.Check ?? '', ...(s.fields.Grants ? [s.fields.Grants] : [])])).slice(0, 16);
   return out;
 }
 
@@ -50,14 +51,15 @@ export function stepHashes(text) {
 export const approvalId = (rel, hashes) => sha(JSON.stringify([rel, Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1))])).slice(0, 12);
 
 // A person's approval of the plan as it is now. Returns { changed, id }.
-export function recordApproval(file, { by, now = new Date(), env = process.env }) {
+export function recordApproval(file, { by, now = new Date(), env = process.env, sheet }) {
   const { project, rel } = locate(file);
   const hashes = stepHashes(readFileSync(file, 'utf8'));
   const id = approvalId(rel, hashes);
   const data = read(env);
   const entries = (data.projects[project] ??= {});
-  if (entries[rel]?.id === id) return { changed: false, id, entry: entries[rel] };
-  entries[rel] = { id, steps: Object.keys(hashes), hashes, by, approvedAt: now.toISOString().slice(0, 10) };
+  const same = entries[rel]?.id === id && (!sheet || JSON.stringify(entries[rel].sheet) === JSON.stringify(sheet));
+  if (same) return { changed: false, id, entry: entries[rel] };
+  entries[rel] = { id, steps: Object.keys(hashes), hashes, by, approvedAt: now.toISOString().slice(0, 10), ...(sheet ? { sheet } : {}) };
   write(data, env);
   return { changed: true, id, entry: entries[rel] };
 }

@@ -14,8 +14,9 @@ import { readFileSync } from 'node:fs';
 import { activeRun } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
-import { addItem, answerItem, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
+import { addItem, answerAndApply, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
 import { renderState, applyState } from '../runs/state.mjs';
+import { formatSheet } from '../runs/sheet.mjs';
 import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
@@ -93,7 +94,7 @@ async function planQueue(rest) {
       return 0;
     }
     if (verb === 'answer' && more.length === 2 && !more.some((a) => a.startsWith('--'))) {
-      const item = answerItem(project, more[0], more[1]);
+      const item = answerAndApply(project, more[0], more[1]);
       if (!item) throw new Error(`no active run has item ${more[0]}`);
       console.log(`answered ${item.id}: ${item.answer}`);
       return 0;
@@ -323,6 +324,7 @@ export default async function planCommand({ args, shared, io }) {
       const by = process.env.GIT_AUTHOR_NAME || execFileSync('git', ['config', 'user.name'], { env: cleanGitEnv(process.env), encoding: 'utf8' }).trim();
       const r = approvePlan(file, { by });
       console.log(r.changed ? `${path.relative(process.cwd(), file)}: ${r.text}` : `already ${r.text}`);
+      console.log(`\n${formatSheet(r.sheet, { id: r.id, rel: path.relative(process.cwd(), file) })}`);
       return 0;
     } catch (e) {
       console.error(`plan approve: ${e.message.split('\n')[0]}`);

@@ -36,7 +36,9 @@ export function openRun(project, file, o = {}) {
   const steps = plan.steps.slice(0, last + 1).filter((s) => ['pending', 'in progress', 'blocked'].includes(s.state)).map((s) => s.id);
   if (!steps.length) throw new Error('no step is left to do in that range');
   // Without --grant, the shapes the project's hitl answer lists (stored as one comma-separated string).
-  const grants = normaliseFree((o.grants.length ? o.grants : [].concat(adoptedData(project, 'run-grants') ?? [])).flatMap((g) => String(g).split(',')).map((g) => g.trim()).filter(Boolean));
+  // The start sheet the person approved names the shapes; a person's explicit --grant replaces it, and a plan approved before sheets existed falls back to the answer.
+  const sheet = approval.entry?.sheet;
+  const grants = normaliseFree((o.grants.length ? o.grants : (sheet ? sheet.shapes : [].concat(adoptedData(project, 'run-grants') ?? []))).flatMap((g) => String(g).split(',')).map((g) => g.trim()).filter(Boolean));
   const bad = grants.filter((g) => !isApprovable(g));
   if (bad.length) throw new Error(`--grant takes approvable command shapes (${APPROVABLE.join(', ')}, mcp:<server>:<tool>), not ${bad.join(', ')}; tags, releases, publishing and history rewrites always need a human`);
   // The spend cap is read from the telemetry log (runs/next.mjs), so a cap with recording off would never bind.
@@ -44,7 +46,7 @@ export function openRun(project, file, o = {}) {
   if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off; turn on telemetry-recording (metadata-log) or remove the cap`);
   // A host with no spend reader cannot bind the cap (decision 0144): say so plainly and start anyway.
   const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
-  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
+  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
   if (coverage.notice) console.error(`run: ${coverage.notice}`);
   return { record, notice: coverage.notice ?? null };
 }
@@ -68,6 +70,9 @@ export function printAdvance(result, { json, endHint }) {
     console.log(`next: ${line(result.step)}`);
     for (const st of result.steps.slice(1)) console.log(`parallel: ${line(st)}`);
     console.log(WATCH_HINT);
-  } else if (result.done) console.log(`the run range is finished; a person ends the run with: ${endHint}`);
+  } else if (result.done) {
+    const skipped = Object.entries(result.skipped ?? {});
+    console.log(`the run range is finished${skipped.length ? ` except step${skipped.length > 1 ? 's' : ''} ${skipped.map(([id, shape]) => `${id} (needs ${shape}, not on the start sheet)`).join(', ')}; see go-getter plan queue list` : ''}; end the run with: ${endHint}`);
+  }
   else console.log(`stop (${result.stop.code}): ${result.stop.reason}; hand over to the user`);
 }

@@ -77,7 +77,6 @@ test('an agent start is denied for an unapproved plan, --grant, chains, other fl
       'go-getter run start docs/plans/ok.md --hours': /needs a value/,
       'go-getter run start docs/plans/ok.md --hours 0': /needs a value/,
       'go-getter watch -- go-getter run start docs/plans/ok.md': /./,
-      'go-getter run end': /a person runs it/,
     };
     for (const [c, re] of Object.entries(cases)) {
       const d = s.ask(c);
@@ -90,7 +89,7 @@ test('an agent start is denied for an unapproved plan, --grant, chains, other fl
 test('human-only verbs stay denied, however go-getter is spelled', () => {
   const s = setup();
   try {
-    for (const c of ['go-getter plan approve docs/plans/none.md', `node ${cli} plan approve`, 'npx go-getter plan approve x.md', 'go-getter watch -- go-getter plan approve x.md', 'go-getter approvals allow pr-merge', `node ${cli} approvals add x`, 'go-getter watch --until done -- go-getter approvals revoke pr-merge', `node ${cli} run end`]) {
+    for (const c of ['go-getter plan approve docs/plans/none.md', `node ${cli} plan approve`, 'npx go-getter plan approve x.md', 'go-getter watch -- go-getter plan approve x.md', 'go-getter approvals allow pr-merge', `node ${cli} approvals add x`, 'go-getter watch --until done -- go-getter approvals revoke pr-merge']) {
       assert.equal(s.ask(c).deny, true, c);
     }
     const store = path.dirname(runsFile(s.env));
