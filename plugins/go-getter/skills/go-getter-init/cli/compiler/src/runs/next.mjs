@@ -8,6 +8,7 @@ import { readPlan, unapprovedReason, filesOf, openNeeds, unitStates, effectiveSc
 import { readLog } from '../telemetry/record.mjs';
 import { COVERAGES } from '../telemetry/schema.mjs';
 import { activeRun, noteStop } from './record.mjs';
+import { openBlocking } from './queue.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
 
@@ -72,6 +73,9 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
   };
   const spent = spentUsd(project, run);
   if (run.spendCapUsd && spent >= run.spendCapUsd) return stop('spend-cap', `spend $${spent.toFixed(2)} has reached the cap of $${run.spendCapUsd}`);
+  // A blocking item of the owner queue stops the run as `owner` until a person answers it (plan step S6); default and fyi items never stop it.
+  const blocking = openBlocking(run);
+  if (blocking) return stop('human-needed', `queue item ${blocking.id} blocks the run: ${blocking.question}${blocking.recommendation ? ` (recommended: ${blocking.recommendation})` : ''}; a person answers with: go-getter plan queue answer ${blocking.id} <choice>`, blocking.step);
   const plan = readPlan(path.join(project, run.plan));
   const byId = new Map(plan.steps.map((s) => [s.id, s]));
   const external = unitStates(project);

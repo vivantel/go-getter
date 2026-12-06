@@ -14,9 +14,13 @@ import { readFileSync } from 'node:fs';
 import { activeRun } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
+import { addItem, answerItem, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
+import { renderState, applyState } from '../runs/state.mjs';
+import { writeFileSync } from 'node:fs';
+import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -74,6 +78,91 @@ async function withClaims(root, file, status) {
   const { claimOverlay } = await import('../work/ops.mjs');
   const { remoteOf } = await import('../work/ledger.mjs');
   return claimOverlay(root, stemOf(file), status, { remote: remoteOf(root) });
+}
+
+// `plan queue add --class <blocking|default|fyi> --question <q> [--option <o>]... [--recommend <o>] [--proceeds <t>] [--step <id>] [--id <id>]`,
+// `plan queue list [--json]` and `plan queue answer <id> <choice>` (a person's act): the owner queue of the active run (plan step S6).
+async function planQueue(rest) {
+  const [verb, ...more] = rest;
+  const project = repoRoot(process.cwd());
+  try {
+    if (verb === 'list' && more.every((a) => a === '--json')) {
+      const items = listItems(project);
+      if (items === null || !activeRun(project)) throw new Error('no run is active; the queue lives in the run record');
+      console.log(more.includes('--json') ? JSON.stringify(items, null, 2) : items.length ? items.map(formatItem).join('\n') : 'the queue is empty');
+      return 0;
+    }
+    if (verb === 'answer' && more.length === 2 && !more.some((a) => a.startsWith('--'))) {
+      const item = answerItem(project, more[0], more[1]);
+      if (!item) throw new Error(`no active run has item ${more[0]}`);
+      console.log(`answered ${item.id}: ${item.answer}`);
+      return 0;
+    }
+    if (verb === 'add') {
+      const o = { options: [] };
+      for (let i = 0; i < more.length; i++) {
+        const v = () => (more[i + 1] !== undefined ? more[++i] : null);
+        const flag = more[i];
+        if (flag === '--class') o.class = v();
+        else if (flag === '--question') o.question = v();
+        else if (flag === '--option') o.options.push(v());
+        else if (flag === '--recommend') o.recommendation = v();
+        else if (flag === '--proceeds') o.proceeds = v();
+        else if (flag === '--step') o.step = v();
+        else if (flag === '--id') o.id = v();
+        else { o.bad = true; break; }
+      }
+      if (o.bad || !o.class || !o.question || o.options.includes(null)) {
+        console.error(USAGE);
+        return 2;
+      }
+      if (!QUEUE_CLASSES.includes(o.class)) throw new Error(`--class is one of ${QUEUE_CLASSES.join(', ')}`);
+      const r = addItem(project, o);
+      if (!r) throw new Error('no run is active; the queue lives in the run record');
+      console.log(r.added ? `queued ${r.item.id} [${r.item.class}]` : `already queued ${r.item.id}`);
+      return 0;
+    }
+  } catch (e) {
+    console.error(`plan queue: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
+  console.error(USAGE);
+  return 2;
+}
+
+// `plan state [plan] [--check]`: writes the State section of a plan from the markers, the run record and the issue state; --check writes
+// nothing and exits 1 when the section on disk is not what it would write (plan step S6).
+async function planState(rest) {
+  const check = rest.includes('--check');
+  const positional = rest.filter((a) => a !== '--check');
+  if (positional.length > 1 || positional.some((a) => a.startsWith('--'))) {
+    console.error(USAGE);
+    return 2;
+  }
+  const cwd = process.cwd();
+  try {
+    const project = repoRoot(cwd);
+    const file = resolvePlan(cwd, positional[0]);
+    const rel = path.relative(project, file).split(path.sep).join('/');
+    const source = trackerSource(file, { project, name: path.relative(cwd, file) });
+    const listed = await callSource(source, 'list');
+    if (!listed.ok) throw new Error(listed.error.message ?? 'the plan does not parse');
+    const status = planStatus({ file: path.relative(cwd, file), steps: listed.result.steps });
+    const run = activeRun(project);
+    const record = run && run.plan === rel ? run : (lastRun(project)?.plan === rel ? lastRun(project) : null);
+    const before = readFileSync(file, 'utf8');
+    const after = applyState(before, renderState({ plan: rel, steps: status.steps, run: record }));
+    if (check) {
+      console.log(after === before ? 'the State section is current' : 'the State section is out of date: run go-getter plan state');
+      return after === before ? 0 : 1;
+    }
+    if (after !== before) writeFileSync(file, after);
+    console.log(after === before ? `${rel}: State section unchanged` : `${rel}: State section written`);
+    return 0;
+  } catch (e) {
+    console.error(`plan state: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
 }
 
 const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (plan status and plan next --json only read)`;
@@ -172,6 +261,8 @@ export default async function planCommand({ args, shared, io }) {
   const err = io?.err ?? console.error;
   const [sub, ...rest] = args;
   if (sub === 'run') return planRun(rest);
+  if (sub === 'queue') return planQueue(rest);
+  if (sub === 'state') return planState(rest);
   if (sub === 'issue') {
     const o = parseIssueArgs(rest);
     if (!o) {

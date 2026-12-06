@@ -147,3 +147,14 @@ export function noteGate(project, gate, status, { env = process.env, now = () =>
   write(data, env);
   return gates.length;
 }
+
+// Changes the active run in place: `fn(run)` mutates it and returns a value; returns that value, or null when no run is active.
+// The one writer the owner queue (runs/queue.mjs) uses, so a run's items live in its record.
+export function updateActive(project, fn, { env = process.env, now = () => new Date() } = {}) {
+  const { data, key, entry } = load(project, env, now());
+  if (!entry.active) return null;
+  const out = fn(entry.active);
+  data.projects[key] = entry;
+  write(data, env);
+  return out ?? true;
+}

@@ -386,6 +386,8 @@ function approvalsStoreRefusal(project, payload) {
       if (call?.args[0] === 'approvals' && ['add', 'allow', 'release', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
       if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';
+      // A blocking queue item is the owner's question: an agent that answered it would unblock its own run (plan step S6).
+      if (call?.args[0] === 'plan' && call.args[1] === 'queue' && call.args[2] === 'answer') return 'blocked: a person answers an owner-queue item; ask the user to run: ! go-getter plan queue answer <id> <choice>';
       // A run changes what an agent may do without asking (decision 0130): a person starts and ends it.
       // `plan start --auto` and `plan stop` are the same acts as `run start` and `run end` (draft decision plan-autonomy).
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
