@@ -40,7 +40,7 @@ test('a branch behind the default branch gets the warning and stale: true', () =
   const f = fixture();
   try {
     f.mergeOnMaster();
-    const next = run(f.clone, 'next');
+    const next = run(f.clone, 'next', '--json');
     assert.match(next.stderr, /feat\/x is behind origin\/master by 1 commit/);
     assert.match(next.stdout, /1\.1/);
     const status = JSON.parse(run(f.clone, 'status', '--json').stdout);
@@ -53,7 +53,7 @@ test('a branch behind the default branch gets the warning and stale: true', () =
 test('an up-to-date branch gets neither', () => {
   const f = fixture();
   try {
-    const next = run(f.clone, 'next');
+    const next = run(f.clone, 'next', '--json');
     assert.equal(next.stderr, '');
     assert.equal(JSON.parse(run(f.clone, 'status', '--json').stdout).stale, false);
   } finally {
@@ -65,9 +65,9 @@ test('--from-default reads the default branch step states', () => {
   const f = fixture();
   try {
     f.mergeOnMaster();
-    const next = run(f.clone, 'next', '--from-default');
-    assert.match(next.stdout, /1\.2 Second/);
-    assert.doesNotMatch(next.stdout, /1\.1 First/);
+    const ids = JSON.parse(run(f.clone, 'next', '--from-default', '--json').stdout).map((s) => s.id);
+    assert.ok(ids.includes('1.2'));
+    assert.ok(!ids.includes('1.1'));
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }
@@ -77,7 +77,7 @@ test('an unreachable remote compares with the last fetch and says so', () => {
   const f = fixture();
   try {
     git(f.clone, 'remote', 'set-url', 'origin', path.join(f.dir, 'gone.git'));
-    const next = run(f.clone, 'next');
+    const next = run(f.clone, 'next', '--json');
     assert.match(next.stderr, /fetch failed; compared with the last fetched origin\/master/);
     assert.equal(next.status, 0);
   } finally {

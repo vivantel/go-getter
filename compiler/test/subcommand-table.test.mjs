@@ -73,7 +73,7 @@ test('a verb with no subcommand lists its subcommands one per line and exits 2',
   for (const row of SUBCOMMANDS.plan) assert.ok(text.includes(row.summary), `plan lists "${row.name}"`);
   const old = run('run');
   assert.equal(old.status, 2);
-  assert.match(old.stdout + old.stderr, /\[deprecated -> plan start --auto\]/);
+  assert.match(old.stdout + old.stderr, /\[deprecated -> plan run\]/);
 });
 
 test('<verb> <sub> --help prints that row and exits 0; the verb with --help lists them', () => {

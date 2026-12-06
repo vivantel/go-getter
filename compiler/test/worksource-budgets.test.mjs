@@ -39,9 +39,9 @@ test('a list over its cap is unavailable, and plan next and plan status refuse t
     mkdirSync(path.join(dir, 'docs/plans'), { recursive: true });
     const body = Array.from({ length: LIMITS.listItems + 1 }, (_, i) => `### ${i + 1} Step ${i + 1} — [ ]\nDone-when: ok.\n`).join('\n');
     writeFileSync(path.join(dir, 'docs/plans/big.md'), `# Big\n\n${body}`);
-    for (const sub of ['next', 'status']) {
-      const run = spawnSync(process.execPath, [cli, 'plan', sub], { cwd: dir, encoding: 'utf8' });
-      assert.equal(run.status, 1, sub);
+    for (const sub of [['next', '--json'], ['status']]) {
+      const run = spawnSync(process.execPath, [cli, 'plan', ...sub], { cwd: dir, encoding: 'utf8' });
+      assert.equal(run.status, 1, sub.join(' '));
       assert.match(run.stderr, /over its budget/);
       assert.equal(run.stdout, '');
     }

@@ -71,7 +71,7 @@ test('plan start --auto refuses a plan that is not approved, and run is deprecat
     assert.equal(activeRun(s.dir), null);
     const legacy = s.cli('run', 'start', 'docs/plans/ok.md');
     assert.equal(legacy.status, 0, legacy.stderr);
-    assert.match(legacy.stderr, /deprecated, use go-getter plan start --auto/);
+    assert.match(legacy.stderr, /deprecated, use go-getter plan run/);
   } finally { s.cleanup(); }
 });
 

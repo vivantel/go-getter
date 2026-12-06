@@ -186,7 +186,7 @@ test('plan status shows the issue state, the mismatch and the stale label; plan 
     const status = run('status');
     assert.equal(status.status, 0, status.stderr);
     assert.match(status.stdout, /\[~\] 1 One #11 \(mismatch: the plan marks the step done but its issue is open\)/);
-    assert.match(run('next').stdout, /no step is ready/, 'step 2 waits for step 1, whose issue is open');
+    assert.deepEqual(JSON.parse(run('next', '--json').stdout), [], 'step 2 waits for step 1, whose issue is open');
     const start = run('start', '2');
     assert.equal(start.status, 1);
     assert.match(start.stderr, /step 2 needs 1, not done yet/);
