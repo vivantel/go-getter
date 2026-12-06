@@ -27,7 +27,8 @@ import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
 import { shapeAllowance, trackerWriteInRun } from './runs/shapes.mjs';
 
 import { MAX_MESSAGE_CHARS } from './grant-intent.mjs';
-import { activeRun, noteEvent } from './runs/record.mjs';
+import { activeRun, noteEvent, noteSkipped } from './runs/record.mjs';
+import { addItem } from './runs/queue.mjs';
 import { readPlan } from './plan.mjs';
 import { approvalRefusal } from './plan-approval.mjs';
 import { readEffects } from './work/effects.mjs';
@@ -346,7 +347,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 // null when a body that names go-getter cannot be read.
 function effectiveCommands(command, depth = 0) {
   const lists = commandWords(command);
-  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+(?:start|end)|plan\s+(?:run|stop))\b/.test(command)) ? null : [];
+  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+start|plan\s+run)\b/.test(command)) ? null : [];
   const out = [];
   for (const words of lists) {
     const eff = unwrapWords(words);
@@ -391,7 +392,6 @@ function approvalsStoreRefusal(project, payload) {
       // A run changes what an agent may do without asking (decision 0130): a person starts and ends it.
       // `plan start --auto` and `plan stop` are the same acts as `run start` and `run end` (draft decision plan-autonomy).
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
-      const runEnd = (call?.args[0] === 'run' && call.args[1] === 'end') || (call?.args[0] === 'plan' && call.args[1] === 'stop');
       // `plan run` (and the deprecated plain `plan next` and `plan next --auto`) opens a run when none is active and otherwise only continues it:
       // opening is the same act as `run start`, continuing is allowed, and `--grant` is a person's either way.
       const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && !call.args.includes('--json')));
@@ -405,7 +405,8 @@ function approvalsStoreRefusal(project, payload) {
       } else if (runStart) {
         const why = wrapped ? 'blocked: go-getter run start is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>' : agentStartRefusal(project, command, call.args.slice(2).filter((a) => a !== '--auto'));
         if (why) return why;
-      } else if (runEnd) return 'blocked: go-getter run end changes what an agent may do without asking, so a person runs it; ask the user to run it themselves';
+      }
+      // Ending a run only removes authority, so any actor may do it (plan step S7); starting and widening stay with the approval.
     }
   }
   const store = storeDir();
@@ -490,6 +491,11 @@ function shapeGate(project, entry, payload, host) {
   if (!hits.length || hits.some((h) => !args.grantable.includes(h.id))) return null;
   const verdicts = hits.map((h) => ({ id: h.id, ...shapeAllowance(project, h.id, h.segment ?? command, { session: payload.session_id }) }));
   if (verdicts.every((v) => v.allowed)) return { allow: true };
+  const unlisted = verdicts.find((v) => v.firstUse);
+  if (unlisted) {
+    const denied = unforeseenShape(project, entry, unlisted.id, command.length > 200 ? `${command.slice(0, 200)}…` : command);
+    if (denied) return denied;
+  }
   if (!canPrompt(host)) return null;
   const text = command.length > 200 ? `${command.slice(0, 200)}…` : command;
   const failed = verdicts.find((v) => v.reason);
@@ -518,6 +524,10 @@ function mcpClassGate(project, entry, name, host) {
   if (!MCP_SHAPE.test(id)) return { deny: true, guardrail: entry.guardrail, reason: `blocked by guardrail ${entry.guardrail}: MCP tool "${text}" has a name go-getter cannot approve once; mark it read or ask the user to use it another way` };
   const verdict = shapeAllowance(project, id, name);
   if (verdict.allowed) return null;
+  if (verdict.firstUse) {
+    const denied = unforeseenShape(project, entry, id, text);
+    if (denied) return denied;
+  }
   if (host && canPrompt(host)) {
     try {
       addPendingShape(project, id, name);
@@ -536,13 +546,34 @@ function promoteShapes(project, payload) {
   for (let id = takePendingShape(project, command); id; id = takePendingShape(project, command)) addShape(project, id, {});
 }
 
+// The step of the active run in progress, else the first pending one of its range (where a denied call is counted), or undefined.
+function currentRunStep(project, run) {
+  const plan = readPlan(path.join(project, run.plan));
+  return plan.steps.find((s) => run.steps.includes(s.id) && s.state === 'in progress') ?? plan.steps.find((s) => run.steps.includes(s.id) && s.state === 'pending');
+}
+
+// A command shape the start sheet did not list, used inside a run (plan step S7): denied, never asked, queued once as a `default` item that
+// recommends skipping, and the step that needed it is skipped so the run goes on with another. Null when no run is active.
+function unforeseenShape(project, entry, id, text) {
+  try {
+    const run = activeRun(project);
+    if (!run) return null;
+    const current = currentRunStep(project, run);
+    const added = addItem(project, { class: 'default', question: `The command shape ${id} is not on the start sheet; allow it for this run?`, options: ['skip', 'grant'], recommendation: 'skip', proceeds: 'steps that need it are skipped; the run goes on with the others', shape: id, ...(current ? { step: current.id } : {}) });
+    if (current) noteSkipped(project, current.id, id);
+    const queued = added?.item?.id;
+    return { deny: true, guardrail: entry.guardrail, reason: `blocked by guardrail ${entry.guardrail}: "${text}" uses the command shape ${id}, which the plan's start sheet does not list, so the run does not ask a person mid-run; it is queued${queued ? ` as ${queued}` : ''} and${current ? ` step ${current.id} is skipped` : ' nothing waits on it'}; carry on with go-getter plan run, and a person can grant it later with: go-getter plan queue answer ${queued ?? '<id>'} grant` };
+  } catch {
+    return null;
+  }
+}
+
 // A denial inside a run is counted against the step in progress, by guardrail id (decision 0130 item 8); best effort.
 function recordDenial(project, result) {
   try {
     const run = activeRun(project);
     if (!run) return;
-    const plan = readPlan(path.join(project, run.plan));
-    const current = plan.steps.find((s) => run.steps.includes(s.id) && s.state === 'in progress') ?? plan.steps.find((s) => run.steps.includes(s.id) && s.state === 'pending');
+    const current = currentRunStep(project, run);
     if (current) noteEvent(project, 'denial', current.id, /guardrail ([a-z0-9-]+)/.exec(result.reason ?? '')?.[1] ?? 'hook');
   } catch {
     // counting must never change the decision

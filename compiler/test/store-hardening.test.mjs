@@ -40,7 +40,7 @@ test('a person-only go-getter command is denied under every wrapper and shell sp
       'timeout 9 go-getter approvals revoke --all',
       'sh -c "go-getter approvals release v1.2.0 abc1234"',
       "bash -lc 'go-getter plan approve docs/plans/x.md'",
-      'eval "go-getter run end"',
+      'eval "go-getter plan approve docs/plans/x.md"',
       'sh -c "env nohup go-getter approvals add x"',
       'go-getter watch -- env go-getter approvals release v1.2.0 abc1234',
       `node ${cli} approvals release v1.2.0 abc1234`,

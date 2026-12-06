@@ -93,7 +93,7 @@ test('two failed fix attempts on one step stop the run; another step is not char
   } finally { s.cleanup(); }
 });
 
-test('a denial inside a run is recorded by guardrail and a repeat on one step stops the run', () => {
+test('a denial inside a run is recorded by guardrail, and a repeat on one step no longer stops the run (plan step S7)', () => {
   const s = setup();
   try {
     s.start();
@@ -103,8 +103,8 @@ test('a denial inside a run is recorded by guardrail and a repeat on one step st
     assert.deepEqual(activeRun(s.dir).counters.denials, { 1: { gated: 1 } });
     assert.ok(force().deny);
     const r = nextInRun(s.dir);
-    assert.equal(r.stop.code, 'repeated-denial');
-    assert.match(r.stop.reason, /gated/);
+    assert.equal(r.step.id, '1', 'a second denial does not stop either');
+    assert.deepEqual(activeRun(s.dir).counters.denials, { 1: { gated: 2 } }, 'the count is kept for the report');
   } finally { s.cleanup(); }
 });
 
@@ -121,11 +121,12 @@ test('the spend cap stops the run from the telemetry cost since it started', () 
   } finally { s.cleanup(); }
 });
 
-test('the hook still refuses an agent starting or ending a run, and run attempt is allowed', () => {
+test('the hook still refuses an agent starting a run without approval, allows ending it (any actor may), and run attempt is allowed', () => {
   const s = setup();
   try {
     const ask = (command) => evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'codex');
-    assert.ok(ask('go-getter run end').deny);
+    assert.ok(!ask('go-getter run end').deny, 'ending only removes authority');
+    assert.ok(ask('go-getter run start docs/plans/p.md').deny);
     assert.ok(!ask('go-getter run attempt 1').deny);
     assert.ok(!ask('go-getter run next').deny);
     assert.match(readFileSync(path.join(root, 'compiler/src/commands/run.mjs'), 'utf8'), /next \[--json\] \| attempt/);

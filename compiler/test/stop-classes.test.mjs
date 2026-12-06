@@ -10,7 +10,7 @@ import { nextInRun, STOP_CLASSES, STOP_VERDICTS, classOf } from '../src/runs/nex
 import { buildReport } from '../src/runs/report.mjs';
 
 const EXPECTED = {
-  owner: ['human-needed', 'plan-unapproved', 'spend-cap', 'no-run', 'repeated-denial'],
+  owner: ['human-needed', 'plan-unapproved', 'spend-cap', 'no-run'],
   time: ['window', 'timeout'],
   blocked: ['needs-open', 'red-attempts'],
   external: ['external-red'],

@@ -158,3 +158,22 @@ export function updateActive(project, fn, { env = process.env, now = () => new D
   write(data, env);
   return out ?? true;
 }
+
+// A step the run skips because a command shape it needs was not on the start sheet (plan step S7): { <step>: <shape id> }.
+export function noteSkipped(project, step, shape, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    if (!run.steps.includes(step)) return null;
+    (run.counters ??= { attempts: {}, denials: {} }).skipped = { ...run.counters.skipped, [step]: shape };
+    return shape;
+  }, { env, now });
+}
+
+// A person grants a shape mid-run (answering a queue item): the shape joins the grants and the steps skipped for it are back in play.
+export function grantShape(project, shape, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    if (!run.grants.includes(shape)) run.grants.push(shape);
+    const skipped = run.counters?.skipped ?? {};
+    for (const [step, s] of Object.entries(skipped)) if (s === shape) delete skipped[step];
+    return shape;
+  }, { env, now });
+}

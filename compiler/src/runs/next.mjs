@@ -16,7 +16,6 @@ export { STOP_CLASSES, STOP_VERDICTS, classOf } from './stop-classes.mjs';
 import { classOf } from './stop-classes.mjs';
 
 export const MAX_ATTEMPTS = 2;
-export const MAX_DENIALS = 2;
 
 // Dollars spent since the run started, from the telemetry metadata log (records carry `cost`).
 // The coverage notes of the spend records of a run (see COVERAGES), in a fixed order.
@@ -84,6 +83,7 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
   for (const id of run.steps) {
     const step = byId.get(id);
     if (!step || ['done', 'moved'].includes(step.state)) continue;
+    if (run.counters?.skipped?.[id]) continue; // a shape it needs is not on the start sheet; the item is queued (plan step S7)
     if (unapproved) return stop('plan-unapproved', unapproved, id);
     // A plan-class step drafts a design for the owner's sign-off, so a run stops on it by default (the same as `Human:`).
     if (step.class === 'plan' && !step.human) return stop('human-needed', `step ${id} is a plan-class step: its design needs the owner's sign-off`, id);
@@ -94,8 +94,6 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     if (outside) return stop('external-red', `step ${id} is red for a cause outside the diff: ${outside}; record it in the report, do not fix it here, do not land`, id);
     const attempts = run.counters?.attempts?.[id] ?? 0;
     if (attempts >= MAX_ATTEMPTS) return stop('red-attempts', `step ${id} failed ${attempts} fix attempts`, id);
-    const repeated = Object.entries(run.counters?.denials?.[id] ?? {}).find(([, n]) => n >= MAX_DENIALS);
-    if (repeated) return stop('repeated-denial', `step ${id} was denied ${repeated[1]} times by ${repeated[0]}`, id);
     const open = openNeeds(plan, step, external);
     if (open.length) return stop('needs-open', `step ${id} needs ${open.join(', ')}, which is not done`, id);
     const brief = (st, n) => ({ id: st.id, title: st.title, state: st.state, check: st.check ?? null, doneWhen: st.doneWhen ?? null, brief: stepBrief(path.join(project, run.plan), st, planText), ...(st.fields.Issue ? { issue: st.fields.Issue } : {}), attempts: n });
@@ -110,7 +108,7 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
       if (openNeeds(plan, cand, external).length) continue;
       if (run.counters?.external?.[later]) continue;
       const n = run.counters?.attempts?.[later] ?? 0;
-      if (n >= MAX_ATTEMPTS || Object.values(run.counters?.denials?.[later] ?? {}).some((d) => d >= MAX_DENIALS)) continue;
+      if (n >= MAX_ATTEMPTS || run.counters?.skipped?.[later]) continue;
       const scope = effectiveScope(cand);
       if (overlapsAny(scope, taken)) continue;
       taken.push({ unit: later, scope });
@@ -118,5 +116,6 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     }
     return { step: first, steps };
   }
-  return { done: true };
+  const skipped = run.counters?.skipped ?? {};
+  return { done: true, ...(Object.keys(skipped).length ? { skipped } : {}) };
 }

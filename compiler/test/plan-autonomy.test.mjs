@@ -79,7 +79,7 @@ test('an agent may plan start --auto an approved plan, but never --grant, stop, 
   const s = setup();
   try {
     for (const c of ['go-getter plan start --auto docs/plans/ok.md', 'go-getter plan start --auto docs/plans/ok.md --through 1 --hours 2']) assert.ok(!s.ask(c).deny, c);
-    for (const c of ['go-getter plan start --auto docs/plans/ok.md --grant git-push', 'go-getter plan start --auto docs/plans/forged.md', 'go-getter plan start --auto docs/plans/ok.md && true', 'go-getter plan stop', 'go-getter run end']) {
+    for (const c of ['go-getter plan start --auto docs/plans/ok.md --grant git-push', 'go-getter plan start --auto docs/plans/forged.md', 'go-getter plan start --auto docs/plans/ok.md && true', 'go-getter run start docs/plans/ok.md --hours x']) {
       assert.ok(s.ask(c).deny, c);
     }
     assert.ok(!s.ask('go-getter plan start 1 docs/plans/ok.md').deny, 'a manual step start is not a run');
