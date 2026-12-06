@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { isCommand, usageLine } from '../src/command-table.mjs';
+import { isTabled, findRow, listing, rowHelp, helpJson } from '../src/subcommand-table.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const [command, ...args] = process.argv.slice(2);
@@ -28,6 +29,10 @@ async function main() {
     case undefined:
     case '--help':
     case 'help':
+      if (args.includes('--json')) {
+        console.log(JSON.stringify(helpJson(), null, 2));
+        return 0;
+      }
       console.log(usageLine());
       return 0;
     case 'check': {
@@ -36,6 +41,19 @@ async function main() {
       return run(checkNames().includes(name) ? `compiler/src/checks/${name}.mjs` : '', `check ${name}`, rest);
     }
     default:
+      // Help for a verb with subcommands comes from the subcommand table: `<verb> --help` lists them, `<verb> <sub> --help` prints one.
+      if (isTabled(command) && args.some((a) => a === '--help' || a === '-h')) {
+        const [sub, ...more] = args.filter((a) => a !== '--help' && a !== '-h');
+        const found = sub && !sub.startsWith('-') ? findRow(command, sub, ...more) : undefined;
+        console.log(found ? rowHelp(found, command) : listing(command));
+        return 0;
+      }
+      // A verb with no subcommand, or one the table does not know, lists them and exits 2 (a person typing the verb sees the choices).
+      if (isTabled(command) && (!args[0] || args[0].startsWith('-') || !findRow(command, args[0]))) {
+        console.error(args[0] && !args[0].startsWith('-') ? `go-getter ${command}: unknown subcommand "${args[0]}"` : `go-getter ${command}: a subcommand is required`);
+        console.error(listing(command));
+        return 2;
+      }
       if (!isCommand(command)) {
         console.error(`go-getter: unknown command "${command}"`);
         console.error(usageLine());
