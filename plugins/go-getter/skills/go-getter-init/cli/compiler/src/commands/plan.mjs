@@ -3,7 +3,7 @@
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
 import path from 'node:path';
 import { format } from 'node:util';
-import { resolvePlan, stemOf, activePlanFiles, planStatus, nextSteps, nextStops, unitStates, formatStatus, formatNext, startStep, doneStep, repoRoot, formatBrief } from '../plan.mjs';
+import { resolvePlan, unapprovedReason, stemOf, activePlanFiles, planStatus, nextSteps, nextStops, unitStates, formatStatus, formatNext, startStep, doneStep, repoRoot, formatBrief } from '../plan.mjs';
 import { trackerSource } from '../trackers/index.mjs';
 import { planIssue, relPlan, VERBS } from '../trackers/write.mjs';
 import { callSource } from '../trackers/worksource.mjs';
@@ -12,9 +12,11 @@ import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { activeRun } from '../runs/record.mjs';
+import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
+import { classOf } from '../runs/stop-classes.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -74,11 +76,70 @@ async function withClaims(root, file, status) {
   return claimOverlay(root, stemOf(file), status, { remote: remoteOf(root) });
 }
 
+const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (plan status and plan next --json only read)`;
+
+// `plan run [plan] [--through N] [--hours H] [--grant <id>]... [--json]` (plan step S5): the one verb that acts. With a run record it applies the
+// record's caps, grants and stops; with none and an approved plan it opens a record from the project's answers and acts; with none and an
+// unapproved plan it stops as `owner` (plan-unapproved) naming the approval act. The deprecated spellings call this function.
+async function planRun(rest, deprecated) {
+  if (deprecated) console.error(DEPRECATED(deprecated));
+  const o = { grants: [] };
+  const positional = [];
+  for (let i = 0; i < rest.length; i++) {
+    const value = () => (rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : null);
+    if (rest[i] === '--json') o.json = true;
+    else if (rest[i] === '--through') o.through = value();
+    else if (rest[i] === '--hours') o.hours = Number(value());
+    else if (rest[i] === '--grant') o.grants.push(value());
+    else if (rest[i].startsWith('--')) o.bad = true;
+    else positional.push(rest[i]);
+  }
+  if (o.bad || positional.length > 1 || o.through === null || o.grants.includes(null) || (o.hours !== undefined && Number.isNaN(o.hours))) {
+    console.error(USAGE);
+    return 2;
+  }
+  const cwd = process.cwd();
+  try {
+    const project = repoRoot(cwd);
+    const active = activeRun(project);
+    const opening = o.through !== undefined || o.hours !== undefined || o.grants.length > 0;
+    if (active) {
+      if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop`);
+      if (positional[0] && path.resolve(cwd, positional[0]) !== path.resolve(project, active.plan)) throw new Error(`a run is active on ${active.plan}, not ${positional[0]}; a person ends it with: go-getter plan stop`);
+    } else {
+      const file = resolvePlan(cwd, positional[0]);
+      const rel = path.relative(cwd, file);
+      const blocked = unapprovedReason(file);
+      if (blocked) {
+        const reason = /plan approve/.test(blocked) ? blocked : `${blocked}; a person approves it once: go-getter plan approve ${rel}`;
+        const stop = { code: 'plan-unapproved', class: classOf('plan-unapproved'), reason };
+        if (o.json) console.log(JSON.stringify({ stop }, null, 2));
+        else console.log(`stop (${stop.code}): ${reason}; hand over to the user`);
+        return 1;
+      }
+      const { record, notice } = openRun(project, file, o);
+      if (notice) console.error(`plan run: ${notice}`);
+      (o.json ? console.error : console.log)(`run started: ${describeRun(record)}`);
+    }
+    const { code, result, error } = advanceRun(project);
+    if (error) {
+      console.error(`plan run: ${error}`);
+      return 1;
+    }
+    printAdvance(result, { json: o.json, endHint: 'go-getter plan stop' });
+    return code;
+  } catch (e) {
+    console.error(`plan run: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
+}
+
 // `plan start --auto [plan] ...`, `plan next --auto [--json]`, `plan attempt <id>` and `plan stop` forward to the run command.
 // Returns its exit code, or undefined when the call is not one of these.
 async function autonomy(sub, rest) {
   const forward = async (args) => (await import('./run.mjs')).default({ args, quiet: true });
   if (sub === 'start' && rest.includes('--auto')) {
+    console.error(DEPRECATED('start --auto'));
     const args = rest.filter((a) => a !== '--auto');
     const flagsWithValue = ['--through', '--hours', '--grant'];
     const positional = args.filter((a, i) => !a.startsWith('--') && !flagsWithValue.includes(args[i - 1]));
@@ -97,7 +158,9 @@ async function autonomy(sub, rest) {
       return 1;
     }
   }
-  if (sub === 'next' && rest.includes('--auto')) return forward(['next', ...rest.filter((a) => a !== '--auto')]);
+  if (sub === 'next' && rest.includes('--auto')) return planRun(rest.filter((a) => a !== '--auto'), 'next --auto');
+  // Plain `plan next` acts as a run (decision amendment 2026-12-04); only `plan next --json` still reads.
+  if (sub === 'next' && !rest.includes('--json')) return planRun(rest, 'next');
   if (sub === 'attempt') return forward(['attempt', ...rest]);
   if (sub === 'stop' && !rest.length) return forward(['end']);
   return undefined;
@@ -108,6 +171,7 @@ export default async function planCommand({ args, shared, io }) {
   const out = io?.out ?? console.log;
   const err = io?.err ?? console.error;
   const [sub, ...rest] = args;
+  if (sub === 'run') return planRun(rest);
   if (sub === 'issue') {
     const o = parseIssueArgs(rest);
     if (!o) {

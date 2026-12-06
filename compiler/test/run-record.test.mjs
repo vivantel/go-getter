@@ -173,7 +173,7 @@ test('the pre-tool hook denies an agent that approves a drafted plan, however go
       assert.equal(d.deny, true, command);
       assert.match(d.reason, /! go-getter plan approve <plan>/);
     }
-    for (const command of ['go-getter plan start 1', 'go-getter plan next', 'go-getter plan status']) assert.ok(!s.ask(command).deny, command);
+    for (const command of ['go-getter plan start 1', 'go-getter plan next --json', 'go-getter plan status']) assert.ok(!s.ask(command).deny, command);
   } finally {
     s.cleanup();
   }

@@ -16,10 +16,12 @@ const dep = (verb, name, summary, tail, flags, replacedBy) => row(verb, name, su
 export const SUBCOMMANDS = {
   plan: [
     row('plan', 'status', 'Read a plan and show every step with its marker; starts and advances nothing.', '[plan] [--json] [--from-default]', [JSON_F, { name: '--from-default', meaning: 'read the plan as it is on the default branch' }]),
-    row('plan', 'next', 'List the steps that are ready now (read-only unless a run is active).', '[plan] [--json] [--from-default]', [JSON_F, { name: '--from-default', meaning: 'read the plan as it is on the default branch' }]),
     row('plan', 'start', 'Mark a step in progress and optionally open its worktree.', '<id> [plan] [--worktree <slug>]', [{ name: '--worktree', meaning: 'slug of the worktree to open for the step' }]),
-    row('plan', 'start --auto', 'Open an autonomous run on a plan.', '[plan] [--through N] [--hours H] [--grant <id>]...', [{ name: '--auto', meaning: 'start a run instead of one step' }, { name: '--through', meaning: 'last step number the run may reach' }, { name: '--hours', meaning: 'wall-clock cap of the run' }, { name: '--grant', meaning: 'a grant id the run may use (repeatable)' }]),
-    row('plan', 'next --auto', 'Return the run\'s next step or its stop.', '[--json]', [{ name: '--auto', meaning: 'act as the active run' }, JSON_F]),
+    row('plan', 'run', 'The one verb that acts: continue the active run, or open one on an approved plan, and return the next step or the stop.', '[plan] [--through N] [--hours H] [--grant <id>]... [--json]', [{ name: '--through', meaning: 'last step number the run may reach (opening only)' }, { name: '--hours', meaning: 'wall-clock cap of the run (opening only)' }, { name: '--grant', meaning: 'a grant id the run may use (opening only; a person runs it)' }, JSON_F]),
+    row('plan', 'next --json', 'List the steps that are ready now; reads only and starts nothing.', '[plan]', [JSON_F]),
+    dep('plan', 'next', 'Acts as plan run.', '[plan]', [], 'plan run'),
+    dep('plan', 'next --auto', 'Acts as plan run.', '[--json]', [{ name: '--auto', meaning: 'kept for old callers' }, JSON_F], 'plan run'),
+    dep('plan', 'start --auto', 'Opens a run; plan run opens one on the first call.', '[plan] [--through N] [--hours H] [--grant <id>]...', [{ name: '--auto', meaning: 'start a run instead of one step' }, { name: '--through', meaning: 'last step number the run may reach' }, { name: '--hours', meaning: 'wall-clock cap of the run' }, { name: '--grant', meaning: 'a grant id the run may use (repeatable)' }], 'plan run'),
     row('plan', 'done', 'Mark a step done.', '<id> [plan]'),
     row('plan', 'attempt', 'Record a red check of the active run, or one whose cause is outside the diff.', '<id> [--external "<cause>"]', [{ name: '--external', meaning: 'one-line cause outside the diff; counts no fix attempt' }]),
     row('plan', 'stop', 'End the active run.', ''),
@@ -28,9 +30,9 @@ export const SUBCOMMANDS = {
     row('plan', 'approve', 'Approve a drafted plan.', '[plan]'),
   ],
   run: [
-    dep('run', 'start', 'Open a run on a plan.', '<plan> [--through N] [--hours H] [--grant <id>]...', [{ name: '--through', meaning: 'last step number the run may reach' }, { name: '--hours', meaning: 'wall-clock cap' }, { name: '--grant', meaning: 'a grant id the run may use' }], 'plan start --auto'),
+    dep('run', 'start', 'Open a run on a plan.', '<plan> [--through N] [--hours H] [--grant <id>]...', [{ name: '--through', meaning: 'last step number the run may reach' }, { name: '--hours', meaning: 'wall-clock cap' }, { name: '--grant', meaning: 'a grant id the run may use' }], 'plan run'),
     dep('run', 'status', 'Show the active run.', '[--json]', [JSON_F], 'plan status'),
-    dep('run', 'next', 'Return the run\'s next step or its stop.', '[--json]', [JSON_F], 'plan next --auto'),
+    dep('run', 'next', 'Return the run\'s next step or its stop.', '[--json]', [JSON_F], 'plan run'),
     dep('run', 'attempt', 'Record a red check of the run.', '<step> [--external "<cause>"]', [{ name: '--external', meaning: 'one-line cause outside the diff' }], 'plan attempt'),
     dep('run', 'end', 'End the run.', '', [], 'plan stop'),
   ],

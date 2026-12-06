@@ -133,12 +133,13 @@ test('CLI: plan next and check plans on a fixture project', (t) => {
   writeFileSync(path.join(dir, 'docs/plans/fixture.md'), FIXTURE);
   const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8' });
 
-  const next = run('plan', 'next');
+  const next = run('plan', 'next', '--json');
   assert.equal(next.status, 0, next.stderr);
-  assert.match(next.stdout, /^1\. 1\.2 Parallel one \(review\) ‖\n {3}Done-when: one is reviewed\.\n2\. 1\.2a /);
-  assert.match(next.stdout, /4\. 1\.7 Ready, debug \(debug\)\n/);
-  assert.doesNotMatch(next.stdout, /1\.8/);
-  assert.equal(JSON.parse(run('plan', 'next', '--json').stdout).length, 4);
+  const ready = JSON.parse(next.stdout);
+  assert.equal(ready.length, 4);
+  assert.deepEqual(ready.map((s) => s.id).slice(0, 2), ['1.2', '1.2a']);
+  assert.equal(ready[3].id, '1.7');
+  assert.ok(!ready.some((s) => s.id === '1.8'));
   assert.match(run('plan', 'status').stdout, /1\/9 done, 1 in progress, 0 blocked, 1 moved, 6 pending/);
   assert.equal(run('check', 'plans').status, 0);
 
@@ -146,15 +147,12 @@ test('CLI: plan next and check plans on a fixture project', (t) => {
   const check = run('check', 'plans');
   assert.equal(check.status, 1);
   assert.match(check.stderr, /archive\/old\.md:1: step 1 needs unknown step 2/);
-  assert.equal(run('plan', 'next').status, 0); // archived plans are not candidates for the default plan
+  assert.equal(run('plan', 'next', '--json').status, 0); // archived plans are not candidates for the default plan
   writeFileSync(path.join(dir, 'docs/plans/second.md'), '### 1 One — [ ]\n');
-  const all = run('plan', 'next'); // several active plans: each is read under its own header
-  assert.equal(all.status, 0);
-  assert.match(all.stdout, /^== docs\/plans\/second\.md\n1\. 1 One \(implement\)$/m);
   assert.match(run('plan', 'status').stdout, /^== docs\/plans\/second\.md$/m);
   assert.equal(run('plan', 'next', '--json').status, 1); // --json needs one plan named
   assert.match(run('plan', 'start', '1').stderr, /several plans in docs\/plans; name one/); // an id is ambiguous across plans
-  assert.match(run('plan', 'next', 'docs/plans/second.md').stdout, /^1\. 1 One \(implement\)$/m);
+  assert.deepEqual(JSON.parse(run('plan', 'next', '--json', 'docs/plans/second.md').stdout).map((s) => s.id), ['1']);
   assert.equal(run('plan', 'bogus').status, 2);
 });
 
@@ -280,17 +278,16 @@ test('plan status with several plans keeps a failing plan\'s error on stderr and
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('plan next with several plans works from a subdirectory of the repository', () => {
+test('plan status with several plans works from a subdirectory of the repository', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'gg-plan-sub-'));
   execFileSync('git', ['init', '-q'], { cwd: dir, env: cleanGitEnv(process.env) });
   mkdirSync(path.join(dir, 'docs/plans'), { recursive: true });
   writeFileSync(path.join(dir, 'docs/plans/a.md'), '### 1 Alpha — [ ]\n');
   writeFileSync(path.join(dir, 'docs/plans/b.md'), '### 1 Beta — [x]\n');
-  const r = spawnSync(process.execPath, [cli, 'plan', 'next'], { cwd: path.join(dir, 'docs'), encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'plan', 'status'], { cwd: path.join(dir, 'docs'), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /^== docs\/plans\/a\.md\n1\. 1 Alpha \(implement\)$/m);
-  assert.doesNotMatch(r.stdout, /Beta|b\.md/); // a plan with nothing ready prints no header
-  writeFileSync(path.join(dir, 'docs/plans/a.md'), '### 1 Alpha — [x]\n');
-  assert.match(spawnSync(process.execPath, [cli, 'plan', 'next'], { cwd: dir, encoding: 'utf8' }).stdout, /no step is ready in any plan/);
+  assert.match(r.stdout, /^== docs\/plans\/a\.md$/m);
+  assert.match(r.stdout, /^== docs\/plans\/b\.md$/m);
+  assert.match(r.stdout, /1 Alpha/);
   rmSync(dir, { recursive: true, force: true });
 });

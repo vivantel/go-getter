@@ -1,23 +1,14 @@
 // go-getter run start <plan> [--through N] [--hours H] [--grant <id>]... | status [--json] | next [--json] | attempt <step> | end
 // An autonomous run (decisions 0130, 0186): started on an approved plan or by a person; the record is read by the pre-tool hook. `end` and
 // `--grant` change what an agent may do, so a person runs them; the hook refuses an agent's call to either.
-import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { activeRun, lastRun, startRun, endRun, noteEvent, noteExternal, DEFAULT_HOURS } from '../runs/record.mjs';
-import { readPlan, repoRoot, unapprovedReason } from '../plan.mjs';
-import { approvalStatus } from '../plan-approval.mjs';
-import { settleSpend } from '../spend/index.mjs';
-import { nextInRun } from '../runs/next.mjs';
-import { syncRunBranch } from '../plan-stale.mjs';
+import { activeRun, lastRun, endRun, noteEvent, noteExternal } from '../runs/record.mjs';
+import { repoRoot } from '../plan.mjs';
+import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { buildReport, reportStep, runPlanPath } from '../runs/report.mjs';
 import { planIssue, relPlan } from '../trackers/write.mjs';
-import { APPROVABLE, isApprovable, normaliseFree } from '../gate.mjs';
-import { loadPolicy } from '../routing/policy.mjs';
-import { adoptedData } from '../governance.mjs';
-import { telemetryConfig } from '../telemetry/record.mjs';
-import { packageCapabilities } from '../governance.mjs';
-import { detect } from '../detect.mjs';
-import { spendCoverage } from '../runs/spend.mjs';
+
+export { WATCH_HINT } from '../runs/open.mjs';
 
 const USAGE = 'usage: go-getter run start <plan> [--through N] [--hours H] [--grant <id>]... | status [--json] | next [--json] | attempt <step> | end';
 
@@ -36,43 +27,26 @@ function parseStart(rest) {
   return { ...o, plan: positional[0] };
 }
 
-const describe = (r) => `plan ${r.plan}, steps ${r.steps.join(', ')} (through ${r.through}), started ${r.startedAt}, times out ${r.timeoutAt}${r.spendCapUsd ? `, spend cap $${r.spendCapUsd}` : ''}${r.grants.length ? `, grants: ${r.grants.join(', ')}` : ''}`;
-
-// The exact form of a CI wait (plan step S4): one final result, no streaming.
-export const WATCH_HINT = 'To wait for CI or a long command: go-getter watch --until done -- <command>';
-
 export default async function runCommand({ args, quiet }) {
   const [sub, ...rest] = args;
-  if (!quiet) console.error('run: deprecated, use go-getter plan start --auto | next --auto | attempt | stop | status (draft decision plan-autonomy)');
+  if (!quiet) console.error('run: deprecated, use go-getter plan run (plan status to read, plan attempt, plan stop)');
   const project = repoRoot(process.cwd());
   try {
     if (sub === 'status' && rest.every((a) => a === '--json')) {
       const active = activeRun(project);
       if (rest.includes('--json')) console.log(JSON.stringify({ active, last: lastRun(project) }, null, 2));
-      else console.log(active ? `run active: ${describe(active)}` : 'no run is active');
+      else console.log(active ? `run active: ${describeRun(active)}` : 'no run is active');
       return 0;
     }
     // The next step of the range, or why the run stops and hands over (exit 1). Metadata only.
     if (sub === 'next' && rest.every((a) => a === '--json')) {
-      const active = activeRun(project);
-      // The plan is read from this branch after the default branch is merged into it, or not read at all (plan step S1).
-      const synced = active ? syncRunBranch(project) : { ok: true };
-      if (!synced.ok) {
-        console.error(`run: ${synced.reason}`);
+      const { code, result, error } = advanceRun(project);
+      if (error) {
+        console.error(`run: ${error}`);
         return 1;
       }
-      if (active?.spendCapUsd) settleSpend(project, active);
-      const r = nextInRun(project);
-      if (rest.includes('--json')) console.log(JSON.stringify(r, null, 2));
-      else if (r.step) {
-        const line = (st) => `step ${st.id} ${st.title}\n${st.brief}`;
-        console.log(`next: ${line(r.step)}`);
-        for (const st of r.steps.slice(1)) console.log(`parallel: ${line(st)}`);
-        console.log(WATCH_HINT);
-      }
-      else if (r.done) console.log('the run range is finished; a person ends the run with: go-getter run end');
-      else console.log(`stop (${r.stop.code}): ${r.stop.reason}; hand over to the user`);
-      return r.step ? 0 : r.done ? 0 : 1;
+      printAdvance(result, { json: rest.includes('--json'), endHint: 'go-getter plan stop' });
+      return code;
     }
     // One failed fix attempt on a step (red CI or a failing check); two stop the run on that step.
     // A red check whose cause is outside the diff: recorded as such, counting no fix attempt; `run next` then stops as external-red.
@@ -97,7 +71,7 @@ export default async function runCommand({ args, quiet }) {
         console.log('no run is active');
         return 1;
       }
-      console.log(`run ${done.endReason === 'timeout' ? 'timed out' : 'ended'}: ${describe(done)}`);
+      console.log(`run ${done.endReason === 'timeout' ? 'timed out' : 'ended'}: ${describeRun(done)}`);
       // The report goes to the issue of the range's last step after the tracker's secret and personal-data check; without an issue, or
       // when the post is refused, it is printed.
       const { text, steps } = buildReport(project, done);
@@ -114,31 +88,9 @@ export default async function runCommand({ args, quiet }) {
         console.error(USAGE);
         return 2;
       }
-      const file = path.resolve(project, o.plan);
-      if (!existsSync(file)) throw new Error(`no plan at ${o.plan}`);
-      // A plan that needs approval (it has an Approval line or a store record) starts only on a current store entry; a person may start any other.
-      const blocked = unapprovedReason(file);
-      if (blocked) throw new Error(blocked);
-      const approval = approvalStatus(file);
-      const plan = readPlan(file);
-      const ids = plan.steps.map((s) => s.id);
-      if (o.through !== undefined && !ids.includes(o.through)) throw new Error(`the plan has no step ${o.through}`);
-      // The range: the steps not yet done, from the first to --through (default: the last step).
-      const last = o.through === undefined ? ids.length - 1 : ids.indexOf(o.through);
-      const steps = plan.steps.slice(0, last + 1).filter((s) => ['pending', 'in progress', 'blocked'].includes(s.state)).map((s) => s.id);
-      if (!steps.length) throw new Error('no step is left to do in that range');
-      // Without --grant, the shapes the project's hitl answer lists (stored as one comma-separated string).
-      const grants = normaliseFree((o.grants.length ? o.grants : [].concat(adoptedData(project, 'run-grants') ?? [])).flatMap((g) => String(g).split(',')).map((g) => g.trim()).filter(Boolean));
-      const bad = grants.filter((g) => !isApprovable(g));
-      if (bad.length) throw new Error(`--grant takes approvable command shapes (${APPROVABLE.join(', ')}, mcp:<server>:<tool>), not ${bad.join(', ')}; tags, releases, publishing and history rewrites always need a human`);
-      // The spend cap is read from the telemetry log (runs/next.mjs), so a cap with recording off would never bind.
-      const spendCapUsd = loadPolicy(project)?.spendCapUsd ?? null;
-      if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off; turn on telemetry-recording (metadata-log) or remove the cap`);
-      // A host with no spend reader cannot bind the cap (decision 0144): say so plainly and start anyway.
-      const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
-      const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
-      if (coverage.notice) console.error(`run: ${coverage.notice}`);
-      console.log(`run started: ${describe(record)}`);
+      const { record, notice } = openRun(project, path.resolve(project, o.plan), o);
+      if (notice) console.error(`run: ${notice}`);
+      console.log(`run started: ${describeRun(record)}`);
       return 0;
     }
   } catch (err) {

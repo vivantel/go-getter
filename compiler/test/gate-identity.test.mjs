@@ -61,7 +61,7 @@ test('reads, dry runs, other subcommands and lookalikes are not gated', () => {
   const s = setup();
   try {
     for (const command of [
-      'go-getter plan issue --dry-run create 6', 'go-getter plan status', 'go-getter plan issue', 'go-getter plan next docs/plans/x.md', 'go-getter secret run --from a -- b',
+      'go-getter plan issue --dry-run create 6', 'go-getter plan status', 'go-getter plan issue', 'go-getter plan next --json docs/plans/x.md', 'go-getter secret run --from a -- b',
       'echo go-getter plan issue create 6', 'git commit -m "plan issue create"', 'grep "plan issue create" docs/x.md', 'go-getter-x plan issue create 6', `${path.join(s.base, 'other/go-getter')} plan issue create 6`,
       'npx other-package plan issue create 6', 'ls', 'gh issue create --title x',
     ]) assert.deepEqual(s.run(command), { deny: false }, command);

@@ -346,7 +346,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 // null when a body that names go-getter cannot be read.
 function effectiveCommands(command, depth = 0) {
   const lists = commandWords(command);
-  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+(?:start|end))\b/.test(command)) ? null : [];
+  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+(?:start|end)|plan\s+(?:run|stop))\b/.test(command)) ? null : [];
   const out = [];
   for (const words of lists) {
     const eff = unwrapWords(words);
@@ -390,7 +390,17 @@ function approvalsStoreRefusal(project, payload) {
       // `plan start --auto` and `plan stop` are the same acts as `run start` and `run end` (draft decision plan-autonomy).
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
       const runEnd = (call?.args[0] === 'run' && call.args[1] === 'end') || (call?.args[0] === 'plan' && call.args[1] === 'stop');
-      if (runStart) {
+      // `plan run` (and the deprecated plain `plan next` and `plan next --auto`) opens a run when none is active and otherwise only continues it:
+      // opening is the same act as `run start`, continuing is allowed, and `--grant` is a person's either way.
+      const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && !call.args.includes('--json')));
+      if (actsAsRun) {
+        const runArgs = call.args.slice(2).filter((a) => a !== '--auto');
+        const continuing = !!activeRun(project);
+        const why = call.args.includes('--grant') ? 'blocked: go-getter plan run --grant widens what the run may do (the grants come from the project\'s run-grants answer), so a person runs it; ask the user to run it themselves'
+          : wrapped ? 'blocked: go-getter plan run is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>'
+          : continuing ? null : agentStartRefusal(project, command, runArgs.filter((a) => a !== '--json'));
+        if (why) return why;
+      } else if (runStart) {
         const why = wrapped ? 'blocked: go-getter run start is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>' : agentStartRefusal(project, command, call.args.slice(2).filter((a) => a !== '--auto'));
         if (why) return why;
       } else if (runEnd) return 'blocked: go-getter run end changes what an agent may do without asking, so a person runs it; ask the user to run it themselves';
