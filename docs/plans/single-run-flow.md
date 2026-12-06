@@ -63,11 +63,12 @@ Progress 2026-12-06 · go-getter · feat/plan-run · done: `plan run [plan] [--t
 
 ## Phase 3 — Decide once, ask once
 
-### S6 The queue and a generated State section — [ ]
+### S6 The queue and a generated State section — [x]
 Class: implement · Effort: high · Needs: S5 · Check: `node --test compiler/test/run-queue-state.test.mjs`
 Scope: `compiler/src/runs/queue.mjs` (new), `compiler/src/runs/state.mjs` (new), `compiler/src/commands/plan.mjs`, `compiler/test/run-queue-state.test.mjs`
 Do: `plan queue add|list` records items `blocking`, `default` or `fyi` (id, question, options, recommendation, proceeds-meanwhile) in the run record; `plan state` writes the State section from the markers, the record and the issue state, leaving open gaps and the next step to the agent. A `default` item does not stop; a `blocking` one stops as `owner`.
 Done-when: the test fails before (no verbs) and passes after: the three classes behave as stated, items are deduplicated, and State regenerates identically from the same inputs.
+Progress 2026-12-06 · go-getter · feat/run-queue-state · done: `plan queue add --class blocking|default|fyi --question <q> [--option]... [--recommend] [--proceeds] [--step] [--id]`, `plan queue list [--json]` and `plan queue answer <id> <choice>` keep items in the run record (`runs/queue.mjs`; ids default to a hash of class and question, so a repeat is deduplicated; a `default` item needs a recommendation); an unanswered `blocking` item stops `plan run` as `human-needed` (class `owner`) naming the item and its recommendation, `default` and `fyi` never stop; `plan state [plan] [--check]` writes a `## State` section between two marker lines from the step markers, the run record (last stop, attempts, outside-the-diff causes) and the issue state, regenerates identically from the same inputs, and leaves the agent's `Open gaps:` and `Next:` lines alone; the hook refuses an agent's `plan queue answer`; `run-queue-state.test.mjs` (4 tests, red before) · added beyond the text: `answer` (without it a blocking item could never end) and `plan state --check` · limits: the queue lives only while a run is active (it goes with the record to `last`), so an item still open when a run ends is shown in the State section of that run only; the State section is appended at the end of the plan the first time · next: S7 (the start sheet, queued denials), S8.
 
 ### S7 The start sheet and queued denials — [ ]
 Class: implement · Effort: high · Needs: S6 · Check: `node --test compiler/test/start-sheet.test.mjs`
