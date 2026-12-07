@@ -214,3 +214,13 @@ draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull req
 draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active
 draft-wp-pool-state-lives-in-the-main-checkouts-go-getter-dir,"Pool state lives per repository in `<main checkout>/.go-getter/pool/`, git-ignored and shared by every slot","practice-packs, harness, coordination",active
 draft-wp-release-returns-the-slot-and-never-deletes-the-branch,"Releasing a pool slot returns the slot and leaves the branch; only reap deletes a branch it proved merged","practice-packs, harness, coordination",active
+0227-run-delivery-per-phase,"Run parameter delivery: per-phase","practice-packs, hooks",active
+0228-run-empty-run-none,"Run parameter empty-run: none","practice-packs, hooks",active
+0229-run-slot-tool-pool,"Run parameter slot-tool: pool","practice-packs, hooks",active
+0230-run-landing-ship,"Run parameter landing: ship","practice-packs, hooks",active
+0231-run-ci-log-watch,"Run parameter ci-log: watch","practice-packs, hooks",active
+0232-run-finish-checks-step-check,"Run parameter finish-checks: step-check","practice-packs, hooks",active
+0233-run-commit-subject-conventional,"Run parameter commit-subject: conventional","practice-packs, hooks",active
+0234-run-attribution-trailers,"Run parameter attribution: trailers","practice-packs, hooks",active
+0235-run-ci-repo-ask-detect,"Run parameter ci-repo-ask: detect","practice-packs, hooks",active
+0236-run-disk-floor-mb,"A run keeps a floor of free disk","practice-packs, hooks",active
