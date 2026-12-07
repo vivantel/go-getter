@@ -1,0 +1,86 @@
+// S13 of docs/plans/single-run-flow.md: the `run-plan` skill and its `delegation.md` carry every rule of the design's synthesis table, name no host
+// or host tool, and `autonomous-run` is a pointer to it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HOST_TERMS } from '../src/checks/neutral.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const dir = path.join(root, 'src/skills/run-plan');
+const read = (f) => readFileSync(path.join(dir, f), 'utf8');
+const HOST_TOOLS = /\b(AskUserQuestion|ask_user|request_user_input|TodoWrite|TaskStop|Agent tool|subagent_type)\b/;
+
+test('run-plan and delegation.md exist, with the skill front matter', () => {
+  assert.ok(existsSync(path.join(dir, 'SKILL.md')) && existsSync(path.join(dir, 'delegation.md')));
+  const head = read('SKILL.md').split('---')[1];
+  assert.match(head, /^\s*name: run-plan\s*$/m);
+  assert.match(head, /description: .*plan/);
+});
+
+test('they name no host and no host tool', () => {
+  for (const f of ['SKILL.md', 'delegation.md']) {
+    const text = read(f);
+    for (const re of HOST_TERMS) assert.doesNotMatch(text, re, `${f} names a host (${re})`);
+    assert.doesNotMatch(text, HOST_TOOLS, `${f} names a host tool`);
+  }
+  assert.match(read('SKILL.md'), /question tool/i);
+});
+
+// One row per rule of the design's synthesis table (docs/plans/assets/single-run-flow-design.md); each is a phrase the skill must carry.
+const RULES = {
+  'one entry point': /go-getter plan run/,
+  'start sheet and approval binding': /start sheet/i,
+  'caps and grants come from the sheet': /caps?\b.*grants?|grants?\b.*caps?/is,
+  'the run record, stop codes, attempt counter': /go-getter plan attempt/,
+  'the five stop classes': /owner[\s\S]*time[\s\S]*blocked[\s\S]*external[\s\S]*continue/,
+  'prep before the pull request, in order': /go-getter:capture[\s\S]*go-getter:conform[\s\S]*go-getter:lint[\s\S]*go-getter:attribute/,
+  'State is the only resume point': /go-getter plan state/,
+  'branch: argument, then the plan header, then a new branch': /argument[\s\S]*`branch:`[\s\S]*new branch/i,
+  'an ambiguous branch is a blocking item': /blocking/,
+  'the context stop counts the parent\'s own calls': /own tool calls/i,
+  'the owner queue is asked once at a stop': /once at a stop|asked once/i,
+  'never ask mid-run': /never ask (a question )?mid-run|do not ask mid-run/i,
+  'push after every step': /push after every step|push after each step/i,
+  'delegation lives in delegation.md': /delegation\.md/,
+  'a 20-line report with a verdict': /20 lines/,
+  'the meter line': /asks:.*interruptions:.*queued:.*steps:.*proven:/s,
+  'the project answers': /slot-tool[\s\S]*landing[\s\S]*ci-log[\s\S]*finish-checks[\s\S]*disk-floor-mb/,
+  'delivery and an empty run': /delivery[\s\S]*empty-run|empty-run[\s\S]*delivery/,
+  'a denied shape is queued and its step skipped': /not on the start sheet|queued and (its|the) step is skipped/i,
+  'any actor may end a run': /go-getter plan stop/,
+};
+test('the skill carries each rule of the synthesis table', () => {
+  const text = read('SKILL.md');
+  for (const [name, re] of Object.entries(RULES)) assert.match(text, re, `run-plan lacks: ${name}`);
+});
+
+const DELEGATION = {
+  'inline or delegate': /inline/i,
+  'a cap on concurrent agents read from the project answer': /max-concurrent/,
+  'a brief with a budget of 40 and 60 tool calls': /40[\s\S]*60/,
+  'a handoff of at most 12 lines': /12 lines/,
+  'at most 2 respawns': /2 respawns|two respawns/i,
+  'a cold read-only reviewer': /read-only/i,
+  'one warmer, then the rest': /warm/i,
+  'a worker never pushes or waits on CI': /never push/i,
+  'cleanup of what the run created': /cleanup/i,
+};
+test('delegation.md carries the delegation rules', () => {
+  const text = read('delegation.md');
+  for (const [name, re] of Object.entries(DELEGATION)) assert.match(text, re, `delegation.md lacks: ${name}`);
+});
+
+test('autonomous-run is a one-line pointer that resolves', () => {
+  const text = readFileSync(path.join(root, 'src/skills/autonomous-run/SKILL.md'), 'utf8');
+  const body = text.split('---').slice(2).join('---').trim();
+  assert.ok(body.split('\n').filter(Boolean).length <= 2, 'one line of body');
+  assert.match(body, /run-plan/);
+  assert.ok(existsSync(path.join(root, 'src/skills/run-plan/SKILL.md')));
+});
+
+test('working-a-change points to run-plan for a run', () => {
+  const doc = readFileSync(path.join(root, 'docs/skills/working-a-change.md'), 'utf8');
+  assert.match(doc, /run-plan/);
+});

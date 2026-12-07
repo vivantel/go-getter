@@ -5,7 +5,7 @@ status: draft
 date: 2026-11-03
 tags: [practice-packs, git-hooks, guardrail]
 go-getter:
-  generated-by: git-workflow@0.1.3
+  generated-by: git-workflow@0.1.4
   pack-answer: plan-delivery
   pack-option: per-step
 ---

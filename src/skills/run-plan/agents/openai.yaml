@@ -1,0 +1,5 @@
+interface:
+  display_name: "Run plan"
+  short_description: "Run a plan from its State section to the next stop, then report"
+policy:
+  allow_implicit_invocation: true
