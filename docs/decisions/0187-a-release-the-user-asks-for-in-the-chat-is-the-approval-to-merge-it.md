@@ -1,7 +1,8 @@
 ---
 id: 0187-a-release-the-user-asks-for-in-the-chat-is-the-approval-to-merge-it
 title: A release the user asks for in the chat is the approval to merge it; no command is typed
-status: active
+status: superseded
+superseded-by: draft-no-release-approval
 date: 2026-11-04
 tags: [hooks, enforcement, security]
 accepted-by: sergemso

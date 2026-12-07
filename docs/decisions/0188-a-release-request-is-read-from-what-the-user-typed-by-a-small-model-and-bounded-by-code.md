@@ -1,7 +1,8 @@
 ---
 id: 0188-a-release-request-is-read-from-what-the-user-typed-by-a-small-model-and-bounded-by-code
 title: A release request is read from what the user typed by a small model and bounded by code, not matched to a phrase
-status: active
+status: superseded
+superseded-by: draft-no-release-approval
 date: 2026-11-04
 tags: [hooks, enforcement, security]
 accepted-by: sergemso

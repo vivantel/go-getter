@@ -10,8 +10,6 @@ import { createHash } from 'node:crypto';
 import { defaultBranch } from './git-env.mjs';
 import { suggestRefs } from './refs.mjs';
 import { createCheckpoint } from './checkpoint.mjs';
-import { shapeApproved, listShapes } from './secrets/approvals.mjs';
-import { peekRequest, resolveAsk, spendRequest } from './release-request.mjs';
 import { ShipError, defaultRunner, buildMessage, waitForCi } from './ship.mjs';
 import { RUNNER, planApply, applyPlan } from './apply.mjs';
 
@@ -19,22 +17,6 @@ const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)$/;
 const CONVENTIONAL = /^([a-z]+)(?:\(([^)]+)\))?(!)?: (\S.*)$/;
 const SEP = '\u001f';
 const END = '\u001e';
-
-// The approval id for a version spelled `1.2.3` or `v1.2.3`; null when it is not a plain release version.
-// The approval is bound to the exact default-branch head it was given for: `release:vX.Y.Z@<sha>`.
-export const releaseApprovalId = (version, sha) => (SEMVER.test(String(version)) && /^[0-9a-f]{40}$/.test(String(sha)) ? `release:v${String(version).replace(/^v/, '')}@${sha}` : null);
-
-// The origin default branch's head sha after a fetch, for `approvals release` (a given sha or prefix must resolve to it or to an ancestor-free exact match).
-export function releaseHead(project, run = defaultRunner) {
-  const git = (...a) => run('git', a, { cwd: project });
-  const base = defaultBranch(project);
-  if (!base.known) throw new ShipError('release: cannot tell the default branch (no origin/HEAD); run `git remote set-head origin -a`');
-  const f = git('fetch', '--tags', 'origin', base.name);
-  if (f.code !== 0) throw new ShipError(`git fetch: ${(f.err || f.out).trim()}`);
-  const r = git('rev-parse', `origin/${base.name}`);
-  if (r.code !== 0) throw new ShipError(`git rev-parse: ${(r.err || r.out).trim()}`);
-  return r.out.trim();
-}
 
 // One merged commit: { sha, type, scope, breaking, description, subject } or null when its subject is not a Conventional Commit.
 export function parseCommit(sha, subject, body = '') {
@@ -166,36 +148,13 @@ export async function releaseBatch(project, opts = {}, run = defaultRunner, log 
   if (!bump) throw new ShipError(`release: nothing to release; no feat, fix, perf, revert or breaking change merged since ${lastTag ?? 'the start'}`);
   let version = nextVersion(from, bump);
   const head = need(git('rev-parse', `origin/${base.name}`), 'git rev-parse');
-  let approvalId = releaseApprovalId(version, head);
   log('plan', `${commits.length} change${commits.length === 1 ? '' : 's'} since ${lastTag ?? 'the start'}: ${bump} bump, ${from} -> ${version}`);
   if (dryRun) {
-    log('dry-run', `would release v${version}; approve it by sending the message "release ${version}" (or "release minor") in the chat, or with: go-getter approvals release v${version} ${head} (default branch head ${head})`);
-    return { dryRun: true, version, bump, commits, head, approved: shapeApproved(project, approvalId, env) };
+    log('dry-run', `would release v${version} from ${base.name} at ${head}`);
+    return { dryRun: true, version, bump, commits, head };
   }
 
-  // 3 The recorded human approval, before anything is written or sent (guardrail human-escalation-rule, decision 0094): typed, or the
-  // user's own request in the chat that the host's hooks saved and handed to this call (decisions 0187, 0188). A typed approval for what
-  // the commits make wins; otherwise a request may raise the number (never lower it) and is spent here; commits merged since it was made do not void it (decision draft-release-request-survives-merges).
-  let approvedBy = 'a person';
-  if (!shapeApproved(project, approvalId, env)) {
-    const asked = peekRequest(project, { now: now().getTime(), env });
-    if (asked?.request) {
-      const r = resolveAsk(asked.request.release, { from, bump, version, nextVersion });
-      if (r.reason) throw new ShipError(`release: ${r.reason}`, 2);
-      if (!spendRequest(asked)) throw new ShipError('release: the request in the chat was already used; ask again', 2);
-      ({ version, bump } = r);
-      approvalId = releaseApprovalId(version, head);
-      approvedBy = `the user in the chat (session ${createHash('sha256').update(String(asked.request.session)).digest('hex').slice(0, 8)})`;
-      log('approval', `v${version} was asked for in the chat`);
-    }
-  }
-  if (approvedBy === 'a person' && !shapeApproved(project, approvalId, env)) {
-    const prefix = `release:v${version}@`;
-    const stale = listShapes(project, env).map((e) => e.id).filter((id) => id.startsWith(prefix));
-    const reapprove = `go-getter approvals release v${version} ${head}`;
-    if (stale.length) throw new ShipError(`release: v${version} was approved for ${stale.map((id) => id.slice(prefix.length)).join(', ')} but ${base.name} is now at ${head}; re-approve the new head with: ${reapprove}`, 2);
-    throw new ShipError(`release: v${version} at ${base.name} ${head} is not approved; send the message "release ${version}" in the chat (the whole message) and run this again, or a person records the approval with: ${reapprove} (\`release --batch --dry-run\` lists what it would release)`, 2);
-  }
+  // 3 No approval step (decision no-release-approval): the owner asked for the release by running it; what protects it is the checks below, the checkpoint, the head re-check before the merge and the tag only after the merge.
 
   // 4 A checkpoint (guardrail checkpoint-before-gated-action), then the release branch from the default branch.
   const original = git('branch', '--show-current').out.trim();
@@ -244,7 +203,7 @@ export async function releaseBatch(project, opts = {}, run = defaultRunner, log 
     const body = [
       '## Intent', '', why, '',
       '## Changes', '', ...commits.map((c) => `- ${c.subject}`), '',
-      '## Checks', '', ...layers.map((l) => `- ${l}`), `- approval: release:v${version} ${approvedBy === 'a person' ? 'recorded by a person' : `requested by ${approvedBy}`}`, '',
+      '## Checks', '', ...layers.map((l) => `- ${l}`), `- approval: none required (the release was run by its owner)`, '',
       'Opened by `go-getter release --batch`. Merging it does not tag or publish; a person tags v' + version + ' to publish.',
     ].join('\n');
     need(gh('pr', 'create', '--base', base.name, '--head', branch, '--title', title, '--body', body), 'gh pr create');
@@ -257,7 +216,7 @@ export async function releaseBatch(project, opts = {}, run = defaultRunner, log 
     // Nothing may have merged since the head the approval was given for: what ships must be what the person saw (decision 0187 item 4).
     need(git('fetch', 'origin', base.name), 'git fetch');
     const current = need(git('rev-parse', `origin/${base.name}`), 'git rev-parse');
-    if (current !== head) throw new ShipError(`release: ${base.name} moved from ${head} to ${current} while checks ran, so what would ship is not what was approved; the release pull request stays open (${pr.url}); approve again to release the new head`, 2);
+    if (current !== head) throw new ShipError(`release: ${base.name} moved from ${head} to ${current} while checks ran, so what would ship is not what was checked; the release pull request stays open (${pr.url}); approve again to release the new head`, 2);
     gh('pr', 'merge', String(pr.number), '--squash', '--delete-branch');
     const state = JSON.parse(need(gh('pr', 'view', String(pr.number), '--json', 'state'), 'gh pr view')).state;
     if (state !== 'MERGED') throw new ShipError(`release: the pull request is ${state}, not merged: ${pr.url}`);
