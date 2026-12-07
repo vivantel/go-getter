@@ -201,6 +201,16 @@ id,title,tags,status
 0224-pool-only,"The main checkout is on for edits under the pool","practice-packs, agent-roles, harness",active
 0225-free-pushed-slot,"A slot whose branch is pushed with an open pull request is freed after 24 hours","harness",active
 0226-block-is-never-a-dead-end,"A block or a prompt names a fix an agent can run; auto-resolve runs only reversible fixes and never weakens a deny","harness, coordination, guardrail",active
+0227-run-delivery-per-phase,"Run parameter delivery: per-phase","practice-packs, hooks",active
+0228-run-empty-run-none,"Run parameter empty-run: none","practice-packs, hooks",active
+0229-run-slot-tool-pool,"Run parameter slot-tool: pool","practice-packs, hooks",active
+0230-run-landing-ship,"Run parameter landing: ship","practice-packs, hooks",active
+0231-run-ci-log-watch,"Run parameter ci-log: watch","practice-packs, hooks",active
+0232-run-finish-checks-step-check,"Run parameter finish-checks: step-check","practice-packs, hooks",active
+0233-run-commit-subject-conventional,"Run parameter commit-subject: conventional","practice-packs, hooks",active
+0234-run-attribution-trailers,"Run parameter attribution: trailers","practice-packs, hooks",active
+0235-run-ci-repo-ask-detect,"Run parameter ci-repo-ask: detect","practice-packs, hooks",active
+0236-run-disk-floor-mb,"A run keeps a floor of free disk","practice-packs, hooks",active
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
@@ -214,13 +224,3 @@ draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull req
 draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active
 draft-wp-pool-state-lives-in-the-main-checkouts-go-getter-dir,"Pool state lives per repository in `<main checkout>/.go-getter/pool/`, git-ignored and shared by every slot","practice-packs, harness, coordination",active
 draft-wp-release-returns-the-slot-and-never-deletes-the-branch,"Releasing a pool slot returns the slot and leaves the branch; only reap deletes a branch it proved merged","practice-packs, harness, coordination",active
-0227-run-delivery-per-phase,"Run parameter delivery: per-phase","practice-packs, hooks",active
-0228-run-empty-run-none,"Run parameter empty-run: none","practice-packs, hooks",active
-0229-run-slot-tool-pool,"Run parameter slot-tool: pool","practice-packs, hooks",active
-0230-run-landing-ship,"Run parameter landing: ship","practice-packs, hooks",active
-0231-run-ci-log-watch,"Run parameter ci-log: watch","practice-packs, hooks",active
-0232-run-finish-checks-step-check,"Run parameter finish-checks: step-check","practice-packs, hooks",active
-0233-run-commit-subject-conventional,"Run parameter commit-subject: conventional","practice-packs, hooks",active
-0234-run-attribution-trailers,"Run parameter attribution: trailers","practice-packs, hooks",active
-0235-run-ci-repo-ask-detect,"Run parameter ci-repo-ask: detect","practice-packs, hooks",active
-0236-run-disk-floor-mb,"A run keeps a floor of free disk","practice-packs, hooks",active
