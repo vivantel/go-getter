@@ -1,7 +1,8 @@
 // Decisions 0187 and 0188: a release the user asks for in the chat is the approval to merge it, read from what they typed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseRelease, fullVersion, resolveAsk, recordRequest, claimRequest, peekRequest, spendRequest, looksLikeReleaseTalk, REQUEST_TTL_MS } from '../src/release-request.mjs';
@@ -147,7 +148,7 @@ test('a bare request, claimed by the same session, approves the release the comm
     assert.equal((await prompt(s.work, 'ship', { model: fakeModel({ ship: say({}) }) })).recorded, true);
     const before = s.batch();
     assert.equal(before.code, 2);
-    assert.match(before.err, /ask for it in the chat \("release"\)/);
+    assert.match(before.err, /send the message "release 0\.5\.0" in the chat/);
     assert.ok(!releaseCall(s.work, 'session-b').deny, 'another session claims nothing');
     assert.equal(s.batch().code, 2);
     assert.ok(!releaseCall(s.work).deny);
@@ -275,5 +276,24 @@ test('apply registers the user-prompt hook for a host that reports it and for no
   for (const host of ['codex', 'gemini-cli', 'cursor']) {
     const out = hostHookOutputs(s.work, [host], true);
     assert.ok(!Object.values(out).some((o) => o.content?.includes('user-prompt')), host);
+  }
+});
+
+test('a claim by a session in one repository is taken by a release in another (the session, not the repository, is the user)', async () => {
+  const { recordRequest, claimRequest, peekRequest, ANY_REPO } = await import('../src/release-request.mjs');
+  const mk = () => { const d = mkdtempSync(path.join(tmpdir(), 'gg-rr-')); execFileSync('git', ['init', '-q'], { cwd: d }); return d; };
+  const home = mkdtempSync(path.join(tmpdir(), 'gg-rr-home-'));
+  const env = { ...process.env, GO_GETTER_HOME: home };
+  const a = mk();
+  const b = mk();
+  try {
+    assert.ok(recordRequest(a, { session: 's-1', release: { version: '0.9.0' }, head: 'abc', env }));
+    assert.ok(claimRequest(a, { session: 's-1', env }));
+    const asked = peekRequest(b, { env });
+    assert.equal(asked?.request.release.version, '0.9.0', 'the other repository sees the claim');
+    assert.equal(ANY_REPO, '*');
+    assert.equal(peekRequest(b, { env: { ...process.env, GO_GETTER_HOME: mkdtempSync(path.join(tmpdir(), 'gg-rr-none-')) } }), null, 'another user\'s store has none');
+  } finally {
+    for (const d of [a, b, home]) rmSync(d, { recursive: true, force: true });
   }
 });

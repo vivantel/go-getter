@@ -169,7 +169,7 @@ export async function releaseBatch(project, opts = {}, run = defaultRunner, log 
   let approvalId = releaseApprovalId(version, head);
   log('plan', `${commits.length} change${commits.length === 1 ? '' : 's'} since ${lastTag ?? 'the start'}: ${bump} bump, ${from} -> ${version}`);
   if (dryRun) {
-    log('dry-run', `would release v${version}; approve it by asking for it in the chat ("release") or with: go-getter approvals release v${version} ${head} (default branch head ${head})`);
+    log('dry-run', `would release v${version}; approve it by sending the message "release ${version}" (or "release minor") in the chat, or with: go-getter approvals release v${version} ${head} (default branch head ${head})`);
     return { dryRun: true, version, bump, commits, head, approved: shapeApproved(project, approvalId, env) };
   }
 
@@ -194,7 +194,7 @@ export async function releaseBatch(project, opts = {}, run = defaultRunner, log 
     const stale = listShapes(project, env).map((e) => e.id).filter((id) => id.startsWith(prefix));
     const reapprove = `go-getter approvals release v${version} ${head}`;
     if (stale.length) throw new ShipError(`release: v${version} was approved for ${stale.map((id) => id.slice(prefix.length)).join(', ')} but ${base.name} is now at ${head}; re-approve the new head with: ${reapprove}`, 2);
-    throw new ShipError(`release: v${version} at ${base.name} ${head} is not approved; ask for it in the chat ("release") and run this again, or a person records the approval with: ${reapprove} (\`release --batch --dry-run\` lists what it would release)`, 2);
+    throw new ShipError(`release: v${version} at ${base.name} ${head} is not approved; send the message "release ${version}" in the chat (the whole message) and run this again, or a person records the approval with: ${reapprove} (\`release --batch --dry-run\` lists what it would release)`, 2);
   }
 
   // 4 A checkpoint (guardrail checkpoint-before-gated-action), then the release branch from the default branch.

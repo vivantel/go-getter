@@ -10,6 +10,9 @@ import { cleanGitEnv } from './git-env.mjs';
 
 export const REQUEST_TTL_MS = 60 * 60 * 1000;
 export const CLAIM_TTL_MS = 10 * 60 * 1000;
+// A claim is the user's own session saying "release" and then running `release --batch`; it names no repository, so a session sitting in one
+// repository can release another (a request still comes only from that user's prompt, expires in an hour and is spent once).
+export const ANY_REPO = '*';
 
 const GRAMMAR = /^release (?:the )?(?:next )?(patch|minor|major)$|^release v?(\d+\.\d+\.\d+)$/;
 
@@ -94,7 +97,7 @@ export function claimRequest(project, { session, now = Date.now(), env = process
     .sort((a, b) => Date.parse(b.data.at) - Date.parse(a.data.at))[0];
   if (!mine) return null;
   try {
-    write(dirs(env).claims, mine.id, { repo, request: mine.id, at: new Date(now).toISOString() });
+    write(dirs(env).claims, mine.id, { repo: ANY_REPO, request: mine.id, at: new Date(now).toISOString() });
   } catch (err) {
     if (err.code !== 'EEXIST') throw err; // already claimed: the same request
   }
@@ -140,7 +143,7 @@ export function peekRequest(project, { now = Date.now(), env = process.env }) {
   const repo = repoKey(project);
   const requests = readAll(dirs(env).requests, REQUEST_TTL_MS, now);
   const claimed = readAll(dirs(env).claims, CLAIM_TTL_MS, now)
-    .filter((c) => c.data.repo === repo)
+    .filter((c) => c.data.repo === repo || c.data.repo === ANY_REPO)
     .map((claim) => ({ claim, request: requests.find((r) => r.id === claim.data.request) }))
     .filter((c) => c.request)
     .sort((a, b) => Date.parse(b.request.data.at) - Date.parse(a.request.data.at) || (a.request.id < b.request.id ? 1 : -1));
