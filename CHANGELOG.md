@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.9.0] - 2026-12-07
+
+### Added
+
+- skills: run-plan, the one skill for running a plan (#419)
+- run: a run hands over at a phase boundary and after a number of its own tool calls (#418)
+- run: delivery, empty-run and the run parameters are project answers (#417)
+- plan: the start sheet is the one approval; unforeseen shapes are queued, not asked (#416)
+- plan: owner queue in the run record and a generated State section (#415)
+- plan: plan run is the one verb that acts; the old spellings are deprecated aliases (#414)
+- cli: subcommands are self-describing from one table (#413)
+- run: a red check with a cause outside the diff has its own stop, and plan next names the CI wait (#409)
+- worktree: worktree new refuses a claimed pool slot that holds unsaved work and names it (#408)
+- plan: a gated step is not ready; plan next returns an owner or time stop instead (#407)
+
+### Fixed
+
+- release: a chat request is the user's, whichever repository the session sits in; the refusal names a message that works (#421)
+
+### Changed
+
+- release: delete the release approval (#422)
+
 ## [0.8.0] - 2026-12-03
 
 ### Added
