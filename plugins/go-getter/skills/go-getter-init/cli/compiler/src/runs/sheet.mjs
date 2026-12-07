@@ -9,9 +9,8 @@ import { adoptedData } from '../governance.mjs';
 import { isApprovable, normaliseFree } from '../gate.mjs';
 import { loadPolicy } from '../routing/policy.mjs';
 import { DEFAULT_HOURS } from './record.mjs';
+import { runParams } from './params.mjs';
 
-export const DELIVERIES = ['per-step', 'per-phase', 'per-run'];
-export const EMPTY_RUNS = ['none', 'note-pr'];
 const words = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export function buildSheet(project, file) {
@@ -20,16 +19,15 @@ export function buildSheet(project, file) {
   const answered = [].concat(adoptedData(project, 'run-grants') ?? []).flatMap(words);
   const perStep = plan.steps.flatMap((s) => words(s.fields.Grants));
   const shapes = [...new Set(normaliseFree([...answered, ...perStep]))].filter(isApprovable);
-  const delivery = adoptedData(project, 'delivery');
-  const emptyRun = adoptedData(project, 'empty-run');
+  const params = runParams(project);
   return {
     shapes,
     longLead: plan.steps.filter((s) => s.human || s.owner === 'human' || (s.class === 'plan' && !s.human)).map((s) => ({ step: s.id, what: s.human || (s.owner === 'human' ? 'owned by a person' : 'a design for sign-off') })),
     defaults: [...text.matchAll(/^\*\*Default\*\*:\s*(.+)$/gm)].map((m) => m[1].trim()),
     hours: DEFAULT_HOURS,
     spendCapUsd: loadPolicy(project)?.spendCapUsd ?? null,
-    delivery: DELIVERIES.includes(delivery) ? delivery : 'per-phase',
-    emptyRun: EMPTY_RUNS.includes(emptyRun) ? emptyRun : 'none',
+    delivery: params.delivery,
+    emptyRun: params['empty-run'],
   };
 }
 

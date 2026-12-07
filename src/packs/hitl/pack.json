@@ -1,7 +1,7 @@
 {
   "$schema": "../../../compiler/schemas/pack.schema.json",
   "id": "hitl",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "family": "harness",
   "components": [
     8
@@ -147,6 +147,191 @@
           "allowlist"
         ]
       }
+    },
+    {
+      "id": "delivery",
+      "prompt": "When does a run open the pull request for its work?",
+      "options": [
+        {
+          "id": "per-step",
+          "label": "One pull request per step",
+          "tradeoff": "Smallest reviews and the most pull requests; a step that depends on the last waits for its merge."
+        },
+        {
+          "id": "per-phase",
+          "label": "One pull request per phase",
+          "tradeoff": "A phase of the plan lands together; fewer pull requests, and the run stops at each phase boundary.",
+          "recommended": true
+        },
+        {
+          "id": "per-run",
+          "label": "One pull request for the whole run",
+          "tradeoff": "One review at the end; the largest diff, and a late failure holds back everything."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "empty-run",
+      "prompt": "What does a run do when it has nothing to do?",
+      "options": [
+        {
+          "id": "none",
+          "label": "Report only",
+          "tradeoff": "Nothing is committed; the report says the range was empty.",
+          "recommended": true
+        },
+        {
+          "id": "note-pr",
+          "label": "Commit a State note onto a branch that already has an open pull request",
+          "tradeoff": "The next session finds the note in the plan; a note is never committed to a branch without an open pull request."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "slot-tool",
+      "prompt": "What gives a run its working directory?",
+      "options": [
+        {
+          "id": "pool",
+          "label": "go-getter pool slots",
+          "tradeoff": "A claimed slot is never taken by another run; needs the pool set up.",
+          "recommended": true
+        },
+        {
+          "id": "worktree",
+          "label": "go-getter worktree new",
+          "tradeoff": "One worktree per branch with no pool bookkeeping; a claimed directory is refused."
+        },
+        {
+          "id": "none",
+          "label": "The current checkout",
+          "tradeoff": "No isolation; two runs in one checkout collide."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "landing",
+      "prompt": "How does a finished unit of work land?",
+      "options": [
+        {
+          "id": "ship",
+          "label": "go-getter ship",
+          "tradeoff": "Checks, review, push, pull request and merge in one verb, with the run record and the report kept.",
+          "recommended": true
+        },
+        {
+          "id": "pr-only",
+          "label": "Open the pull request and stop",
+          "tradeoff": "A person or another process merges; the run does not wait for CI."
+        },
+        {
+          "id": "manual",
+          "label": "A person lands it",
+          "tradeoff": "The run stops at each landing as an owner item."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "ci-log",
+      "prompt": "How does a run read a CI result?",
+      "options": [
+        {
+          "id": "watch",
+          "label": "go-getter watch --until done -- <command>",
+          "tradeoff": "One final result, no streaming; the exact form `plan run` prints.",
+          "recommended": true
+        },
+        {
+          "id": "run-log",
+          "label": "The failing job's log after a poll",
+          "tradeoff": "Reads the log of the failing job directly; the poll is the run's own loop."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "finish-checks",
+      "prompt": "What must pass before a step is marked done?",
+      "options": [
+        {
+          "id": "step-check",
+          "label": "The step's own Check",
+          "tradeoff": "Fast; a step whose Check is narrow can break something else.",
+          "recommended": true
+        },
+        {
+          "id": "step-and-suite",
+          "label": "The step's Check and the project's full test command",
+          "tradeoff": "Slower and safer; the suite runs once per step."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "commit-subject",
+      "prompt": "What format does a commit subject follow?",
+      "options": [
+        {
+          "id": "conventional",
+          "label": "Conventional Commits (type(scope): summary)",
+          "tradeoff": "Changelogs and attribution read the type prefix.",
+          "recommended": true
+        },
+        {
+          "id": "free",
+          "label": "Free text",
+          "tradeoff": "No tooling reads the prefix."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "attribution",
+      "prompt": "Does a run record intent in commit and pull request bodies?",
+      "options": [
+        {
+          "id": "trailers",
+          "label": "Yes: a Why body and Refs trailers (go-getter:attribute)",
+          "tradeoff": "Every change names its intent and the facts, decisions and guardrails it touches.",
+          "recommended": true
+        },
+        {
+          "id": "none",
+          "label": "No",
+          "tradeoff": "Bodies are free text."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "ci-repo-ask",
+      "prompt": "How does a run learn which repository runs its CI?",
+      "options": [
+        {
+          "id": "detect",
+          "label": "From the git remote",
+          "tradeoff": "No question; wrong for a fork or a mirror.",
+          "recommended": true
+        },
+        {
+          "id": "ask",
+          "label": "Ask once at the start and queue the answer",
+          "tradeoff": "One owner question per project; the run proceeds on the detected value meanwhile."
+        }
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "disk-floor-mb",
+      "type": "text",
+      "prompt": "How many megabytes of free disk must a run keep? Below it the run stops as an owner item.",
+      "pattern": "^[0-9]{3,6}$",
+      "default": "2048",
+      "since": "0.9.0"
     }
   ],
   "outputs": {
@@ -482,6 +667,444 @@
               }
             },
             "body": "## Decision\n\nThe MCP tools [{{answer.mcp-read-tools}}] only read and run without a prompt; every other tool of an allowed server is a write and needs a remembered approval or a run grant (pack {{pack.id}}@{{pack.version}}); an empty list marks none.\n\n## Why\n\nReads stay usable unattended while writes ask once and are remembered, reusing the approvals store and the run record (decision 0138).\n"
+          }
+        ]
+      }
+    },
+    "delivery": {
+      "per-step": {
+        "decisions": [
+          {
+            "slug": "run-delivery-per-step",
+            "title": "Run parameter delivery: per-step",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "delivery": "per-step"
+              }
+            },
+            "body": "## Decision\n\nA run opens its pull request One pull request per step. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "per-phase": {
+        "decisions": [
+          {
+            "slug": "run-delivery-per-phase",
+            "title": "Run parameter delivery: per-phase",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "delivery": "per-phase"
+              }
+            },
+            "body": "## Decision\n\nA run opens its pull request One pull request per phase. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "per-run": {
+        "decisions": [
+          {
+            "slug": "run-delivery-per-run",
+            "title": "Run parameter delivery: per-run",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "delivery": "per-run"
+              }
+            },
+            "body": "## Decision\n\nA run opens its pull request One pull request for the whole run. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "empty-run": {
+      "none": {
+        "decisions": [
+          {
+            "slug": "run-empty-run-none",
+            "title": "Run parameter empty-run: none",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "empty-run": "none"
+              }
+            },
+            "body": "## Decision\n\nA run with nothing to do: Report only. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "note-pr": {
+        "decisions": [
+          {
+            "slug": "run-empty-run-note-pr",
+            "title": "Run parameter empty-run: note-pr",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "empty-run": "note-pr"
+              }
+            },
+            "body": "## Decision\n\nA run with nothing to do: Commit a State note onto a branch that already has an open pull request. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "slot-tool": {
+      "pool": {
+        "decisions": [
+          {
+            "slug": "run-slot-tool-pool",
+            "title": "Run parameter slot-tool: pool",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "slot-tool": "pool"
+              }
+            },
+            "body": "## Decision\n\nA run takes its working directory with go-getter pool slots. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "worktree": {
+        "decisions": [
+          {
+            "slug": "run-slot-tool-worktree",
+            "title": "Run parameter slot-tool: worktree",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "slot-tool": "worktree"
+              }
+            },
+            "body": "## Decision\n\nA run takes its working directory with go-getter worktree new. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "none": {
+        "decisions": [
+          {
+            "slug": "run-slot-tool-none",
+            "title": "Run parameter slot-tool: none",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "slot-tool": "none"
+              }
+            },
+            "body": "## Decision\n\nA run takes its working directory with The current checkout. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "landing": {
+      "ship": {
+        "decisions": [
+          {
+            "slug": "run-landing-ship",
+            "title": "Run parameter landing: ship",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "landing": "ship"
+              }
+            },
+            "body": "## Decision\n\nA finished unit lands with go-getter ship. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "pr-only": {
+        "decisions": [
+          {
+            "slug": "run-landing-pr-only",
+            "title": "Run parameter landing: pr-only",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "landing": "pr-only"
+              }
+            },
+            "body": "## Decision\n\nA finished unit lands with Open the pull request and stop. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "manual": {
+        "decisions": [
+          {
+            "slug": "run-landing-manual",
+            "title": "Run parameter landing: manual",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "landing": "manual"
+              }
+            },
+            "body": "## Decision\n\nA finished unit lands with A person lands it. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "ci-log": {
+      "watch": {
+        "decisions": [
+          {
+            "slug": "run-ci-log-watch",
+            "title": "Run parameter ci-log: watch",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "ci-log": "watch"
+              }
+            },
+            "body": "## Decision\n\nA run reads a CI result with go-getter watch --until done -- <command>. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "run-log": {
+        "decisions": [
+          {
+            "slug": "run-ci-log-run-log",
+            "title": "Run parameter ci-log: run-log",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "ci-log": "run-log"
+              }
+            },
+            "body": "## Decision\n\nA run reads a CI result with The failing job's log after a poll. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "finish-checks": {
+      "step-check": {
+        "decisions": [
+          {
+            "slug": "run-finish-checks-step-check",
+            "title": "Run parameter finish-checks: step-check",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "finish-checks": "step-check"
+              }
+            },
+            "body": "## Decision\n\nA step is done when The step's own Check passes. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "step-and-suite": {
+        "decisions": [
+          {
+            "slug": "run-finish-checks-step-and-suite",
+            "title": "Run parameter finish-checks: step-and-suite",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "finish-checks": "step-and-suite"
+              }
+            },
+            "body": "## Decision\n\nA step is done when The step's Check and the project's full test command passes. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "commit-subject": {
+      "conventional": {
+        "decisions": [
+          {
+            "slug": "run-commit-subject-conventional",
+            "title": "Run parameter commit-subject: conventional",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "commit-subject": "conventional"
+              }
+            },
+            "body": "## Decision\n\nA commit subject follows Conventional Commits (type(scope): summary). (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "free": {
+        "decisions": [
+          {
+            "slug": "run-commit-subject-free",
+            "title": "Run parameter commit-subject: free",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "commit-subject": "free"
+              }
+            },
+            "body": "## Decision\n\nA commit subject follows Free text. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "attribution": {
+      "trailers": {
+        "decisions": [
+          {
+            "slug": "run-attribution-trailers",
+            "title": "Run parameter attribution: trailers",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "attribution": "trailers"
+              }
+            },
+            "body": "## Decision\n\nCommit and pull request bodies use Yes: a Why body and Refs trailers (go-getter:attribute). (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "none": {
+        "decisions": [
+          {
+            "slug": "run-attribution-none",
+            "title": "Run parameter attribution: none",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "attribution": "none"
+              }
+            },
+            "body": "## Decision\n\nCommit and pull request bodies use No. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "ci-repo-ask": {
+      "detect": {
+        "decisions": [
+          {
+            "slug": "run-ci-repo-ask-detect",
+            "title": "Run parameter ci-repo-ask: detect",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "ci-repo-ask": "detect"
+              }
+            },
+            "body": "## Decision\n\nA run finds its CI repository From the git remote. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "ask": {
+        "decisions": [
+          {
+            "slug": "run-ci-repo-ask-ask",
+            "title": "Run parameter ci-repo-ask: ask",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "ci-repo-ask": "ask"
+              }
+            },
+            "body": "## Decision\n\nA run finds its CI repository Ask once at the start and queue the answer. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      }
+    },
+    "disk-floor-mb": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "run-disk-floor-mb",
+            "title": "A run keeps a floor of free disk",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "disk-floor-mb": "{{answer.disk-floor-mb}}"
+              }
+            },
+            "body": "## Decision\n\nA run stops as an owner item when free disk falls below {{answer.disk-floor-mb}} MB (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA full disk fails a run in ways that look like code defects (single-run-flow, step S10).\n"
           }
         ]
       }

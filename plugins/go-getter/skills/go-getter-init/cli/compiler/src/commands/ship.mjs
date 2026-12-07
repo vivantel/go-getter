@@ -5,6 +5,10 @@ import path from 'node:path';
 import { ship, openPr, ShipError, claudeReview, claudeConform, defaultRunner } from '../ship.mjs';
 import { modelGatePolicy } from '../gate-defaults.mjs';
 import { repoRoot } from '../plan.mjs';
+import { readFileSync } from 'node:fs';
+import { activeRun } from '../runs/record.mjs';
+import { runParams } from '../runs/params.mjs';
+import { deliveryHold } from '../runs/delivery.mjs';
 
 const SHIP_USAGE = 'usage: go-getter ship [--title "type: summary"] [--why "<intent>"] [--allow-no-ci] [--dry-run] [--check <command>] [--no-conform] [--no-review] [--interval <seconds>] [--timeout <minutes>] [--project <dir>]';
 const PR_USAGE = 'usage: go-getter pr [--title "type: summary"] [--why "<intent>"] [--dry-run] [--check <command>] [--no-conform] [--no-review] [--interval <seconds>] [--timeout <minutes>] [--project <dir>]';
@@ -66,6 +70,20 @@ export async function runVerb(verb, args) {
   }
   Object.assign(opts, modelGates(repoRoot(project), { conform: conformOn, review: reviewOn }));
   if (process.env.GO_GETTER_SHIP_NO_CI_GRACE_MS) opts.noCiGraceMs = Number(process.env.GO_GETTER_SHIP_NO_CI_GRACE_MS);
+  // Inside a run the `delivery` answer names the unit at which the pull request opens (plan step S8); before that, nothing opens.
+  try {
+    const root = repoRoot(project);
+    const run = activeRun(root);
+    if (run && !opts.dryRun) {
+      const held = deliveryHold(readFileSync(path.join(root, run.plan), 'utf8'), run, runParams(root).delivery);
+      if (held.hold) {
+        console.log(`${verb}: held: ${held.reason}; commit and push the branch, the pull request opens when the unit is complete (change the answer \`delivery\` to open one sooner)`);
+        return 0;
+      }
+    }
+  } catch {
+    // a run record or plan that cannot be read never blocks a person's ship
+  }
   try {
     const result = await (verb === 'pr' ? openPr : ship)(repoRoot(project), verb === 'pr' ? { ...opts, verb } : opts, undefined, (step, msg) => console.log(`${verb} ${step}: ${msg}`));
     if (result.merged) console.log(`ship: merged ${result.pr.url}`);

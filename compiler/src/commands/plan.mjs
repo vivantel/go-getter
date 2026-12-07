@@ -3,7 +3,7 @@
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
 import path from 'node:path';
 import { format } from 'node:util';
-import { resolvePlan, unapprovedReason, stemOf, activePlanFiles, planStatus, nextSteps, nextStops, unitStates, formatStatus, formatNext, startStep, doneStep, repoRoot, formatBrief } from '../plan.mjs';
+import { readPlan, resolvePlan, unapprovedReason, stemOf, activePlanFiles, planStatus, nextSteps, nextStops, unitStates, formatStatus, formatNext, startStep, doneStep, repoRoot, formatBrief } from '../plan.mjs';
 import { trackerSource } from '../trackers/index.mjs';
 import { planIssue, relPlan, VERBS } from '../trackers/write.mjs';
 import { callSource } from '../trackers/worksource.mjs';
@@ -16,6 +16,8 @@ import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs
 import { classOf } from '../runs/stop-classes.mjs';
 import { addItem, answerAndApply, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
 import { renderState, applyState } from '../runs/state.mjs';
+import { emptyRun } from '../runs/delivery.mjs';
+import { runParams } from '../runs/params.mjs';
 import { formatSheet } from '../runs/sheet.mjs';
 import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
@@ -133,7 +135,7 @@ async function planQueue(rest) {
 
 // `plan state [plan] [--check]`: writes the State section of a plan from the markers, the run record and the issue state; --check writes
 // nothing and exits 1 when the section on disk is not what it would write (plan step S6).
-async function planState(rest) {
+async function planState(rest, { quiet = false } = {}) {
   const check = rest.includes('--check');
   const positional = rest.filter((a) => a !== '--check');
   if (positional.length > 1 || positional.some((a) => a.startsWith('--'))) {
@@ -158,6 +160,7 @@ async function planState(rest) {
       return after === before ? 0 : 1;
     }
     if (after !== before) writeFileSync(file, after);
+    if (quiet) return after === before ? 0 : 10; // for callers inside this file: 10 means the section was written
     console.log(after === before ? `${rel}: State section unchanged` : `${rel}: State section written`);
     return 0;
   } catch (e) {
@@ -206,6 +209,17 @@ async function planRun(rest, deprecated) {
         if (o.json) console.log(JSON.stringify({ stop }, null, 2));
         else console.log(`stop (${stop.code}): ${reason}; hand over to the user`);
         return 1;
+      }
+      // Nothing left to do: report only, and (empty-run: note-pr) a State note onto a branch with an open pull request (plan step S8).
+      if (!readPlan(file).steps.some((st) => ['pending', 'in progress', 'blocked'].includes(st.state))) {
+        const line = await emptyRun(project, file, {
+          answer: runParams(project)['empty-run'],
+          writeState: async () => (await planState([path.relative(cwd, file)], { quiet: true })) === 10,
+          ghRun: (args) => execFileSync('gh', args, { cwd: project, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }),
+        });
+        if (o.json) console.log(JSON.stringify({ done: true, empty: true, note: line }, null, 2));
+        else console.log(line);
+        return 0;
       }
       const { record, notice } = openRun(project, file, o);
       if (notice) console.error(`plan run: ${notice}`);
