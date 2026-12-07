@@ -84,7 +84,6 @@ export const SUBCOMMANDS = {
     row('approvals', 'list', 'List the approvals in force.', '[--json]', [JSON_F]),
     row('approvals', 'add', 'Approve one secret-using command.', '<secret-path> -- <command> [args...]'),
     row('approvals', 'allow', 'Allow a command shape.', '<shape>'),
-    row('approvals', 'release', 'Record the human approval that `release --batch` needs for one version.', '<version> [<sha>]'),
     row('approvals', 'revoke', 'Revoke an approval by id or shape, or all of them.', '(<id> | <shape> | --all)', [{ name: '--all', meaning: 'revoke every approval' }]),
   ],
   measure: [

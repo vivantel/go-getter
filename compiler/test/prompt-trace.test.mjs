@@ -1,4 +1,4 @@
-// A release request that did nothing can be told from a hook that never ran, from the metadata log alone.
+// The user-prompt hook leaves a trace: it can be told from a hook that never ran, from the metadata log alone.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -21,14 +21,13 @@ test('the user-prompt hook records that it ran and why it declined, and the summ
     const run = (input, attended) => spawnSync(process.execPath, [cli, 'hook', 'user-prompt', '--host', 'claude-code', '--project', project], {
       input, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ATTENDED: attended, GO_GETTER_HOME: path.join(dir, 'home') },
     });
-    const a = run(JSON.stringify({ prompt: 'release', session_id: 's', cwd: project }), '0');
+    const a = run(JSON.stringify({ prompt: 'ship it', session_id: 's', cwd: project }), '0');
     assert.equal(a.status, 0);
     assert.equal(a.stdout, '', 'prints nothing');
     run(JSON.stringify({ prompt: 'what does this do?', session_id: 's', cwd: project }), '1');
     run('not json', '1');
     const s = summarize(readLog(project));
     assert.equal(s.events['user-prompt'], 3);
-    assert.equal(s.triggers['release-request:unattended'], 1);
     assert.equal(s.triggers['user-prompt:unreadable-payload'], 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });

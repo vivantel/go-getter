@@ -141,22 +141,3 @@ test('a pull request merge is irreversible: it can only be compensated by a reve
   assert.equal(approvalClass('pr-merge'), 'irreversible');
 });
 
-test('the typed `approvals release` records an irreversible approval event', () => {
-  const dir = project();
-  try {
-    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
-    const origin = mkdtempSync(path.join(tmpdir(), 'gg-approval-origin-'));
-    spawnSync('git', ['init', '-q', '--bare', '-b', 'main'], { cwd: origin });
-    spawnSync('git', ['remote', 'add', 'origin', origin], { cwd: dir });
-    spawnSync('git', ['push', '-q', 'origin', 'main'], { cwd: dir });
-    spawnSync('git', ['remote', 'set-head', 'origin', 'main'], { cwd: dir });
-    const res = spawnSync(process.execPath, [cli, 'approvals', 'release', 'v1.2.3'], { cwd: dir, encoding: 'utf8' });
-    assert.equal(res.status, 0, res.stdout + res.stderr);
-    const ev = readLog(dir).filter((r) => r.event === 'approval');
-    assert.deepEqual(ev.map((r) => [r.action, r.class, r.outcome]), [['release', 'irreversible', 'approved']]);
-    assert.equal(JSON.stringify(ev).includes('1.2.3'), false, 'the version is not written to the log');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});

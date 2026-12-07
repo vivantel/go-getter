@@ -163,8 +163,8 @@ id,title,tags,status
 0183-this-repo-enables-its-own-plugin-pinned-to-a-release-tag,"This repo enables its own plugin in project settings, pinned to a release tag by apply","dogfooding, ci, roadmap",active
 0185-a-pack-answer-is-data-and-becomes-a-decision-only-when-it-is-a-real-choice,"A pack answer is data and becomes a decision only when it is a real choice","practice-packs, knowledge-base",draft
 0186-an-approved-plan-and-the-run-grants-answer-are-the-authority-to-start-a-run,"An approved plan and the run-grants answer are the authority to start a run; starting is free","hooks, enforcement, roadmap",active
-0187-a-release-the-user-asks-for-in-the-chat-is-the-approval-to-merge-it,"A release the user asks for in the chat is the approval to merge it; no command is typed","hooks, enforcement, security",active
-0188-a-release-request-is-read-from-what-the-user-typed-by-a-small-model-and-bounded-by-code,"A release request is read from what the user typed by a small model and bounded by code, not matched to a phrase","hooks, enforcement, security",active
+0187-a-release-the-user-asks-for-in-the-chat-is-the-approval-to-merge-it,"A release the user asks for in the chat is the approval to merge it; no command is typed","hooks, enforcement, security",superseded
+0188-a-release-request-is-read-from-what-the-user-typed-by-a-small-model-and-bounded-by-code,"A release request is read from what the user typed by a small model and bounded by code, not matched to a phrase","hooks, enforcement, security",superseded
 0189-claim-lease-agent,"The lease of an agent's claim is 60 minutes","practice-packs, agent-roles, harness",draft
 0190-claim-lease-ci,"The lease of a CI job's claim is 60 minutes","practice-packs, agent-roles, harness",draft
 0191-claim-lease-human,"The lease of a person's claim is 480 minutes","practice-packs, agent-roles, harness",draft
@@ -217,6 +217,7 @@ draft-agents-do-their-own-prep,"An agent does a change's preparation itself and 
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
 draft-h14-one-intent-reader-resolves-approvals-against-the-last-proposal,"One small-model reader turns what the user typed into release, grant, revoke or approve, and resolves ""go ahead"" against the agent's last proposal","hooks, enforcement, security",draft
 draft-h4-policy-files-and-approvals-store-are-not-agent-writable,"The pre-tool hook asks a person before any call changes an active guardrail or an accepted decision, and reads the shell's working directory for the approvals store","enforcement, hooks",draft
+draft-no-release-approval,"A release needs no approval: running go-getter release --batch is the owner's act","hooks, enforcement, positioning",active
 draft-plan-autonomy,"Autonomy is a property of an approved plan, started and stopped with plan commands; go-getter run is a deprecated alias","coordination, hooks, enforcement",superseded
 draft-release-request-survives-merges,"A release request is bound to the version it asks for, not to the default branch head","hooks, enforcement, security",draft
 draft-single-run-flow,"A plan is run by one loop, plan next; autonomy is the run record and the human decisions are settled once, in advance, on a start sheet","coordination, hooks, enforcement",active

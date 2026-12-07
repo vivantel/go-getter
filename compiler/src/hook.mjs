@@ -17,7 +17,6 @@ import { stopKey, stopReason, logStop } from './gate-stop.mjs';
 import { settlePending, addPendingApproval, approvePending } from './telemetry/approval-pending.mjs';
 import { recordApproval } from './telemetry/record.mjs';
 import { namedFix, addPendingBlock, settleBlocks } from './telemetry/block-outcome.mjs';
-import { parseRelease, looksLikeReleaseTalk, promptTexts, recordRequest, claimRequest } from './release-request.mjs';
 import { cleanGitEnv, defaultBranch } from './git-env.mjs';
 import { goGetterCommand, goGetterCall } from './invocation.mjs';
 import { shellOperands, commandWords, unwrapWords } from './shell.mjs';
@@ -384,7 +383,7 @@ function approvalsStoreRefusal(project, payload) {
         wrapped = true;
       }
       if (call?.args[0] === 'hook') return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
-      if (call?.args[0] === 'approvals' && ['add', 'allow', 'release', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
+      if (call?.args[0] === 'approvals' && ['add', 'allow', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
       if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';
       // A blocking queue item is the owner's question: an agent that answered it would unblock its own run (plan step S6).
@@ -660,22 +659,7 @@ export async function evaluateUserPrompt(project, payload, host, env = process.e
   const message = payload?.prompt;
   // The model call below runs `claude` in this project: its own hooks must not read the prompt it was given as the user's.
   if (env.GO_GETTER_CLASSIFIER) return { recorded: false };
-  if (!looksLikeReleaseTalk(message)) return grantFromPrompt(project, payload, host, env, run);
-  const note = (outcome, trigger) => logStop(project, host, { taskClass: 'release-request', outcome, trigger });
-  // Turns the host starts itself (a scheduled task, a headless run) reach this hook too; only a session a person sits at counts.
-  if (env.CLAUDE_CODE_SESSION_ATTENDED !== '1') return note('blocked', 'unattended'), { recorded: false };
-  // An exact phrase needs no model; anything else is read by one, with the agent's last words for what "ship" or "go" answers.
-  let release = parseRelease(message);
-  if (!release) {
-    const { interpretRelease, lastAgentText } = await import('./release-intent.mjs'); // loaded only when a message needs reading
-    const read = interpretRelease({ project, message, context: lastAgentText(payload.transcript_path), run });
-    if (!read.release) return note('blocked', read.why), { recorded: false };
-    release = read.release;
-  }
-  const head = remoteHead(project);
-  const id = typeof payload.session_id === 'string' && payload.session_id && head ? recordRequest(project, { session: payload.session_id, release, head, env }) : null;
-  note(id ? 'allowed' : 'blocked', id ? 'recorded' : 'not-recorded');
-  return { recorded: Boolean(id) };
+  return grantFromPrompt(project, payload, host, env, run);
 }
 
 // The shape ids the project's gate lets a person grant (`grantable=`), which go-getter approves at all.
@@ -700,42 +684,6 @@ async function grantFromPrompt(project, payload, host, env, run) {
   if (read.action === 'grant') return addSessionGrant(project, session, read.shapes), note('allowed', 'granted'), { recorded: true };
   if (read.action === 'revoke') return revokeSessionGrant(project, session, read.shapes), note('allowed', 'revoked'), { recorded: true };
   return { recorded: false };
-}
-
-// An agent's tool call carrying text that the host would later submit as the user's prompt (a scheduled task, a wake-up, a message to the
-// main conversation) is denied when that text is a release request: only the user's own typing is one.
-function submittedPhraseRefusal(payload) {
-  if (!/cron|schedule|wakeup|sendmessage|loop/i.test(String(toolName(payload) ?? ''))) return null;
-  const input = toolInput(payload);
-  if (!promptTexts(input).some(looksLikeReleaseTalk)) return null;
-  return 'blocked: this call carries the text of a release request, which is the user\'s to type; an agent may not schedule or send it';
-}
-
-// `go-getter release --batch`, plain or under `go-getter watch`, with no flag but --interval and --timeout: hands it a claim on this
-// session's request, if the user made one. The CLI takes the request at its approval check (decision 0187).
-function claimForRelease(project, payload, host) {
-  const command = shellCommand(payload);
-  if (typeof command !== 'string' || !/release/.test(command)) return;
-  const session = payload.session_id;
-  for (const words of effectiveCommands(command) ?? []) {
-    let call = goGetterCall(words, { cwd: project });
-    for (let guard = 0; call?.args[0] === 'watch' && guard < 3; guard++) {
-      const dash = call.args.indexOf('--');
-      call = dash < 0 ? null : goGetterCall(unwrapWords(call.args.slice(dash + 1)), { cwd: project });
-    }
-    if (call?.args[0] !== 'release') continue;
-    const rest = call.args.slice(1);
-    let plain = rest.includes('--batch');
-    for (let i = 0; i < rest.length && plain; i++) {
-      if (rest[i] === '--interval' || rest[i] === '--timeout') i++;
-      else if (rest[i] !== '--batch') plain = false;
-    }
-    if (!plain) continue;
-    const id = claimRequest(project, { session });
-    if (id) recordApproval(project, { action: 'release', outcome: 'approved', host });
-    logStop(project, host, { taskClass: 'release-request', outcome: id ? 'allowed' : 'blocked', trigger: id ? 'claimed' : 'no-request' });
-    return;
-  }
 }
 
 // A raw tool that docs/effects.md maps to a real-world effect (decision 0180 item 5): a shell command whose program, or an MCP/host tool whose name, is a
@@ -821,15 +769,10 @@ function policyWriteRefusal(project, payload, host) {
 
 function decidePreTool(project, payload, host) {
   let exempt;
-  const forged = approvalsStoreRefusal(project, payload) ?? submittedPhraseRefusal(payload);
+  const forged = approvalsStoreRefusal(project, payload);
   if (forged) return { deny: true, reason: forged };
   const policy = policyWriteRefusal(project, payload, host);
   if (policy) return policy;
-  try {
-    claimForRelease(project, payload, host);
-  } catch {
-    // a failed claim leaves the typed approval as the only route
-  }
   const enforcement = collectEnforcement(project);
   checkpointBeforeCommand(project, enforcement, shellCommand(payload), host); // best effort, before the decision, never changes it
   // A covered raw command is redirected before any gate asks about it: the person is better served by the verb than by a prompt.

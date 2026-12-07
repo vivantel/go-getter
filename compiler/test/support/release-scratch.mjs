@@ -64,7 +64,6 @@ if (existsSync('FAIL_' + what)) { console.error(what + ' failed'); process.exit(
   const gh = () => JSON.parse(readFileSync(state, 'utf8'));
   const setGh = (patch) => writeFileSync(state, JSON.stringify({ ...(existsSync(state) ? gh() : {}), ...patch }));
   const batch = (...a) => run(['release', '--batch', ...a]);
-  const approve = (v) => run(['approvals', 'release', v]);
-  return { dir, work, remote, home, merge, batch, approve, run, gh, setGh, sh: (...a) => sh(work, ...a) };
+  return { dir, work, remote, home, merge, batch, run, gh, setGh, sh: (...a) => sh(work, ...a) };
 }
 
