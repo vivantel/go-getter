@@ -27,7 +27,7 @@ import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
 import { shapeAllowance, trackerWriteInRun } from './runs/shapes.mjs';
 
 import { MAX_MESSAGE_CHARS } from './grant-intent.mjs';
-import { activeRun, noteEvent, noteSkipped } from './runs/record.mjs';
+import { activeRun, noteEvent, noteSkipped, noteCall } from './runs/record.mjs';
 import { addItem } from './runs/queue.mjs';
 import { readPlan } from './plan.mjs';
 import { approvalRefusal } from './plan-approval.mjs';
@@ -613,10 +613,21 @@ export const rawTrackerWrite = (command) => (matchGated(command, { classes: [], 
 // The guardrail a decision names: set by the code that decided it, else the id in a `blocked by guardrail <id>` reason.
 const decidedBy = (result) => result.guardrail ?? /guardrail ([a-z0-9-]+)/.exec(result.reason ?? '')?.[1];
 
+// Whether a hook payload comes from a subagent rather than the parent session. Claude Code names the subagent in the payload (`agent_id`,
+// `agent_type`); a host that does not is counted as the parent (plan step S12 checks each host on a real run).
+export const isSubagentCall = (payload) => Boolean(payload && (payload.agent_id || payload.agent_type || payload.subagent_id || payload.isSidechain || payload.is_sidechain));
+
 export function evaluatePreTool(project, payload, host) {
   const session = payload?.session_id;
   const command = shellCommand(payload) ?? toolName(payload);
   settlePending(project, { session, command, host }); // what an earlier ask in this session left open is now answered or expired
+  // The parent's own tool calls are counted in the run record for the context stop (plan step S11). A call that carries a subagent's identity
+  // is not the parent's. Best effort: counting never changes the decision.
+  try {
+    if (!isSubagentCall(payload)) noteCall(project);
+  } catch {
+    // ignore
+  }
   const result = decidePreTool(project, payload, host);
   settleBlocks(project, { session, command, allowed: !result.deny, host }); // what an earlier denial led to
   if (result.deny) recordDenial(project, result);

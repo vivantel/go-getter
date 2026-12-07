@@ -177,3 +177,22 @@ export function grantShape(project, shape, { env = process.env, now = () => new 
     return shape;
   }, { env, now });
 }
+
+// One tool call of the parent session, counted in the run record (plan step S11): the record, not the session, holds the count, so a
+// resumed or compacted session adds to the same number. Returns the new count, or null when no run is active.
+export function noteCall(project, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    const counters = (run.counters ??= { attempts: {}, denials: {} });
+    return (counters.calls = (counters.calls ?? 0) + 1);
+  }, { env, now });
+}
+
+// Records that a `continue` stop was returned: a phase boundary is stopped on once, and a context stop starts a fresh count.
+export function noteContinue(project, kind, phase, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    const counters = (run.counters ??= { attempts: {}, denials: {} });
+    if (kind === 'phase') run.phaseStops = [...new Set([...(run.phaseStops ?? []), phase])];
+    else counters.callsBase = counters.calls ?? 0;
+    return true;
+  }, { env, now });
+}

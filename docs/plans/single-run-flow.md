@@ -101,11 +101,12 @@ Progress 2026-12-07 · go-getter · feat/run-answers · done: ten answers in the
 
 ## Phase 4 — Skill, notice, deletion
 
-### S11 The phase stop and the context stop — [ ]
+### S11 The phase stop and the context stop — [x]
 Class: implement · Effort: medium · Needs: S6 · Check: `node --test compiler/test/continue-stops.test.mjs`
 Scope: `compiler/src/runs/next.mjs`, `compiler/src/hook.mjs`, `compiler/src/runs/record.mjs`, `compiler/test/continue-stops.test.mjs`
 Do: `plan next` returns a `continue` stop (code `phase`) when the last step of a `## Phase N` heading is done and steps of a later phase remain; the pre-tool hook counts the parent's own tool calls in the run record, and `plan next` returns `continue` (code `context`) at 150 (a project answer). A change of area is never a reason.
 Done-when: the test fails before (neither code exists) and passes after: the phase stop fires once per boundary and not mid-phase, the counter ignores subagent calls and survives compaction, and the count is read from the record.
+Progress 2026-12-07 · go-getter · feat/continue-stops · done: `plan run` returns a `continue` stop with code `phase` when a `## Phase N` that had steps in the run is complete (done, moved, skipped for a shape or red outside the diff) and a later phase still has steps to do, once per boundary (`run.phaseStops`), never for a phase finished before the run began or for the last phase; the pre-tool hook counts the parent's own tool calls in the run record (`counters.calls`; a payload with `agent_id`, `agent_type`, `subagent_id` or `isSidechain` is a subagent's and is not counted; the count lives in the record, so a resumed or compacted session adds to it), and `plan run` returns `continue` with code `context` at the project's `context-calls` answer (default 150, new hitl answer, decision 0237), after which a fresh count starts (`counters.callsBase`); `continue-stops.test.mjs` (3 tests, red before) · limits: whether each host's payload really names a subagent is S12's check, until then a host that does not is counted as the parent (the stop comes sooner, never later); the phase stop needs `## Phase` headings · next: S13 (the skill), then S14 (the release).
 
 ### S12 Host checks on a real host — [ ]
 Class: explore · Needs: S7, S11 · Human: a person runs the checks on a real host
