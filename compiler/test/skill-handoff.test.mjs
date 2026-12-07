@@ -10,22 +10,22 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const HOST_TOOLS = /\b(AskUserQuestion|ask_user|request_user_input|TodoWrite)\b/;
 const skill = (name) => readFileSync(path.join(root, 'src/skills', name, 'SKILL.md'), 'utf8');
 
-test('autonomous-run does the pre-pull-request skills itself before opening the pull request', () => {
-  const text = skill('autonomous-run');
+test('run-plan does the pre-pull-request skills itself before opening the pull request', () => {
+  const text = skill('run-plan');
   for (const s of ['go-getter:capture', 'go-getter:conform', 'go-getter:lint', 'go-getter:attribute']) assert.ok(text.includes(s), `names ${s}`);
   assert.match(text, /before (opening )?the pull request/i);
   const at = (s) => text.indexOf(s);
   assert.ok(at('go-getter:capture') < at('go-getter:conform') && at('go-getter:conform') < at('go-getter:attribute'), 'capture, conform, then attribute');
 });
 
-test('autonomous-run hands back only gated actions, as approval requests and never as a to-do list', () => {
-  const text = skill('autonomous-run');
+test('run-plan hands back only gated actions, as approval requests and never as a to-do list', () => {
+  const text = skill('run-plan');
   assert.match(text, /only (the )?gated/i, 'says only gated actions go to a person');
   assert.match(text, /never (a )?(list|to-do)/i, 'forbids a to-do list for the person');
 });
 
 test('every skill that asks the person names the selectable-question tool, and none names a host tool', () => {
-  for (const name of ['autonomous-run', 'bootstrap', 'quickstart', 'clarify', 'discover', 'roadmap', 'go-getter-init']) {
+  for (const name of ['run-plan', 'bootstrap', 'quickstart', 'clarify', 'discover', 'roadmap', 'go-getter-init']) {
     const text = skill(name);
     assert.match(text, /question tool/i, `${name} names the host's question tool`);
     assert.doesNotMatch(text, HOST_TOOLS, `${name} stays neutral`);
