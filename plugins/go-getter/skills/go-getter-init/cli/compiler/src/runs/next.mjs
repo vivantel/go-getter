@@ -7,7 +7,9 @@ import { readFileSync } from 'node:fs';
 import { readPlan, unapprovedReason, filesOf, openNeeds, unitStates, effectiveScope, stepGate } from '../plan.mjs';
 import { readLog } from '../telemetry/record.mjs';
 import { COVERAGES } from '../telemetry/schema.mjs';
-import { activeRun, noteStop } from './record.mjs';
+import { activeRun, noteStop, noteContinue } from './record.mjs';
+import { phaseOf } from './delivery.mjs';
+import { runParams } from './params.mjs';
 import { openBlocking } from './queue.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
@@ -75,10 +77,30 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
   // A blocking item of the owner queue stops the run as `owner` until a person answers it (plan step S6); default and fyi items never stop it.
   const blocking = openBlocking(run);
   if (blocking) return stop('human-needed', `queue item ${blocking.id} blocks the run: ${blocking.question}${blocking.recommendation ? ` (recommended: ${blocking.recommendation})` : ''}; a person answers with: go-getter plan queue answer ${blocking.id} <choice>`, blocking.step);
+  // The parent's own tool calls since the last fresh start, counted by the pre-tool hook in this record (plan step S11): a long session is
+  // handed to a fresh one before it degrades, whatever the area of the work.
+  const limit = runParams(project)['context-calls'];
+  const calls = (run.counters?.calls ?? 0) - (run.counters?.callsBase ?? 0);
+  if (calls >= limit) {
+    if (record) noteContinue(project, 'context', null, { env });
+    return stop('context', `this session made ${calls} of its own tool calls, the limit is ${limit}; continue in a fresh session with go-getter plan run (the State section and the run record carry the work)`);
+  }
   const plan = readPlan(path.join(project, run.plan));
   const byId = new Map(plan.steps.map((s) => [s.id, s]));
   const external = unitStates(project);
   const planText = readFileSync(path.join(project, run.plan), 'utf8');
+  // A phase finished during this run, with steps of a later phase still to do: stop once at the boundary so a fresh session takes the next phase.
+  const phases = phaseOf(planText);
+  const order = [...new Set([...phases.values()].filter(Boolean))];
+  const settled = (sid) => ['done', 'moved'].includes(byId.get(sid)?.state) || run.counters?.skipped?.[sid] || run.counters?.external?.[sid];
+  for (const [i, phase] of order.entries()) {
+    const ids = [...phases].filter(([, ph]) => ph === phase).map(([sid]) => sid).filter((sid) => byId.has(sid));
+    if ((run.phaseStops ?? []).includes(phase) || !ids.some((sid) => run.steps.includes(sid)) || !ids.every(settled)) continue;
+    const later = order.slice(i + 1).flatMap((ph) => [...phases].filter(([, p2]) => p2 === ph).map(([sid]) => sid));
+    if (!later.some((sid) => run.steps.includes(sid) && !settled(sid))) continue;
+    if (record) noteContinue(project, 'phase', phase, { env });
+    return stop('phase', `${phase} is done and steps of a later phase remain; continue in a fresh session with go-getter plan run`);
+  }
   const unapproved = unapprovedReason(path.join(project, run.plan));
   for (const id of run.steps) {
     const step = byId.get(id);

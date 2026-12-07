@@ -332,6 +332,14 @@
       "pattern": "^[0-9]{3,6}$",
       "default": "2048",
       "since": "0.9.0"
+    },
+    {
+      "id": "context-calls",
+      "type": "text",
+      "prompt": "How many of its own tool calls may a run's session make before it hands over to a fresh one? Calls of subagents are not counted.",
+      "pattern": "^[0-9]{1,5}$",
+      "default": "150",
+      "since": "0.9.0"
     }
   ],
   "outputs": {
@@ -1105,6 +1113,27 @@
               }
             },
             "body": "## Decision\n\nA run stops as an owner item when free disk falls below {{answer.disk-floor-mb}} MB (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA full disk fails a run in ways that look like code defects (single-run-flow, step S10).\n"
+          }
+        ]
+      }
+    },
+    "context-calls": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "run-context-calls",
+            "title": "A run hands over after a number of its own tool calls",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "context-calls": "{{answer.context-calls}}"
+              }
+            },
+            "body": "## Decision\n\nA run's session hands over to a fresh one after {{answer.context-calls}} of its own tool calls, counted by the pre-tool hook in the run record (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA long session degrades; the run record and the State section carry the work (single-run-flow, step S11).\n"
           }
         ]
       }

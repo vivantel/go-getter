@@ -12,7 +12,8 @@ export const PARAMS = {
   'commit-subject': { options: ['conventional', 'free'], default: 'conventional' },
   attribution: { options: ['trailers', 'none'], default: 'trailers' },
   'ci-repo-ask': { options: ['detect', 'ask'], default: 'detect' },
-  'disk-floor-mb': { number: true, default: 2048 },
+  'disk-floor-mb': { number: true, min: 100, max: 999999, default: 2048 },
+  'context-calls': { number: true, min: 1, max: 100000, default: 150 },
 };
 
 export function runParams(project) {
@@ -21,7 +22,7 @@ export function runParams(project) {
     const value = adoptedData(project, id);
     if (spec.number) {
       const n = Number(value);
-      out[id] = Number.isInteger(n) && n >= 100 && n <= 999999 ? n : spec.default;
+      out[id] = Number.isInteger(n) && n >= spec.min && n <= spec.max ? n : spec.default;
     } else out[id] = spec.options.includes(value) ? value : spec.default;
   }
   return out;

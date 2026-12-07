@@ -211,6 +211,7 @@ id,title,tags,status
 0234-run-attribution-trailers,"Run parameter attribution: trailers","practice-packs, hooks",active
 0235-run-ci-repo-ask-detect,"Run parameter ci-repo-ask: detect","practice-packs, hooks",active
 0236-run-disk-floor-mb,"A run keeps a floor of free disk","practice-packs, hooks",active
+0237-run-context-calls,"A run hands over after a number of its own tool calls","practice-packs, hooks",active
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
