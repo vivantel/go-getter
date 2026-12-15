@@ -2,8 +2,8 @@
 // record live in, which the hook keeps away from agents), never the `**Approval**:` line, which is only a human-readable note
 // in a tracked file an agent could edit. The record is keyed by the repository (its common git directory, so every worktree
 // of it shares one approval) and the plan's repository-relative path, and holds, per step, a hash of what the step asks for
-// and bounds (algorithm 2: Do, Done-when, Check, Class, Needs, Scope, Context and Grants; algorithm 1 left out the last
-// four but Grants), the set of step ids, the approver and the date. A step's marker, Progress and Result lines are not
+// and bounds (algorithm 2: every field of the step but Progress, Result, Issue and Why; algorithm 1: Do, Done-when, Check and
+// Grants), the set of step ids, the approver and the date. A step's marker, Progress and Result lines are not
 // hashed, so finishing a step or adding a Result keeps the approval; changing what a step asks for or bounds, adding a step
 // or removing one, makes it out of date until a person approves again. A record made under the worktree's own path (before
 // the repository key) still approves the plan in that worktree and in its siblings.
@@ -60,20 +60,27 @@ const locate = (file) => {
 };
 
 const STEP_FIELDS_V1 = ['Do', 'Done-when', 'Check'];
-const STEP_FIELDS_V2 = ['Do', 'Done-when', 'Check', 'Class', 'Needs', 'Scope', 'Context'];
+// Algorithm 2 hashes every field a step has except what changes as the work goes on (Progress, Result), what the tooling
+// writes into the plan (Issue) and the rationale (Why): so Human, Owner, Data, Budget, Scope, Needs and the rest bound the step.
+const UNHASHED_V2 = new Set(['Progress', 'Result', 'Issue', 'Why']);
 const ALG = 2;
 
-// { <step id>: hash of what the step asks for and bounds }, by algorithm `alg` (1: Do, Done-when, Check, Grants; 2: also
-// Class, Needs, Scope and Context, the text that names the files and owner a step may touch).
+// { <step id>: hash of what the step asks for and bounds }, by algorithm `alg` (1: Do, Done-when, Check, Grants; 2: all fields
+// of the step but those above).
 export function stepHashes(text, alg = ALG) {
   const out = {};
-  const fields = alg === 1 ? STEP_FIELDS_V1 : STEP_FIELDS_V2;
-  // `Grants:` joins the hash only when a step has one, so an approval made before the start sheet stays current.
-  for (const s of parsePlan(text).steps) out[s.id] = sha(JSON.stringify([...fields.map((f) => s.fields[f] ?? ''), ...(s.fields.Grants ? [s.fields.Grants] : [])])).slice(0, 16);
+  for (const s of parsePlan(text).steps) {
+    if (alg === 1) {
+      // `Grants:` joins the hash only when a step has one, so an approval made before the start sheet stays current.
+      out[s.id] = sha(JSON.stringify([...STEP_FIELDS_V1.map((f) => s.fields[f] ?? ''), ...(s.fields.Grants ? [s.fields.Grants] : [])])).slice(0, 16);
+    } else {
+      const fields = Object.entries(s.fields).filter(([k]) => !UNHASHED_V2.has(k)).sort(([a], [b]) => (a < b ? -1 : 1));
+      out[s.id] = sha(JSON.stringify(fields)).slice(0, 16);
+    }
+  }
   return out;
 }
 
-// Which fields of step `id` differ between the entry's text and now is not stored (only hashes are); the step is named.
 // The id of an approval: the plan path and its step hashes, so the run record names exactly what was approved.
 export const approvalId = (rel, hashes) => sha(JSON.stringify([rel, Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1))])).slice(0, 12);
 
@@ -95,11 +102,11 @@ export function recordApproval(file, { by, now = new Date(), env = process.env, 
 // entry had that the plan no longer has (only an algorithm 2 entry lists them: older ones did not check).
 function compare(entry, text) {
   // An entry that cannot be read by a known algorithm, or holds no hashes, approves nothing.
-  if (!entry.hashes || typeof entry.hashes !== 'object' || (entry.alg !== undefined && entry.alg !== 1 && entry.alg !== ALG)) return { changed: ['?'], removed: [] };
-  const alg = entry.alg === ALG ? ALG : 1;
-  const now = stepHashes(text, alg);
-  const changed = Object.keys(now).filter((id) => entry.hashes[id] !== now[id]);
-  const removed = alg === ALG ? (entry.steps ?? []).filter((id) => !(id in now)) : [];
+  const h = entry.hashes;
+  if (!h || typeof h !== 'object' || !Object.keys(h).length || (entry.alg !== undefined && entry.alg !== 1 && entry.alg !== ALG)) return { changed: [], removed: [], unreadable: true };
+  const now = stepHashes(text, entry.alg === ALG ? ALG : 1);
+  const changed = Object.keys(now).filter((id) => h[id] !== now[id]);
+  const removed = Object.keys(h).filter((id) => !(id in now));
   return { changed, removed };
 }
 
@@ -112,14 +119,17 @@ export function approvalStatus(file, env = process.env) {
   const text = readFileSync(file, 'utf8');
   // The record under the repository key is the one that counts. Records made under a worktree path (before that key existed)
   // are read only while no record exists under it, so a re-approval retires them and they cannot outvote a newer hash.
+  // Of several of those, the latest approval is the only one read, so an older and looser one in a sibling cannot approve text
+  // a later approval narrowed.
   const own = projects[project]?.[rel];
-  const tried = own ? [[project, own]] : legacy.map((k) => [k, projects[k]?.[rel]]).filter(([, e]) => e);
+  const old = legacy.map((k) => [k, projects[k]?.[rel]]).filter(([, e]) => e).sort(([, a], [, b]) => String(b.approvedAt).localeCompare(String(a.approvedAt)));
+  const tried = own ? [[project, own]] : old.slice(0, 1);
   if (!tried.length) return { state: 'none', changed: [], removed: [] };
   const scored = tried.map(([key, entry]) => ({ key, entry, ...compare(entry, text) }));
-  const ok = scored.find((c) => !c.changed.length && !c.removed.length);
+  const ok = scored.find((c) => !c.unreadable && !c.changed.length && !c.removed.length);
   if (ok) return { state: 'approved', id: ok.entry.id, entry: ok.entry, changed: [], removed: [], at: ok.key };
   const best = scored.reduce((a, b) => (b.changed.length + b.removed.length < a.changed.length + a.removed.length ? b : a));
-  return { state: 'stale', changed: best.changed, removed: best.removed, entry: best.entry, at: best.key };
+  return { state: 'stale', changed: best.changed, removed: best.removed, unreadable: Boolean(best.unreadable), entry: best.entry, at: best.key };
 }
 
 // Why this plan may not be started by an agent or worked, or null when a current store entry approves it.
@@ -127,9 +137,10 @@ export function approvalRefusal(file, env = process.env) {
   const name = path.basename(file);
   const s = approvalStatus(file, env);
   if (s.state === 'approved') return null;
+  if (s.state === 'stale' && s.unreadable) return `the approval record of this plan cannot be read; a person runs: ! go-getter plan approve ${name}`;
   if (s.state === 'stale') {
     const parts = [s.changed.length ? `step ${s.changed.join(', ')} changed` : '', s.removed.length ? `step ${s.removed.join(', ')} removed` : ''].filter(Boolean).join(' and ');
-    return `approval out of date: ${parts} since the plan was approved on ${s.entry.approvedAt}; a person runs: ! go-getter plan approve ${name}`;
+    return `approval out of date: ${parts} since the plan was approved on ${s.entry.approvedAt ?? 'an unknown date'}; a person runs: ! go-getter plan approve ${name}`;
   }
   return `the plan has no approval recorded by a person (an Approval line in the file is only a note, and a plan approved only that way, such as an old draft, needs approving again); a person runs: ! go-getter plan approve ${name}`;
 }

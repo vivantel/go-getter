@@ -49,9 +49,10 @@ test('a record keyed by a worktree path, made before the repository key, still a
     writeFileSync(planApprovalsFile(s.env), JSON.stringify({ version: 1, projects: { [s.wt]: { 'docs/plans/p.md': { id: 'a1b2c3d4e5f6', steps: Object.keys(hashes), hashes, by: 'o', approvedAt: '2026-12-01' } } } }));
     assert.equal(approvalStatus(s.f(s.wt), s.env).state, 'approved');
     assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved');
-    // An old record never saw removals: dropping a step keeps it, as it always did.
+    // Dropping a step voids it, whatever the algorithm of the record.
     writeFileSync(s.f(s.main), plan(step(1)));
-    assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved');
+    assert.deepEqual(approvalStatus(s.f(s.main), s.env).removed, ['2']);
+    writeFileSync(s.f(s.main), plan(step(1), step(2)));
     // A record of another repository's worktree path does not approve this plan.
     writeFileSync(planApprovalsFile(s.env), JSON.stringify({ version: 1, projects: { [path.join(s.base, 'elsewhere')]: { 'docs/plans/p.md': { id: 'x', steps: Object.keys(hashes), hashes, by: 'o', approvedAt: '2026-12-01' } } } }));
     assert.equal(approvalStatus(s.f(s.wt), s.env).state, 'none');
@@ -81,10 +82,11 @@ test('an entry with no hashes or an unknown algorithm approves nothing', () => {
     const store = JSON.parse(readFileSync(planApprovalsFile(s.env), 'utf8'));
     const [key] = Object.keys(store.projects);
     const entry = store.projects[key]['docs/plans/p.md'];
-    for (const bad of [{ ...entry, alg: 3 }, { ...entry, alg: '2' }, { id: entry.id, by: 'o', approvedAt: entry.approvedAt }]) {
+    for (const bad of [{ ...entry, alg: 3 }, { ...entry, alg: '2' }, { id: entry.id, by: 'o', approvedAt: entry.approvedAt }, { ...entry, hashes: {} }]) {
       store.projects[key]['docs/plans/p.md'] = bad;
       writeFileSync(planApprovalsFile(s.env), JSON.stringify(store));
       assert.equal(approvalStatus(file, s.env).state, 'stale', JSON.stringify(bad).slice(0, 40));
+      assert.match(approvalRefusal(file, s.env), /cannot be read/);
     }
   } finally { s.cleanup(); }
 });
@@ -101,6 +103,7 @@ test('a marker, a Result and a Progress line keep the approval; the fields that 
       ['Scope in Context', orig.replace('src/a/', 'src/')],
       ['Needs', orig.replace('Needs: none', 'Needs: 2')],
       ['Class', orig.replace('Class: implement', 'Class: plan')],
+      ['Human', orig.replace('Do: do 1.', 'Human: sign-off\nDo: do 1.')],
       ['Do', orig.replace('Do: do 1.', 'Do: do 1 and 3.')],
       ['Done-when', orig.replace('Done-when: done 1.', 'Done-when: ok.')],
       ['Check', orig.replace('Check: `true`', 'Check: `rm x`')],
@@ -113,6 +116,25 @@ test('a marker, a Result and a Progress line keep the approval; the fields that 
     }
     writeFileSync(file, orig);
     assert.equal(approvalStatus(file, s.env).state, 'approved', 'restoring the text restores the approval');
+  } finally { s.cleanup(); }
+});
+
+test('of several old worktree-keyed records only the latest approval is read, and the Issue the tooling writes keeps the approval', () => {
+  const s = setup();
+  try {
+    const orig = readFileSync(s.f(s.main), 'utf8');
+    const old = stepHashes(orig, 1);
+    writeFileSync(s.f(s.main), orig.replace('Do: do 1.', 'Do: do 1 more.'));
+    const cur = stepHashes(readFileSync(s.f(s.main), 'utf8'), 1);
+    const rec = (hashes, approvedAt) => ({ 'docs/plans/p.md': { id: approvedAt, steps: Object.keys(hashes), hashes, by: 'o', approvedAt } });
+    mkdirSync(s.env.GO_GETTER_HOME, { recursive: true });
+    writeFileSync(planApprovalsFile(s.env), JSON.stringify({ version: 1, projects: { [s.main]: rec(old, '2026-12-01'), [s.wt]: rec(cur, '2026-12-10') } }));
+    assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved', 'the later, narrower approval');
+    writeFileSync(s.f(s.main), orig);
+    assert.equal(approvalStatus(s.f(s.main), s.env).state, 'stale', 'the older text is not approved by the older record');
+    recordApproval(s.f(s.main), { by: 'o', env: s.env });
+    writeFileSync(s.f(s.main), orig.replace('### 1 Step 1 — [ ]\n', '### 1 Step 1 — [ ]\nIssue: #7\n'));
+    assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved', 'an Issue line does not void it');
   } finally { s.cleanup(); }
 });
 
