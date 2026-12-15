@@ -15,6 +15,8 @@ Accepted by the owner 2026-12-15. It amends item 1 of 0186 (the key and the hash
 2. **The hash covers what a step asks for and bounds**: every field of the step except Progress, Result, Issue (the tooling writes it) and Why and Notes (commentary) (earlier: Do, Done-when, Check, Grants). Plan-level header blocks are still not hashed. Records carry `alg: 2`; a record without it is read by the earlier hash and stays current; a record with any other `alg`, or with no hashes, approves nothing.
 3. **Removing a step voids the approval** (of any record), and the refusal names the removed step as it names a changed one. Earlier records did not check removals.
 
+Known and accepted: a record keyed by a worktree that has since been removed is no longer read (a person approves again); two old records approved on the same day tie and the main checkout's is read.
+
 ## Why
 
 The record was keyed by the worktree directory, so a plan resumed in another pool slot read as never approved ("no approval recorded by a person") with nothing changed. The hash left out the text that names the files and owner a step may touch, and a deleted step passed unseen. Neither the key nor those omissions served the purpose of the gate: an agent must not loosen its own plan.
