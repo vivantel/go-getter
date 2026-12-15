@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.1] - 2026-12-15
+
+### Fixed
+
+- plan: a plan approval belongs to the repository and covers what a step bounds (#426)
+
 ## [0.9.0] - 2026-12-07
 
 ### Added
