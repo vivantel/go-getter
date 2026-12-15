@@ -76,7 +76,8 @@
       "files": [
         "SKILL.md",
         "agents/openai.yaml",
-        "examples.md"
+        "examples.md",
+        "meters.md"
       ]
     },
     {
@@ -149,6 +150,7 @@
         "cli/compiler/src/checks/plans.mjs",
         "cli/compiler/src/checks/plugin-pin.mjs",
         "cli/compiler/src/checks/self-adoption.mjs",
+        "cli/compiler/src/checks/skill-refs.mjs",
         "cli/compiler/src/checks/tags.mjs",
         "cli/compiler/src/checks/versions.mjs",
         "cli/compiler/src/ci.mjs",
