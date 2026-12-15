@@ -1,14 +1,19 @@
 // The authority of a plan approval (decision 0186): a record in the per-user store (the directory the approvals and the run
 // record live in, which the hook keeps away from agents), never the `**Approval**:` line, which is only a human-readable note
-// in a tracked file an agent could edit. The record is keyed by the project and the plan's project-relative path and holds,
-// per step, a hash of its Do, Done-when and Check text, the set of step ids, the approver and the date. A step's marker,
-// Progress and Result lines are not hashed, so finishing a step or adding a Result keeps the approval; changing what a step
-// asks for, or adding a step, makes it out of date until a person approves again.
+// in a tracked file an agent could edit. The record is keyed by the repository (its common git directory, so every worktree
+// of it shares one approval) and the plan's repository-relative path, and holds, per step, a hash of what the step asks for
+// and bounds (algorithm 2: Do, Done-when, Check, Class, Needs, Scope, Context and Grants; algorithm 1 left out the last
+// four but Grants), the set of step ids, the approver and the date. A step's marker, Progress and Result lines are not
+// hashed, so finishing a step or adding a Result keeps the approval; changing what a step asks for or bounds, adding a step
+// or removing one, makes it out of date until a person approves again. A record made under the worktree's own path (before
+// the repository key) still approves the plan in that worktree and in its siblings.
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { storeDir } from './secrets/approvals.mjs';
 import { parsePlan, repoRoot } from './plan.mjs';
+import { cleanGitEnv } from './git-env.mjs';
 
 const VERSION = 1;
 export const planApprovalsFile = (env = process.env) => path.join(storeDir(env), 'plan-approvals.json');
@@ -34,44 +39,82 @@ function write(data, env) {
   renameSync(tmp, file);
 }
 
-const locate = (file) => {
-  const project = realpathSync(repoRoot(path.dirname(file)));
-  return { project, rel: path.relative(project, realpathSync(file)).split(path.sep).join('/') };
+const git = (dir, args) => {
+  try { return execFileSync('git', args, { cwd: dir, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
 };
 
-// { <step id>: hash of the step's Do, Done-when and Check text }.
-export function stepHashes(text) {
+// The record's key: the repository's common git directory, the same from every worktree of it. Outside a repository, the directory.
+const repoKey = (dir) => {
+  const common = git(dir, ['rev-parse', '--git-common-dir']);
+  return common ? realpathSync(path.resolve(dir, common)) : realpathSync(dir);
+};
+
+// Where a plan's approval lives: `project` is the repository key it is recorded under, `legacy` the worktree paths of this
+// repository that an older version keyed a record by, `rel` the plan's path from the checkout root.
+const locate = (file) => {
+  const dir = path.dirname(realpathSync(file));
+  const root = realpathSync(repoRoot(dir));
+  const trees = git(dir, ['worktree', 'list', '--porcelain']).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+  const legacy = [...new Set([root, ...trees])].map((t) => { try { return realpathSync(t); } catch { return t; } });
+  return { project: repoKey(dir), legacy, rel: path.relative(root, realpathSync(file)).split(path.sep).join('/') };
+};
+
+const STEP_FIELDS_V1 = ['Do', 'Done-when', 'Check'];
+const STEP_FIELDS_V2 = ['Do', 'Done-when', 'Check', 'Class', 'Needs', 'Scope', 'Context'];
+const ALG = 2;
+
+// { <step id>: hash of what the step asks for and bounds }, by algorithm `alg` (1: Do, Done-when, Check, Grants; 2: also
+// Class, Needs, Scope and Context, the text that names the files and owner a step may touch).
+export function stepHashes(text, alg = ALG) {
   const out = {};
+  const fields = alg === 1 ? STEP_FIELDS_V1 : STEP_FIELDS_V2;
   // `Grants:` joins the hash only when a step has one, so an approval made before the start sheet stays current.
-  for (const s of parsePlan(text).steps) out[s.id] = sha(JSON.stringify([s.fields.Do ?? '', s.fields['Done-when'] ?? '', s.fields.Check ?? '', ...(s.fields.Grants ? [s.fields.Grants] : [])])).slice(0, 16);
+  for (const s of parsePlan(text).steps) out[s.id] = sha(JSON.stringify([...fields.map((f) => s.fields[f] ?? ''), ...(s.fields.Grants ? [s.fields.Grants] : [])])).slice(0, 16);
   return out;
 }
 
+// Which fields of step `id` differ between the entry's text and now is not stored (only hashes are); the step is named.
 // The id of an approval: the plan path and its step hashes, so the run record names exactly what was approved.
 export const approvalId = (rel, hashes) => sha(JSON.stringify([rel, Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1))])).slice(0, 12);
 
 // A person's approval of the plan as it is now. Returns { changed, id }.
 export function recordApproval(file, { by, now = new Date(), env = process.env, sheet }) {
   const { project, rel } = locate(file);
-  const hashes = stepHashes(readFileSync(file, 'utf8'));
+  const hashes = stepHashes(readFileSync(file, 'utf8'), ALG);
   const id = approvalId(rel, hashes);
   const data = read(env);
   const entries = (data.projects[project] ??= {});
-  const same = entries[rel]?.id === id && (!sheet || JSON.stringify(entries[rel].sheet) === JSON.stringify(sheet));
+  const same = entries[rel]?.id === id && entries[rel].alg === ALG && (!sheet || JSON.stringify(entries[rel].sheet) === JSON.stringify(sheet));
   if (same) return { changed: false, id, entry: entries[rel] };
-  entries[rel] = { id, steps: Object.keys(hashes), hashes, by, approvedAt: now.toISOString().slice(0, 10), ...(sheet ? { sheet } : {}) };
+  entries[rel] = { id, alg: ALG, steps: Object.keys(hashes), hashes, by, approvedAt: now.toISOString().slice(0, 10), ...(sheet ? { sheet } : {}) };
   write(data, env);
   return { changed: true, id, entry: entries[rel] };
 }
 
-// { state: 'approved' | 'none' | 'stale', id?, changed: [step ids], entry? } for the plan file against the store.
-export function approvalStatus(file, env = process.env) {
-  const { project, rel } = locate(file);
-  const entry = read(env).projects[project]?.[rel];
-  if (!entry) return { state: 'none', changed: [] };
-  const now = stepHashes(readFileSync(file, 'utf8'));
+// How the plan stands against one stored entry: the steps whose hash differs (a step added since counts), and the steps the
+// entry had that the plan no longer has (only an algorithm 2 entry lists them: older ones did not check).
+function compare(entry, text) {
+  const alg = entry.alg === ALG ? ALG : 1;
+  const now = stepHashes(text, alg);
   const changed = Object.keys(now).filter((id) => entry.hashes?.[id] !== now[id]);
-  return changed.length ? { state: 'stale', changed, entry } : { state: 'approved', id: entry.id, entry, changed: [] };
+  const removed = alg === ALG ? (entry.steps ?? []).filter((id) => !(id in now)) : [];
+  return { changed, removed };
+}
+
+// { state: 'approved' | 'none' | 'stale', id?, changed: [step ids], removed: [step ids], entry?, at? } for the plan file
+// against the store. The entry under the repository key is read first, then any record made under a worktree path of this
+// repository; the one that approves wins, else the one closest to the plan.  `at` is the key the entry was found under.
+export function approvalStatus(file, env = process.env) {
+  const { project, legacy, rel } = locate(file);
+  const projects = read(env).projects;
+  const text = readFileSync(file, 'utf8');
+  const tried = [[project, projects[project]?.[rel]], ...legacy.map((k) => [k, projects[k]?.[rel]])].filter(([, e]) => e);
+  if (!tried.length) return { state: 'none', changed: [], removed: [] };
+  const scored = tried.map(([key, entry]) => ({ key, entry, ...compare(entry, text) }));
+  const ok = scored.find((c) => !c.changed.length && !c.removed.length);
+  if (ok) return { state: 'approved', id: ok.entry.id, entry: ok.entry, changed: [], removed: [], at: ok.key };
+  const best = scored.reduce((a, b) => (b.changed.length + b.removed.length < a.changed.length + a.removed.length ? b : a));
+  return { state: 'stale', changed: best.changed, removed: best.removed, entry: best.entry, at: best.key };
 }
 
 // Why this plan may not be started by an agent or worked, or null when a current store entry approves it.
@@ -79,6 +122,9 @@ export function approvalRefusal(file, env = process.env) {
   const name = path.basename(file);
   const s = approvalStatus(file, env);
   if (s.state === 'approved') return null;
-  if (s.state === 'stale') return `approval out of date: step ${s.changed.join(', ')} changed since the plan was approved on ${s.entry.approvedAt}; a person runs: ! go-getter plan approve ${name}`;
+  if (s.state === 'stale') {
+    const parts = [s.changed.length ? `step ${s.changed.join(', ')} changed` : '', s.removed.length ? `step ${s.removed.join(', ')} removed` : ''].filter(Boolean).join(' and ');
+    return `approval out of date: ${parts} since the plan was approved on ${s.entry.approvedAt}; a person runs: ! go-getter plan approve ${name}`;
+  }
   return `the plan has no approval recorded by a person (an Approval line in the file is only a note, and a plan approved only that way, such as an old draft, needs approving again); a person runs: ! go-getter plan approve ${name}`;
 }
