@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 
 // Files `bootstrap` and `go-getter-init` generate in a project (packs, tag vocabulary, role scopes).
 export const GENERATED = new Set(['tags.md', 'capabilities.md', 'working-a-change.md', 'product-track-roles.md', 'process-track-roles.md', 'INDEX.md']);
-const CONDITIONAL = /\b(exists?|if present|when present|when the project has|if the project has|otherwise)\b/i;
+const CONDITIONAL = /\b(exists?|if present|when present|when the project has|if the project has)\b/i;
 const REF = /docs\/skills\/(\{[^}]*\}|[A-Za-z0-9._-]+)(?:\.md)?/g;
 
 function files(dir) {
@@ -24,8 +24,9 @@ export function skillRefProblems(root) {
   for (const file of files(base)) {
     readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
       for (const m of line.matchAll(REF)) {
-        const name = m[1].endsWith('.md') ? m[1] : `${m[1]}.md`;
-        if (m[1].startsWith('{') || GENERATED.has(name) || CONDITIONAL.test(line)) continue;
+        const stem = m[1].replace(/\.+$/, '');
+        const name = stem.endsWith('.md') ? stem : `${stem}.md`;
+        if (stem.startsWith('{') || GENERATED.has(name) || CONDITIONAL.test(line)) continue;
         problems.push(`${path.relative(root, file)}:${i + 1}: names docs/skills/${name}, which a consuming project does not have; bundle it beside the skill or make the reference conditional`);
       }
     });

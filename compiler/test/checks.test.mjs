@@ -118,6 +118,7 @@ test('skill-refs check flags an unbundled docs/skills reference and passes this 
       'When `docs/skills/other-thing.md` exists, read it.',
       'Check `docs/skills/tags.md`.',
       'Use `docs/skills/{product,process}-track-roles.md`.',
+      'Read docs/skills/tags.md.',
     ].join('\n'),
   );
   const problems = skillRefProblems(dir);
