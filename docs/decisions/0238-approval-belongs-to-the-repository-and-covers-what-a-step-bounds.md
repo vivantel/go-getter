@@ -10,8 +10,8 @@ tags: [hooks, enforcement, roadmap]
 
 Accepted by the owner 2026-12-15. It amends item 1 of 0186 (the key and the hash of the approval record); the rest of 0186 stands.
 
-1. **The record is keyed by the repository** (its common git directory) and the plan's path from the checkout root, so every worktree of one repository shares one approval. A record made under a worktree path by an earlier version still approves that worktree and the other worktrees of the same repository.
-2. **The hash covers what a step asks for and bounds**: Do, Done-when, Check, Class, Needs, Scope, Context and Grants (earlier: Do, Done-when, Check, Grants). Records carry `alg: 2`; a record without it is read by the earlier hash and stays current.
+1. **The record is keyed by the repository** (its common git directory) and the plan's path from the checkout root, so every worktree of one repository shares one approval. A record made under a worktree path by an earlier version still approves that worktree and the other worktrees of the same repository, but only while no record exists under the repository key: a re-approval retires it, so it cannot outvote the newer hash.
+2. **The hash covers what a step asks for and bounds**: Do, Done-when, Check, Class, Needs, Scope, Context and Grants (earlier: Do, Done-when, Check, Grants). Records carry `alg: 2`; a record without it is read by the earlier hash and stays current; a record with any other `alg`, or with no hashes, approves nothing.
 3. **Removing a step voids the approval**, and the refusal names the removed step as it names a changed one. Earlier records did not check removals.
 
 ## Why

@@ -109,7 +109,7 @@ test('the record holds the plan approval and the run-grants answer, nothing wide
     const rec = activeRun(s.dir, { env: s.env });
     assert.deepEqual(rec.grants, ['git-push', 'pr-create']);
     assert.match(rec.approval, /^[0-9a-f]{12}$/);
-    assert.equal(rec.approval, JSON.parse(readFileSync(path.join(s.env.GO_GETTER_HOME, 'plan-approvals.json'), 'utf8')).projects[Object.keys(JSON.parse(readFileSync(path.join(s.env.GO_GETTER_HOME, 'plan-approvals.json'), 'utf8')).projects)[0]]['docs/plans/ok.md'].id);
+    assert.equal(rec.approval, JSON.parse(readFileSync(path.join(s.env.GO_GETTER_HOME, 'plan-approvals.json'), 'utf8')).projects[path.join(s.dir, '.git')]['docs/plans/ok.md'].id);
     assert.equal(rec.plan, 'docs/plans/ok.md');
     assert.ok(Date.parse(rec.timeoutAt) - Date.parse(rec.startedAt) <= 8 * 3600_000 + 1000, 'default time limit');
   } finally { s.cleanup(); }

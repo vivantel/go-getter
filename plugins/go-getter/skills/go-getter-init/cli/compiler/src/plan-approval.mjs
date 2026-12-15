@@ -94,21 +94,26 @@ export function recordApproval(file, { by, now = new Date(), env = process.env, 
 // How the plan stands against one stored entry: the steps whose hash differs (a step added since counts), and the steps the
 // entry had that the plan no longer has (only an algorithm 2 entry lists them: older ones did not check).
 function compare(entry, text) {
+  // An entry that cannot be read by a known algorithm, or holds no hashes, approves nothing.
+  if (!entry.hashes || typeof entry.hashes !== 'object' || (entry.alg !== undefined && entry.alg !== 1 && entry.alg !== ALG)) return { changed: ['?'], removed: [] };
   const alg = entry.alg === ALG ? ALG : 1;
   const now = stepHashes(text, alg);
-  const changed = Object.keys(now).filter((id) => entry.hashes?.[id] !== now[id]);
+  const changed = Object.keys(now).filter((id) => entry.hashes[id] !== now[id]);
   const removed = alg === ALG ? (entry.steps ?? []).filter((id) => !(id in now)) : [];
   return { changed, removed };
 }
 
 // { state: 'approved' | 'none' | 'stale', id?, changed: [step ids], removed: [step ids], entry?, at? } for the plan file
-// against the store. The entry under the repository key is read first, then any record made under a worktree path of this
-// repository; the one that approves wins, else the one closest to the plan.  `at` is the key the entry was found under.
+// against the store. The entry under the repository key is the one that counts; only when there is none is a record made
+// under a worktree path of this repository read, and the one that approves wins, else the one closest to the plan.  `at` is the key the entry was found under.
 export function approvalStatus(file, env = process.env) {
   const { project, legacy, rel } = locate(file);
   const projects = read(env).projects;
   const text = readFileSync(file, 'utf8');
-  const tried = [[project, projects[project]?.[rel]], ...legacy.map((k) => [k, projects[k]?.[rel]])].filter(([, e]) => e);
+  // The record under the repository key is the one that counts. Records made under a worktree path (before that key existed)
+  // are read only while no record exists under it, so a re-approval retires them and they cannot outvote a newer hash.
+  const own = projects[project]?.[rel];
+  const tried = own ? [[project, own]] : legacy.map((k) => [k, projects[k]?.[rel]]).filter(([, e]) => e);
   if (!tried.length) return { state: 'none', changed: [], removed: [] };
   const scored = tried.map(([key, entry]) => ({ key, entry, ...compare(entry, text) }));
   const ok = scored.find((c) => !c.changed.length && !c.removed.length);

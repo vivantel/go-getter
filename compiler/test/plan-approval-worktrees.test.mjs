@@ -58,6 +58,37 @@ test('a record keyed by a worktree path, made before the repository key, still a
   } finally { s.cleanup(); }
 });
 
+test('a re-approval retires an old worktree-keyed record: it cannot outvote the new hash', () => {
+  const s = setup();
+  try {
+    const orig = readFileSync(s.f(s.wt), 'utf8');
+    const hashes = stepHashes(orig, 1);
+    mkdirSync(s.env.GO_GETTER_HOME, { recursive: true });
+    writeFileSync(planApprovalsFile(s.env), JSON.stringify({ version: 1, projects: { [s.wt]: { 'docs/plans/p.md': { id: 'a1b2c3d4e5f6', steps: Object.keys(hashes), hashes, by: 'o', approvedAt: '2026-12-01' } } } }));
+    recordApproval(s.f(s.wt), { by: 'o', env: s.env });
+    writeFileSync(s.f(s.wt), orig.replace('src/a/', 'src/'));
+    assert.equal(approvalStatus(s.f(s.wt), s.env).state, 'stale', 'a Scope change is not hidden by the old record');
+    writeFileSync(s.f(s.wt), plan(step(1)));
+    assert.deepEqual(approvalStatus(s.f(s.wt), s.env).removed, ['2'], 'nor a removed step');
+  } finally { s.cleanup(); }
+});
+
+test('an entry with no hashes or an unknown algorithm approves nothing', () => {
+  const s = setup();
+  try {
+    const file = s.f(s.main);
+    recordApproval(file, { by: 'o', env: s.env });
+    const store = JSON.parse(readFileSync(planApprovalsFile(s.env), 'utf8'));
+    const [key] = Object.keys(store.projects);
+    const entry = store.projects[key]['docs/plans/p.md'];
+    for (const bad of [{ ...entry, alg: 3 }, { ...entry, alg: '2' }, { id: entry.id, by: 'o', approvedAt: entry.approvedAt }]) {
+      store.projects[key]['docs/plans/p.md'] = bad;
+      writeFileSync(planApprovalsFile(s.env), JSON.stringify(store));
+      assert.equal(approvalStatus(file, s.env).state, 'stale', JSON.stringify(bad).slice(0, 40));
+    }
+  } finally { s.cleanup(); }
+});
+
 test('a marker, a Result and a Progress line keep the approval; the fields that bound a step void it and the step is named', () => {
   const s = setup();
   try {
