@@ -135,6 +135,12 @@ test('of several old worktree-keyed records only the latest approval is read, an
     recordApproval(s.f(s.main), { by: 'o', env: s.env });
     writeFileSync(s.f(s.main), orig.replace('### 1 Step 1 — [ ]\n', '### 1 Step 1 — [ ]\nIssue: #7\n'));
     assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved', 'an Issue line does not void it');
+    for (const line of ['Why: because.', 'Notes: a remark.', 'Progress: halfway.']) {
+      writeFileSync(s.f(s.main), orig.replace('Do: do 1.', `${line}\nDo: do 1.`));
+      assert.equal(approvalStatus(s.f(s.main), s.env).state, 'approved', line);
+    }
+    writeFileSync(s.f(s.main), orig.replace('Do: do 1.', 'Budget: 9\nDo: do 1.'));
+    assert.equal(approvalStatus(s.f(s.main), s.env).state, 'stale', 'a field that bounds the step voids it');
   } finally { s.cleanup(); }
 });
 

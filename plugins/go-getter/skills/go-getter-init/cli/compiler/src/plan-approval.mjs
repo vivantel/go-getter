@@ -2,7 +2,7 @@
 // record live in, which the hook keeps away from agents), never the `**Approval**:` line, which is only a human-readable note
 // in a tracked file an agent could edit. The record is keyed by the repository (its common git directory, so every worktree
 // of it shares one approval) and the plan's repository-relative path, and holds, per step, a hash of what the step asks for
-// and bounds (algorithm 2: every field of the step but Progress, Result, Issue and Why; algorithm 1: Do, Done-when, Check and
+// and bounds (algorithm 2: every field of the step but Progress, Result, Issue, Why and Notes; algorithm 1: Do, Done-when, Check and
 // Grants), the set of step ids, the approver and the date. A step's marker, Progress and Result lines are not
 // hashed, so finishing a step or adding a Result keeps the approval; changing what a step asks for or bounds, adding a step
 // or removing one, makes it out of date until a person approves again. A record made under the worktree's own path (before
@@ -61,8 +61,8 @@ const locate = (file) => {
 
 const STEP_FIELDS_V1 = ['Do', 'Done-when', 'Check'];
 // Algorithm 2 hashes every field a step has except what changes as the work goes on (Progress, Result), what the tooling
-// writes into the plan (Issue) and the rationale (Why): so Human, Owner, Data, Budget, Scope, Needs and the rest bound the step.
-const UNHASHED_V2 = new Set(['Progress', 'Result', 'Issue', 'Why']);
+// writes into the plan (Issue) and commentary (Why, Notes): so Human, Owner, Data, Budget, Scope, Needs and the rest bound the step.
+const UNHASHED_V2 = new Set(['Progress', 'Result', 'Issue', 'Why', 'Notes']);
 const ALG = 2;
 
 // { <step id>: hash of what the step asks for and bounds }, by algorithm `alg` (1: Do, Done-when, Check, Grants; 2: all fields
@@ -105,8 +105,8 @@ function compare(entry, text) {
   const h = entry.hashes;
   if (!h || typeof h !== 'object' || !Object.keys(h).length || (entry.alg !== undefined && entry.alg !== 1 && entry.alg !== ALG)) return { changed: [], removed: [], unreadable: true };
   const now = stepHashes(text, entry.alg === ALG ? ALG : 1);
-  const changed = Object.keys(now).filter((id) => h[id] !== now[id]);
-  const removed = Object.keys(h).filter((id) => !(id in now));
+  const changed = Object.keys(now).filter((id) => !Object.hasOwn(h, id) || h[id] !== now[id]);
+  const removed = Object.keys(h).filter((id) => !Object.hasOwn(now, id));
   return { changed, removed };
 }
 
@@ -122,7 +122,7 @@ export function approvalStatus(file, env = process.env) {
   // Of several of those, the latest approval is the only one read, so an older and looser one in a sibling cannot approve text
   // a later approval narrowed.
   const own = projects[project]?.[rel];
-  const old = legacy.map((k) => [k, projects[k]?.[rel]]).filter(([, e]) => e).sort(([, a], [, b]) => String(b.approvedAt).localeCompare(String(a.approvedAt)));
+  const old = legacy.map((k) => [k, projects[k]?.[rel]]).filter(([, e]) => e).sort(([, a], [, b]) => String(b.approvedAt ?? '').localeCompare(String(a.approvedAt ?? '')));
   const tried = own ? [[project, own]] : old.slice(0, 1);
   if (!tried.length) return { state: 'none', changed: [], removed: [] };
   const scored = tried.map(([key, entry]) => ({ key, entry, ...compare(entry, text) }));
