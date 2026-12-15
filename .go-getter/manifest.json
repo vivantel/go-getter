@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.9.1",
+  "version": "0.9.2",
   "packs": {
     "checkpointing": "0.2.0",
     "context": "0.3.1",
@@ -43,7 +43,7 @@
       "hash": "sha256:0daa64fc1d6c0c5972cab3c29be8d66c73b0baa6aef7e4ada92ff986ae9c27ba"
     },
     ".go-getter/bin/go-getter": {
-      "hash": "sha256:c2166f03c7b00713d0093361b82b0d0a16a0cd872961159b14cff9213e39f2d1",
+      "hash": "sha256:5f9c9ed6974038d6ed07de0dad277764a09185aeb815a4e3c0f069b98625f4e2",
       "mode": "755"
     },
     "CLAUDE.md": {
@@ -68,7 +68,7 @@
           "source",
           "ref"
         ],
-        "value": "v0.9.1"
+        "value": "v0.9.2"
       },
       {
         "kind": "key",
