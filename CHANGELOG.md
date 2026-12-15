@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.2] - 2026-12-15
+
+### Fixed
+
+- skills: bundle the discover procedures and guard skill docs references (#428)
+
 ## [0.9.1] - 2026-12-15
 
 ### Fixed
