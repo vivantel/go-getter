@@ -105,3 +105,24 @@ test('check versions passes on this repo and reports a drifted manifest, a missi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('skill-refs check flags an unbundled docs/skills reference and passes this repo', async () => {
+  const { skillRefProblems } = await import('../src/checks/skill-refs.mjs');
+  assert.equal(run('check', 'skill-refs').code, 0);
+  const dir = mkdtempSync(path.join(tmpdir(), 'gg-skillrefs-'));
+  mkdirSync(path.join(dir, 'src/skills/x'), { recursive: true });
+  writeFileSync(
+    path.join(dir, 'src/skills/x/SKILL.md'),
+    [
+      'Follow `docs/skills/defining-a-thing.md`.',
+      'When `docs/skills/other-thing.md` exists, read it.',
+      'Check `docs/skills/tags.md`.',
+      'Use `docs/skills/{product,process}-track-roles.md`.',
+      'Read docs/skills/tags.md.',
+    ].join('\n'),
+  );
+  const problems = skillRefProblems(dir);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /SKILL\.md:1: names docs\/skills\/defining-a-thing\.md/);
+  rmSync(dir, { recursive: true, force: true });
+});

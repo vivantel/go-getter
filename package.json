@@ -21,6 +21,7 @@
     "check:neutral": "node compiler/bin/go-getter.mjs check neutral",
     "check:guardrails": "node compiler/bin/go-getter.mjs check guardrails",
     "check:tags": "node compiler/bin/go-getter.mjs check tags",
+    "check:skill-refs": "node compiler/bin/go-getter.mjs check skill-refs",
     "check:node-floor": "node compiler/bin/go-getter.mjs check node-floor",
     "check:self-adoption": "node compiler/bin/go-getter.mjs check self-adoption",
     "check:versions": "node compiler/bin/go-getter.mjs check versions",
