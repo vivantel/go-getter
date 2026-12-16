@@ -25,7 +25,7 @@ test('run-plan hands back only gated actions, as approval requests and never as 
 });
 
 test('every skill that asks the person names the selectable-question tool, and none names a host tool', () => {
-  for (const name of ['run-plan', 'bootstrap', 'quickstart', 'clarify', 'discover', 'roadmap', 'go-getter-init']) {
+  for (const name of ['run-plan', 'bootstrap', 'quickstart', 'clarify', 'explain', 'discover', 'roadmap', 'go-getter-init']) {
     const text = skill(name);
     assert.match(text, /question tool/i, `${name} names the host's question tool`);
     assert.doesNotMatch(text, HOST_TOOLS, `${name} stays neutral`);

@@ -42,7 +42,7 @@ Never ask a question in the middle of a run and never end a progress message wit
 
 ## At a stop
 
-The queue is asked once at a stop, with the host's question tool: blocking items first, each with its recommendation first and the effect of each option, at most four per call, looped until the queue is empty; `default` items last in one round with a keep-all-defaults option. A person records an answer with `go-getter plan queue answer <id> <choice>` (a person's act: say the exact command); answered, continue the loop if it unblocks a step. No owner present: leave the queue in State and name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
+The queue is asked once at a stop, with the host's question tool, shaped as `../../shared/ask-protocol.md` says: blocking items first, each with its recommendation first and the effect of each option, at most four per call, looped until the queue is empty; `default` items last in one round with a keep-all-defaults option. A person records an answer with `go-getter plan queue answer <id> <choice>` (a person's act: say the exact command); answered, continue the loop if it unblocks a step. No owner present: leave the queue in State and name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
 
 ## Finish
 
