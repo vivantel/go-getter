@@ -1,20 +1,21 @@
 ---
 id: draft-explain-skill-and-shared-ask-protocol
 title: An explain skill asks the decisions a conversation left open; one shared protocol shapes every question to a person
-status: draft
+status: active
+accepted-by: sergemso
 date: 2026-12-16
 tags: [packaging, coordination, eval]
 ---
 
 ## Decision
 
-Proposed 2026-12-16 from the owner's answers in the session that filed akasha step G1. The owner accepts, amends or rejects it; an `active` decision also gets `accepted-by`.
+Accepted 2026-12-16 by the owner, from their answers in the session that filed akasha step G1.
 
 1. **A skill `explain`.** It collects the decisions the assistant stated in its own replies of the conversation that nobody has answered, and asks them with the host's question tool. Its scope is the conversation, not the knowledge base, the plans or the run queue. Nothing open: it says so and stops, and never invents a decision.
 2. **Read-only.** It writes no file and runs no command. It ends with a table of each decision, the choice and what it changes; recording is the person's next request.
 3. **Order and passes.** Dependencies first, then impact, in waves of at most four questions per call, the rest rechecked after each wave. One further pass for decisions the answers raised, then it stops.
 4. **One shared ask protocol** (`src/shared/ask-protocol.md`): one decision per question, at most four options with the free-text catch-all included, a tradeoff each, the recommended option first, the tool's own "Other", numbers asked openly, batching. `clarify`, `explain` and the "At a stop" step of `run-plan` reference it; the rules move out of `clarify` and change nothing for it.
-5. **How it is tested, and the open eval question.** go-getter's `eval` is deterministic (scripted `init` against fixtures, no model), so it cannot run a conversational case. Decision 0214 keeps model-run skill evals in kms, which holds the model-backed promptfoo harness; `explain` reads no artifact, so kms is not a natural owner either. This decision settles only what is checkable here: `compiler/test/explain-skill.test.mjs` pins the skill's contract in its text (scope, read-only, order, one re-scan, nothing open, the shared protocol). **Open for the owner:** whether the model-run cases (an answered decision is not asked again, nothing open, more than four decisions) get a home in kms, in a new go-getter model harness, or stay untested.
+5. **How it is tested.** go-getter's `eval` is deterministic (scripted `init` against fixtures, no model), so it cannot run a conversational case. `compiler/test/explain-skill.test.mjs` pins the skill's contract in its text (scope, read-only, order, one re-scan, nothing open, the shared protocol). The model-run cases (an answered decision is not asked again, nothing open, more than four decisions) go to the kms eval harness on its one pinned model (kms decision 0085), a kms step. Whether the wording holds across models is **not verified**: a multi-model matrix (a named list of models, deterministic output checks, a pass bar) is built only on evidence of a cross-model failure, as its own plan step, and would need a decision against 0214's split.
 
 ## Why
 
