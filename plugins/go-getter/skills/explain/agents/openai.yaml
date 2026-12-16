@@ -1,0 +1,5 @@
+interface:
+  display_name: "Explain"
+  short_description: "Ask the decisions left open in this conversation, with recommendations and tradeoffs"
+policy:
+  allow_implicit_invocation: false
