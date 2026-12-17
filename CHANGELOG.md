@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0] - 2026-12-17
+
+### Added
+
+- skills: explain asks the decisions a conversation left open; one shared ask protocol (#430)
+
 ## [0.9.2] - 2026-12-15
 
 ### Fixed
