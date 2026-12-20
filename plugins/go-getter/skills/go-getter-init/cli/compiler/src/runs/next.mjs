@@ -11,6 +11,7 @@ import { activeRun, noteStop, noteContinue } from './record.mjs';
 import { phaseOf } from './delivery.mjs';
 import { runParams } from './params.mjs';
 import { openBlocking } from './queue.mjs';
+import { recordPlanStop } from './plan-stop.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
 
@@ -69,7 +70,10 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
   if (!run) return { stop: { code: 'no-run', class: classOf('no-run'), reason: 'no run is active' } };
   const stop = (code, reason, step) => {
     const s = { code, class: classOf(code), ...(step ? { step } : {}), reason };
-    if (record) noteStop(project, s, { env });
+    if (record) {
+      noteStop(project, s, { env });
+      recordPlanStop(project, s, { env });
+    }
     return { stop: s };
   };
   const spent = spentUsd(project, run);

@@ -288,6 +288,7 @@
         "cli/compiler/src/runs/next.mjs",
         "cli/compiler/src/runs/open.mjs",
         "cli/compiler/src/runs/params.mjs",
+        "cli/compiler/src/runs/plan-stop.mjs",
         "cli/compiler/src/runs/preconditions.mjs",
         "cli/compiler/src/runs/queue.mjs",
         "cli/compiler/src/runs/record.mjs",

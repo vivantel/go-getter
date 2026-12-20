@@ -14,6 +14,7 @@ export const OUTCOMES = ['allowed', 'denied', 'pass', 'fail', 'blocked', 'escala
 export const TOKEN_FIELDS = ['input', 'cacheRead', 'cacheWrite', 'output'];
 export const COVERAGES = ['lower-bound', 'shared-directory'];
 export const RESOLUTIONS = ['fixed-by-verb', 'allowed-on-retry', 'human-approved', 'human-refused', 'abandoned'];
+export const STOP_CLASS_IDS = ['owner', 'time', 'blocked', 'external', 'continue'];
 export const MASK_KINDS = ['secret', 'email', 'card', 'iban', 'phone', 'national-id'];
 
 export const FIELDS = {
@@ -29,6 +30,14 @@ export const FIELDS = {
   // The hook that refused (`pre-tool`, `user-prompt`) and the fix its refusal named (a go-getter verb as a slug, `ask-user` or `none`); never reason text.
   hook: (v) => typeof v === 'string' && GUARDRAIL_ID.test(v),
   fix: (v) => typeof v === 'string' && GUARDRAIL_ID.test(v),
+  // `plan:stop` events (RP1): a run's stop. The class and code come from the fixed stop table, never reason text; `calls` and `minutes` are
+  // counted since the run opened; `changed` says whether the ready set and the gate signature differ from the last stop's (a no-op rerun reads false).
+  stopClass: (v) => STOP_CLASS_IDS.includes(v),
+  stopCode: (v) => typeof v === 'string' && GUARDRAIL_ID.test(v),
+  calls: count,
+  minutes: num,
+  version: ident,
+  changed: (v) => typeof v === 'boolean',
   // `block:outcome` events: what the block led to.
   resolution: (v) => RESOLUTIONS.includes(v),
   // `approval` events: the action's shape (a key of the class table, never command text) and the class the table gives it.
@@ -61,6 +70,10 @@ export function validateRecord(record) {
     for (const k of ['action', 'class']) if (k in record) errors.push(`field "${k}" belongs to approval events only`);
     if (APPROVAL_OUTCOMES.includes(record.outcome)) errors.push(`outcome "${record.outcome}" belongs to approval events only`);
   }
+  const PLAN_STOP = ['stopClass', 'stopCode', 'calls', 'minutes', 'changed'];
+  if (record.event === 'plan:stop') {
+    for (const k of PLAN_STOP) if (!(k in record)) errors.push(`field "${k}" is required on a plan:stop`);
+  } else for (const k of [...PLAN_STOP, 'version']) if (k in record) errors.push(`field "${k}" belongs to plan:stop events only`);
   if (record.event === 'block:outcome') {
     for (const k of ['guardrail', 'hook', 'resolution']) if (!(k in record)) errors.push(`field "${k}" is required on a block:outcome`);
   } else if ('resolution' in record) errors.push('field "resolution" belongs to block:outcome events only');
