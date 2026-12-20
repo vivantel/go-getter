@@ -89,7 +89,7 @@ async function planQueue(rest) {
   const [verb, ...more] = rest;
   const project = repoRoot(process.cwd());
   try {
-    if (verb === 'list' && more.every((a) => a === '--json')) {
+    if (verb === 'list' && more.every((a) => a === '--json' || !a.startsWith('--'))) {
       const items = listItems(project);
       if (items === null || !activeRun(project)) throw new Error('no run is active; the queue lives in the run record');
       console.log(more.includes('--json') ? JSON.stringify(items, null, 2) : items.length ? items.map(formatItem).join('\n') : 'the queue is empty');
@@ -339,6 +339,9 @@ export default async function planCommand({ args, shared, io }) {
       const r = approvePlan(file, { by });
       console.log(r.changed ? `${path.relative(process.cwd(), file)}: ${r.text}` : `already ${r.text}`);
       console.log(`\n${formatSheet(r.sheet, { id: r.id, rel: path.relative(process.cwd(), file) })}`);
+      const { isCommand, parsesAsShell } = await import('../work/accept.mjs');
+      const prose = readPlan(file).steps.filter((s) => s.accept && isCommand(s.accept) && !parsesAsShell(s.accept)).map((s) => s.id);
+      if (prose.length) console.log(`\nwarning: Accept of ${prose.join(', ')} is prose, not a shell command, so \`work accept\` will fail on it; put a command in Accept and the prose in a Criteria line`);
       return 0;
     } catch (e) {
       console.error(`plan approve: ${e.message.split('\n')[0]}`);

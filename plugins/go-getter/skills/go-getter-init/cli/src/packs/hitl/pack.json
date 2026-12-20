@@ -340,6 +340,24 @@
       "pattern": "^[0-9]{1,5}$",
       "default": "150",
       "since": "0.9.0"
+    },
+    {
+      "id": "self-accept",
+      "prompt": "May the worker who did a step run that step's Accept command?",
+      "options": [
+        {
+          "id": "off",
+          "label": "No, another worker runs it",
+          "tradeoff": "An independent check; a sole owner must run every accept by hand.",
+          "recommended": true
+        },
+        {
+          "id": "on",
+          "label": "Yes, the Accept command is the check",
+          "tradeoff": "No second worker is needed; the command must still pass and is recorded. Suits a sole-owner repo."
+        }
+      ],
+      "since": "0.9.0"
     }
   ],
   "outputs": {
@@ -1134,6 +1152,46 @@
               }
             },
             "body": "## Decision\n\nA run's session hands over to a fresh one after {{answer.context-calls}} of its own tool calls, counted by the pre-tool hook in the run record (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA long session degrades; the run record and the State section carry the work (single-run-flow, step S11).\n"
+          }
+        ]
+      }
+    },
+    "self-accept": {
+      "off": {
+        "decisions": [
+          {
+            "slug": "run-self-accept-off",
+            "title": "Run parameter self-accept: off",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "self-accept": "off"
+              }
+            },
+            "body": "## Decision\n\nA step's Accept is run by another worker. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
+          }
+        ]
+      },
+      "on": {
+        "decisions": [
+          {
+            "slug": "run-self-accept-on",
+            "title": "Run parameter self-accept: on",
+            "tags": [
+              "practice-packs",
+              "hooks"
+            ],
+            "frontmatter": {
+              "track": "process",
+              "go-getter": {
+                "self-accept": "on"
+              }
+            },
+            "body": "## Decision\n\nThe worker who did a step may run its Accept command. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe plan run reads this answer with `go-getter` instead of asking mid-run (single-run-flow, steps S8 and S10); the recommended option is the default.\n"
           }
         ]
       }

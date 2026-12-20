@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { activeRun } from '../src/runs/record.mjs';
-import { evaluatePreTool } from '../src/hook.mjs';
+import { evaluatePreTool, evaluatePostTool } from '../src/hook.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
 const steps = '### 1 First — [x]\nClass: implement · Effort: low · Needs: none · Check: `true`\nDo: a.\nDone-when: a.\n\n### 2 Second — [ ]\nClass: implement · Effort: low · Needs: 1 · Check: `true`\nDo: b.\nDone-when: b.\n';
@@ -110,5 +110,41 @@ test('plan state writes the section, regenerates identically, keeps the agent\'s
     assert.equal(second.split('## State').length, 2, 'one State section');
     const parsed = JSON.parse(s.cli('plan', 'status', '--json', 'docs/plans/p.md').stdout);
     assert.equal(parsed.total, 2, 'the section does not add or change steps');
+  } finally { s.cleanup(); }
+});
+
+test('a blocking item that names a recommendation and what the run does meanwhile is filed as default and does not stop the run', () => {
+  const s = setup();
+  try {
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    const r = s.cli('plan', 'queue', 'add', '--class', 'blocking', '--question', 'Accept the rules?', '--recommend', 'yes', '--proceeds', 'step 2 goes on');
+    assert.match(r.stdout, /queued q-\w+ \[default\]/);
+    assert.match(s.cli('plan', 'run').stdout, /next: step 2/);
+    const hard = s.cli('plan', 'queue', 'add', '--class', 'blocking', '--question', 'Which secret?', '--recommend', 'a');
+    assert.match(hard.stdout, /\[blocking\]/, 'no proceeds line: it stays blocking');
+  } finally { s.cleanup(); }
+});
+
+test('the agent records an answer the person gave at the question tool, once per question asked, and not otherwise', () => {
+  const s = setup();
+  try {
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    const id = /queued (q-\w+)/.exec(s.cli('plan', 'queue', 'add', '--class', 'blocking', '--question', 'Q?', '--option', 'a', '--recommend', 'a').stdout)[1];
+    assert.match(s.ask(`go-getter plan queue answer ${id} a`), /blocked/, 'no question was asked at the tool');
+    evaluatePostTool(s.dir, { tool_name: 'AskUserQuestion', tool_input: {}, tool_response: 'ok' });
+    assert.equal(s.ask(`go-getter plan queue answer ${id} a`), null, 'one question asked, one answer may be recorded');
+    assert.match(s.ask(`go-getter plan queue answer ${id} b`), /blocked/, 'the second answer has no question behind it');
+  } finally { s.cleanup(); }
+});
+
+test('with several blocking items open the stop names them all and `queue list` accepts a plan path', () => {
+  const s = setup();
+  try {
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    s.cli('plan', 'queue', 'add', '--class', 'blocking', '--question', 'One?');
+    s.cli('plan', 'queue', 'add', '--class', 'blocking', '--question', 'Two?');
+    const stopped = JSON.parse(s.cli('plan', 'run', '--json').stdout);
+    assert.match(stopped.stop.reason, /2 blocking items are open/);
+    assert.equal(s.cli('plan', 'queue', 'list', 'docs/plans/p.md').status, 0);
   } finally { s.cleanup(); }
 });

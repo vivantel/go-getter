@@ -150,3 +150,27 @@ test('an escape found a level up raises the sampling rate of the level below, wi
   assert.ok(Math.abs(picked.rate - 0.3) < 1e-9);
   assert.equal(picked.prs.length, 3);
 });
+
+test('an Accept that is prose fails with a plain message instead of a shell error', async () => {
+  const w = world();
+  const a = w.clone('a');
+  const f = path.join(a, 'docs/plans/feat.md');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("Accept: `true`", 'Accept: every stop writes one record (slugs only); a test proves it'));
+  sh(a, 'commit', '-qam', 'prose accept');
+  const r = await acceptUnit(a, 'feat#S1', who('bob'), { now: T0 });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'accept-not-shell');
+  assert.match(r.error, /prose, not a shell command/);
+});
+
+test('with the self-accept answer on, the worker who did the unit may run its Accept', async () => {
+  const w = world();
+  const a = w.clone('a');
+  mkdirSync(path.join(a, 'docs/decisions'), { recursive: true });
+  writeFileSync(path.join(a, 'docs/decisions/0001-s.md'), `---\nid: 0001-s\ntitle: s\nstatus: active\ndate: 2026-10-05\ntags: [roadmap]\ngo-getter:\n  self-accept: "on"\n---\n\n## Decision\n\nx\n`);
+  assert.ok((await claimUnit(a, 'feat#S1', who('alice'), { now: T0 })).ok);
+  assert.ok((await releaseUnit(a, 'feat#S1', who('alice'), { now: at(1) })).ok);
+  const r = await acceptUnit(a, 'feat#S1', who('alice'), { now: at(2) });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.passed, true);
+});

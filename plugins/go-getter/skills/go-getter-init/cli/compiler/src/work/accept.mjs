@@ -9,6 +9,7 @@ import { ACCEPT_SUFFIX, cachedLedger, commitEntries, fetchLedger, git, ledgerRef
 import { clockNow, findUnit } from './ops.mjs';
 import { descendants } from './lifecycle.mjs';
 import { readFileSync } from 'node:fs';
+import { runParams } from '../runs/params.mjs';
 import path from 'node:path';
 
 const TIMEOUT_MS = 10 * 60_000;
@@ -18,6 +19,8 @@ const fail = (code, error, extra = {}) => ({ ok: false, code, error, ...extra })
 const acceptFile = (unit) => `${unit.includes('#') ? unit.split('#')[1] : unit}${ACCEPT_SUFFIX}`;
 
 // An `Accept` that names a person or a meter rather than a command cannot be run here.
+// An Accept that /bin/sh cannot parse is prose, not a command: `sh -n` reads it without running it.
+export const parsesAsShell = (accept) => spawnSync('sh', ['-n', '-c', accept], { encoding: 'utf8' }).status === 0;
 export const isCommand = (accept) => Boolean(accept) && !/^(human|person|review|meter|outcome)\b/i.test(accept.trim());
 
 // Every worker id that held `unit` or a descendant in the ledger's whole history, released or not: { ids, family }.
@@ -111,12 +114,13 @@ export async function acceptUnit(root, ref, who, { reviewer, now = clockNow(), r
   const accept = step.accept;
   if (!accept) return fail('no-accept', `${unit} has no Accept to run`);
   if (!isCommand(accept)) return fail('not-a-command', `${unit}: Accept "${accept}" names a person or a meter, which this verb does not run`);
+  if (!parsesAsShell(accept)) return fail('accept-not-shell', `${unit}: Accept is prose, not a shell command; /bin/sh cannot parse it. Put a command in Accept and the prose in a Criteria line, or start it with human: or meter:`);
   const rem = remote === undefined ? remoteOf(root) : remote;
   const ledger = fetchLedger(root, stem, rem);
   if (!ledger.online) return fail('offline', 'the remote could not be reached; the holders of the unit cannot be checked');
   if (ledger.diverged) return fail('diverged', `the ledger on the remote does not continue the last version this clone saw; ${ledger.recovery}`);
   const { ids } = holdersOf(root, found, ledger.tip);
-  if (ids.has(who.id)) return fail('author', `${who.id} held ${unit} or one of its parts, so another worker runs its Accept (decision 0172 item 2)`);
+  if (ids.has(who.id) && runParams(root)['self-accept'] !== 'on') return fail('author', `${who.id} held ${unit} or one of its parts, so another worker runs its Accept (decision 0172 item 2)`);
   const brief = briefOf(step);
   const ran = runCommand(accept, root);
   let review = null;

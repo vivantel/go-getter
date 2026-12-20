@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { runParams, PARAMS } from '../src/runs/params.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const IDS = ['delivery', 'empty-run', 'slot-tool', 'landing', 'ci-log', 'finish-checks', 'commit-subject', 'attribution', 'ci-repo-ask', 'disk-floor-mb', 'context-calls'];
+const IDS = ['delivery', 'empty-run', 'slot-tool', 'landing', 'ci-log', 'finish-checks', 'commit-subject', 'attribution', 'ci-repo-ask', 'disk-floor-mb', 'context-calls', 'self-accept'];
 const project = (frontmatter) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'gg-params-'));
   mkdirSync(path.join(dir, 'docs/decisions'), { recursive: true });
@@ -23,7 +23,7 @@ test('every parameter is read with its default when the project answered nothing
   try {
     const p = runParams(dir);
     assert.deepEqual(Object.keys(p).sort(), [...IDS].sort());
-    assert.deepEqual(p, { delivery: 'per-phase', 'empty-run': 'none', 'slot-tool': 'pool', landing: 'ship', 'ci-log': 'watch', 'finish-checks': 'step-check', 'commit-subject': 'conventional', attribution: 'trailers', 'ci-repo-ask': 'detect', 'disk-floor-mb': 2048, 'context-calls': 150 });
+    assert.deepEqual(p, { delivery: 'per-phase', 'empty-run': 'none', 'slot-tool': 'pool', landing: 'ship', 'ci-log': 'watch', 'finish-checks': 'step-check', 'commit-subject': 'conventional', attribution: 'trailers', 'ci-repo-ask': 'detect', 'disk-floor-mb': 2048, 'context-calls': 150, 'self-accept': 'off' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

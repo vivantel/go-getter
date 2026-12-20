@@ -13,12 +13,15 @@ export const itemId = (cls, question) => `q-${createHash('sha256').update(`${cls
 
 // Adds an item to the active run. Returns { item, added } (added is false for a duplicate id), or null when no run is active.
 // A `default` item needs a recommendation: it is what the run proceeds on.
-export function addItem(project, { id, class: cls, question, options = [], recommendation, proceeds, step, shape }, { env = process.env } = {}) {
+export function addItem(project, { id, class: cls0, question, options = [], recommendation, proceeds, step, shape }, { env = process.env } = {}) {
+  let cls = cls0;
   if (!QUEUE_CLASSES.includes(cls)) throw new Error(`the class is one of ${QUEUE_CLASSES.join(', ')}`);
   const q = clean(question, 400);
   if (!q) throw new Error('an item needs a question');
   const opts = options.map((o) => clean(o, 200)).filter(Boolean);
   const rec = clean(recommendation, 200);
+  // An item with a recommendation and a `proceeds` line says the run can go on without the answer: that is a `default`, not a stop.
+  if (cls === 'blocking' && rec && clean(proceeds, 200)) cls = 'default';
   if (cls === 'default' && !rec) throw new Error('a default item needs a recommendation: it is what the run proceeds on');
   if (rec && opts.length && !opts.includes(rec)) throw new Error('the recommendation is one of the options');
   const item = { id: clean(id, 40) || itemId(cls, q), class: cls, question: q, ...(opts.length ? { options: opts } : {}), ...(rec ? { recommendation: rec } : {}), ...(clean(proceeds, 200) ? { proceeds: clean(proceeds, 200) } : {}), ...(step ? { step: clean(step, 40) } : {}), ...(shape ? { shape: clean(shape, 60) } : {}) };

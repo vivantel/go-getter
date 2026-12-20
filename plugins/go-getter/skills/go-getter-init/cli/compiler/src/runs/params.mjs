@@ -13,6 +13,7 @@ export const PARAMS = {
   attribution: { options: ['trailers', 'none'], default: 'trailers' },
   'ci-repo-ask': { options: ['detect', 'ask'], default: 'detect' },
   'disk-floor-mb': { number: true, min: 100, max: 999999, default: 2048 },
+  'self-accept': { options: ['off', 'on'], default: 'off' },
   'context-calls': { number: true, min: 1, max: 100000, default: 150 },
 };
 

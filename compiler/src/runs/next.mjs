@@ -10,7 +10,7 @@ import { COVERAGES } from '../telemetry/schema.mjs';
 import { activeRun, noteStop, noteContinue } from './record.mjs';
 import { phaseOf } from './delivery.mjs';
 import { runParams } from './params.mjs';
-import { openBlocking } from './queue.mjs';
+import { openBlocking, itemsOf } from './queue.mjs';
 import { recordPlanStop } from './plan-stop.mjs';
 import { overlapsAny } from '../work/next.mjs';
 import { listWorktrees, worktreeConfig } from '../worktree.mjs';
@@ -80,7 +80,11 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
   if (run.spendCapUsd && spent >= run.spendCapUsd) return stop('spend-cap', `spend $${spent.toFixed(2)} has reached the cap of $${run.spendCapUsd}`);
   // A blocking item of the owner queue stops the run as `owner` until a person answers it (plan step S6); default and fyi items never stop it.
   const blocking = openBlocking(run);
-  if (blocking) return stop('human-needed', `queue item ${blocking.id} blocks the run: ${blocking.question}${blocking.recommendation ? ` (recommended: ${blocking.recommendation})` : ''}; a person answers with: go-getter plan queue answer ${blocking.id} <choice>`, blocking.step);
+  if (blocking) {
+    const open = itemsOf(run).filter((i) => i.class === 'blocking' && !i.answer);
+    const more = open.length > 1 ? `; ${open.length} blocking items are open (${open.map((i) => i.id).join(', ')}): ask them together` : '';
+    return stop('human-needed', `queue item ${blocking.id} blocks the run: ${blocking.question}${blocking.recommendation ? ` (recommended: ${blocking.recommendation})` : ''}${more}; ask the owner at the question tool, then record each answer with: go-getter plan queue answer ${blocking.id} <choice>`, blocking.step);
+  }
   // The parent's own tool calls since the last fresh start, counted by the pre-tool hook in this record (plan step S11): a long session is
   // handed to a fresh one before it degrades, whatever the area of the work.
   const limit = runParams(project)['context-calls'];
