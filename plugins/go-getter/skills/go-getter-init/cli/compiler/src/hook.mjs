@@ -26,7 +26,7 @@ import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
 import { shapeAllowance, trackerWriteInRun } from './runs/shapes.mjs';
 
 import { MAX_MESSAGE_CHARS } from './grant-intent.mjs';
-import { activeRun, noteEvent, noteSkipped, noteCall } from './runs/record.mjs';
+import { activeRun, noteEvent, noteSkipped, noteCall, noteHostAsk, hostAnswerAvailable, useHostAnswer } from './runs/record.mjs';
 import { addItem } from './runs/queue.mjs';
 import { readPlan } from './plan.mjs';
 import { approvalRefusal } from './plan-approval.mjs';
@@ -387,7 +387,13 @@ function approvalsStoreRefusal(project, payload) {
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
       if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';
       // A blocking queue item is the owner's question: an agent that answered it would unblock its own run (plan step S6).
-      if (call?.args[0] === 'plan' && call.args[1] === 'queue' && call.args[2] === 'answer') return 'blocked: a person answers an owner-queue item; ask the user to run: ! go-getter plan queue answer <id> <choice>';
+      // The owner's answer given through the host's question tool is a person's answer: while such asks outnumber the answers recorded, the
+      // agent records it (a person at the prompt chose the option; the agent only writes it down).
+      if (call?.args[0] === 'plan' && call.args[1] === 'queue' && call.args[2] === 'answer') {
+        if (hostAnswerAvailable(activeRun(project))) {
+          try { useHostAnswer(project); } catch { /* counting never changes the decision */ }
+        } else return 'blocked: an owner-queue item is answered by the person at the question tool (the run then records it) or by them directly: ! go-getter plan queue answer <id> <choice>';
+      }
       // A run changes what an agent may do without asking (decision 0130): a person starts and ends it.
       // `plan start --auto` and `plan stop` are the same acts as `run start` and `run end` (draft decision plan-autonomy).
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
@@ -941,6 +947,7 @@ export function redactText(text, values) {
 // classes it adds become per-session pseudonyms. `masked` counts what was replaced per kind, never what it was.
 export function evaluatePostTool(project, payload) {
   try {
+    if (toolName(payload) === 'AskUserQuestion' && !isSubagentCall(payload)) noteHostAsk(project);
     promoteShapes(project, payload);
     approvePending(project, { session: payload?.session_id, command: shellCommand(payload) ?? toolName(payload) });
   } catch {

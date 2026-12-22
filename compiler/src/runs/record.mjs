@@ -187,6 +187,22 @@ export function noteCall(project, { env = process.env, now = () => new Date() } 
   }, { env, now });
 }
 
+// A question put to the owner through the host's question tool, and the answer a person gave there: the agent may record that many
+// queue answers (the hook allows `plan queue answer` while asks outnumber recorded answers). Counts only, never text.
+export function noteHostAsk(project, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    const counters = (run.counters ??= { attempts: {}, denials: {} });
+    return (counters.hostAsks = (counters.hostAsks ?? 0) + 1);
+  }, { env, now });
+}
+export const hostAnswerAvailable = (run) => (run?.counters?.hostAsks ?? 0) > (run?.counters?.hostAnswers ?? 0);
+export function useHostAnswer(project, { env = process.env, now = () => new Date() } = {}) {
+  return updateActive(project, (run) => {
+    const counters = (run.counters ??= { attempts: {}, denials: {} });
+    return (counters.hostAnswers = (counters.hostAnswers ?? 0) + 1);
+  }, { env, now });
+}
+
 // Records that a `continue` stop was returned: a phase boundary is stopped on once, and a context stop starts a fresh count.
 export function noteContinue(project, kind, phase, { env = process.env, now = () => new Date() } = {}) {
   return updateActive(project, (run) => {
