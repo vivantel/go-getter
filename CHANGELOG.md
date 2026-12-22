@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0] - 2026-12-22
+
+### Added
+
+- run-plan: fewer owner stops, answers recorded from the question tool (#442)
+- plan: log a plan:stop telemetry line for every stop of plan run (#441)
+
 ## [0.10.0] - 2026-12-17
 
 ### Added
