@@ -17,9 +17,9 @@ const runRaw = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf
 const tryRun = (cwd, ...args) => { try { return run(cwd, ...args); } catch { return null; } };
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
-// Claims the lowest usable slot for `branch` (named) or `session` (unnamed).
+// Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
 export function acquire(cwd, { branch, session } = {}) {
-  if (!branch === !session) throw new Error('pool acquire: give --branch <name> or --session <id>');
+  if (!branch && !session) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   if (branch && !new RegExp(config.branchPattern).test(branch)) throw new Error(`branch "${branch}" does not match the pool's branch pattern ${config.branchPattern}`);

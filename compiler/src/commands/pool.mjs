@@ -2,13 +2,14 @@
 import { fileURLToPath } from 'node:url';
 import { acquire, poolStatus, release } from '../pool/slots.mjs';
 import { reap, reapInBackground } from '../pool/reap.mjs';
-import { endSession, name } from '../pool/session.mjs';
+import { endSession, name, slotOf } from '../pool/session.mjs';
+import { readLease } from '../pool/lease.mjs';
 import { adopt, outside, remove } from '../pool/adopt.mjs';
 import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
 
-const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id>) [--json] | release <slot> [--force] [--backup] | status [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] | remove <path> [--force] [--backup] | doctor [--dry-run]';
+const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release <slot> [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] | remove <path> [--force] [--backup] | doctor [--dry-run]';
 
 export default function poolCommand({ args }) {
   const [sub, ...rest] = args;
@@ -86,13 +87,16 @@ export default function poolCommand({ args }) {
     }
     if (sub === 'status') {
       const s = poolStatus(process.cwd());
-      const slots = s.slots.map((x) => ({ slot: x.slot, state: x.state, ...(x.reason && { reason: x.reason }), ...(x.files && { files: x.files }), ...(x.owner && { owner: x.owner }), ...(x.orphaned && { orphaned: x.orphaned }), ...(x.branch && { branch: x.branch }) }));
+      const mine = rest.includes('--mine') ? (flag('--session') ?? process.env.GO_GETTER_SESSION ?? (slotOf(process.cwd()) && readLease(s.main, slotOf(process.cwd()).slot)?.session)) : undefined;
+      if (rest.includes('--mine') && !mine) throw new Error('pool status --mine: give --session <id> (or run it in a slot that records one)');
+      const shown = mine ? s.slots.filter((x) => x.lease?.session === mine) : s.slots;
+      const slots = shown.map((x) => ({ slot: x.slot, state: x.state, ...(x.reason && { reason: x.reason }), ...(x.files && { files: x.files }), ...(x.owner && { owner: x.owner }), ...(x.orphaned && { orphaned: x.orphaned }), ...(x.branch && { branch: x.branch }), ...(x.flag && { flag: x.flag, head: x.head }) }));
       const out = outside(process.cwd());
       const stash = stashes(s.main, slots);
       if (json) console.log(JSON.stringify({ available: s.available, counts: s.counts, slots, outside: out, stashes: stash }, null, 2));
       else {
         console.log(`available ${s.available} of ${s.config.size} (free ${s.counts.free}, cold ${s.counts.cold}, claimed ${s.counts.claimed}, unmanaged ${s.counts.unmanaged})`);
-        for (const x of slots) console.log(`${x.slot}\t${x.state}${x.branch ? `\t${x.branch}` : ''}${x.reason ? `\t${x.reason}` : ''}${x.files ? ` (${x.files.join(', ')})` : ''}${x.owner ? `\towner ${x.owner.state} ${Math.round(x.owner.ageSeconds / 60)}m${x.owner.note ? ` (${x.owner.note})` : ''}` : ''}${x.orphaned ? `\torphaned: ${x.orphaned}` : ''}`);
+        for (const x of slots) console.log(`${x.slot}\t${x.state}${x.branch ? `\t${x.branch}` : ''}${x.reason ? `\t${x.reason}` : ''}${x.files ? ` (${x.files.join(', ')})` : ''}${x.owner ? `\towner ${x.owner.state} ${Math.round(x.owner.ageSeconds / 60)}m${x.owner.note ? ` (${x.owner.note})` : ''}` : ''}${x.orphaned ? `\torphaned: ${x.orphaned}` : ''}${x.flag ? `\t${x.flag} (HEAD ${x.head})` : ''}`);
         for (const o of out) console.log(`outside\t${o.path}\t${o.branch ?? 'detached'}${o.missing ? '\tmissing' : `\t${o.dirty} changed${o.merged ? '\tmerged' : ''}`}`);
         for (const t of stash) console.log(`stash\t${t.ref}\t${t.message}${t.slot ? `\t${t.slot}` : ''}`);
       }
