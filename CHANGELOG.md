@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.12.0] - 2026-12-23
+
+### Added
+
+- skills: explain carries out instructed answers and may record them (#447)
+- run-plan: close over the session's slots, not only the run's (#446)
+- pool: close the TB-G1 parity gaps found by TB-G0 (#445)
+- pool: flag a slot whose HEAD left its lease and report slots held at session end (#444)
+
 ## [0.11.0] - 2026-12-22
 
 ### Added
