@@ -56,29 +56,35 @@ export function name(cwd, branch, { slot } = {}) {
   });
 }
 
-// The session ended. Frees its slot when that loses nothing: an unnamed slot with no changes, or a named one that is pushed and clean.
-// Otherwise the slot stays claimed and is marked `ended`, which `status` lists as orphaned. `force` with `doBackup` archives and frees.
+// The session ended. Frees each of its slots when that loses nothing: an unnamed slot with no changes, or a named one that is pushed and
+// clean (whatever branch HEAD is on: the lease branch is never deleted). Otherwise the slot stays claimed and is marked `ended`, which
+// `status` lists as orphaned. `force` with `doBackup` archives and frees. The top-level fields are the first slot's; `slots` lists all.
 export function endSession(cwd, session, { backup: doBackup = false } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   return withLock(main, () => {
-    const slots = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`);
-    const slot = slots.find((s) => readLease(main, s)?.session === session);
-    if (!slot) return { session, action: 'none', reason: 'no slot is held by this session' };
-    const lease = readLease(main, slot);
-    const dir = slotDir(main, slot);
+    const names = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`).filter((s) => readLease(main, s)?.session === session);
+    if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
-    const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
-    if (found.dirty.length || found.unpushed.length) {
-      if (!doBackup) {
-        updateLease(main, slot, { ended: clockNow().toISOString() });
-        return { session, slot, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay in ${slot}` };
+    const results = names.map((slot) => {
+      const lease = readLease(main, slot);
+      const dir = slotDir(main, slot);
+      let head = null;
+      try { head = existsSync(dir) ? git(dir, 'branch', '--show-current') || 'detached' : null; } catch { /* unreadable */ }
+      const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
+      const detail = { slot, leaseBranch: lease.branch ?? null, head, clean: !found.dirty.length, pushed: !found.unpushed.length };
+      if (found.dirty.length || found.unpushed.length) {
+        if (!doBackup) {
+          updateLease(main, slot, { ended: clockNow().toISOString() });
+          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay in ${slot}` };
+        }
+        const saved = backup(main, slot, dir, baseSha, found);
+        free(main, slot, lease, baseSha);
+        return { session, ...detail, action: 'freed', backup: saved };
       }
-      const saved = backup(main, slot, dir, baseSha, found);
       free(main, slot, lease, baseSha);
-      return { session, slot, action: 'freed', backup: saved };
-    }
-    free(main, slot, lease, baseSha);
-    return { session, slot, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean' };
+      return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean' };
+    });
+    return { ...results[0], slots: results };
   });
 }

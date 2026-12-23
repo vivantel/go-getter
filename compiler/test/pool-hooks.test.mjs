@@ -91,7 +91,7 @@ test('the session hook acquires one unnamed slot per session, and the end hook f
   assert.match(end('s1').err, /pool-01 was finished and is released/);
   assert.equal(fx.readLease(1), null);
   fx.write(fx.slot(2), 'notes.txt');
-  assert.match(end('s2').err, /pool-02 kept/);
+  assert.match(end('s2').err, /slots still held: pool-02 .*kept/);
   assert.ok(fx.readLease(2).ended);
 });
 

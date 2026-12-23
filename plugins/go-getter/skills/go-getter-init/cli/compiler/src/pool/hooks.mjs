@@ -55,6 +55,11 @@ export function poolSessionEnd(cwd, payload = {}, env = process.env) {
   if (!session) return null;
   const r = endSession(main, session);
   if (r.action === 'none') return null;
-  const line = r.action === 'freed' ? `go-getter pool: ${r.slot} was finished and is released` : `go-getter pool: ${r.slot} kept (${r.reason}); it shows as orphaned in \`go-getter pool status\``;
-  return { ...r, line };
+  const say = (x) => `${x.slot} (lease ${x.leaseBranch ?? 'none'}, HEAD ${x.head ?? 'missing'}, ${x.clean ? 'clean' : 'unsaved'}, ${x.pushed ? 'pushed' : 'unpushed'})`;
+  const lines = r.slots.map((x) => {
+    const moved = x.leaseBranch && x.head !== x.leaseBranch;
+    if (x.action === 'freed') return `go-getter pool: ${x.slot} was finished and is released${moved ? `; HEAD had left its lease: ${say(x)}` : ''}`;
+    return `go-getter pool: slots still held: ${say(x)}; kept (${x.reason}); it shows as orphaned in \`go-getter pool status\``;
+  });
+  return { ...r, line: lines.join('\n') };
 }
