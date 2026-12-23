@@ -1,4 +1,4 @@
-// go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot> [--force] [--backup] | status [--json]
+// go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot> [--expect <branch|->] [--force] [--backup] | status [--json]
 import { fileURLToPath } from 'node:url';
 import { acquire, poolStatus, release } from '../pool/slots.mjs';
 import { reap, reapInBackground } from '../pool/reap.mjs';
@@ -22,10 +22,10 @@ export default function poolCommand({ args }) {
       return 0;
     }
     if (sub === 'release') {
-      const target = rest.find((a) => !a.startsWith('--'));
+      const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
-      const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup') });
-      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.backup ? `; work saved in ${done.backup}` : ''}`);
+      const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup'), expect: flag('--expect') });
+      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}`);
       return 0;
     }
     if (sub === 'session') {

@@ -86,6 +86,34 @@ const redirectsToFile = (command) => /(?:^|[^<>=&|-])\d?>>?(?![&(])\s*(?!\/dev\/
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 
+// The bodies of `$(...)` and backtick substitutions outside single quotes (`$((...))` arithmetic is not a command).
+export function substitutions(text) {
+  const out = [];
+  let single = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') { i++; continue; }
+    if (c === "'") { single = !single; continue; }
+    if (single) continue;
+    if (c === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end < 0) break;
+      out.push(text.slice(i + 1, end));
+      i = end;
+    } else if (c === '$' && text[i + 1] === '(' && text[i + 2] !== '(') {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < text.length && depth; j++) {
+        if (text[j] === '(') depth++;
+        else if (text[j] === ')') depth--;
+      }
+      out.push(text.slice(i + 2, depth ? text.length : j - 1));
+      i = j - 1;
+    }
+  }
+  return out;
+}
+
 // Every simple command of `command`, with `sh -c` and `eval` bodies read too; null when it cannot be read.
 function simpleCommands(command, depth = 0) {
   const lists = commandWords(command);
@@ -99,6 +127,13 @@ function simpleCommands(command, depth = 0) {
     const flag = SHELLS.has(name) ? eff.findIndex((x, i) => i > 0 && /^-[A-Za-z]*c$/.test(x)) : -1;
     const body = flag > 0 ? eff[flag + 1] : name === 'eval' ? eff.slice(1).join(' ') : undefined;
     if (typeof body === 'string' && depth < 4) {
+      const inner = simpleCommands(body, depth + 1);
+      if (inner === null) return null;
+      out.push(...inner);
+    }
+  }
+  if (depth < 4) {
+    for (const body of substitutions(command)) {
       const inner = simpleCommands(body, depth + 1);
       if (inner === null) return null;
       out.push(...inner);
@@ -183,6 +218,7 @@ export function isolationRefusal({ cwd, kind, tool, command, paths = [] }) {
   }
   if (!config.enabled) return null;
   if (kind === 'shell' && typeof command === 'string') {
+    if (!command.trim() && config.only && refusedPlace(cwd, places)) return { verb: 'go-getter pool acquire', what: 'an empty command cannot be shown to be read-only' };
     const commands = simpleCommands(command);
     const raw = commands ? rawWorktree(commands, cwd) : null;
     if (raw && ownsDirectory(raw.at, places)) return { verb: WORKTREE_VERB[raw.sub], what: `\`git worktree ${raw.sub}\` bypasses the pool` };
