@@ -1,7 +1,8 @@
 ---
 id: draft-explain-skill-and-shared-ask-protocol
 title: An explain skill asks the decisions a conversation left open; one shared protocol shapes every question to a person
-status: active
+status: superseded
+superseded-by: draft-explain-records-answers
 accepted-by: sergemso
 date: 2026-12-16
 tags: [packaging, coordination, eval]

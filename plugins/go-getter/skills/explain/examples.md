@@ -6,7 +6,7 @@ All examples are synthetic.
 
 **Prompt:** "Explain open decisions."
 
-**What happens:** The assistant had ended a reply with two open choices, a cache layer (in-memory or Redis) and a retry policy (fixed or exponential). It asks the cache question first, because the retry options depend on it, one question per decision, the recommended option first with its tradeoff against the others. It ends with a table of the two choices and what each changes. It writes no file.
+**What happens:** The assistant had ended a reply with two open choices, a cache layer (in-memory or Redis) and a retry policy (fixed or exponential). It asks the cache question first, because the retry options depend on it, one question per decision, the recommended option first with its tradeoff against the others. It judges both choices worth keeping and records them in the plan under way, does what an answer asked for, and ends with a table of the two choices, what each changed and where it was recorded.
 
 ## 2. Nothing is open
 
@@ -25,3 +25,15 @@ All examples are synthetic.
 **Prompt:** "Explain the open decisions."
 
 **What happens:** One open decision is how many days to keep logs. It asks for the number openly with a suggested default instead of a numbered list of day counts.
+
+## 5. No place for the answers
+
+**Prompt:** "Explain open decisions."
+
+**What happens:** The conversation has no plan, brief or decision file. One answer is "Run the tests again". It runs them, creates no file, and closes with the table, saying the choices were not recorded.
+
+## 6. An answer that needs a push
+
+**Prompt:** "Explain the open decisions."
+
+**What happens:** One answer is "Commit and open a draft pull request". It commits, then stops and asks before the push.

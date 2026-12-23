@@ -1,4 +1,4 @@
-// The explain skill's contract is in its text (no model runs here): scope, read-only, order, one re-scan,
+// The explain skill's contract is in its text (no model runs here): scope, recording, order, one re-scan,
 // nothing open, and one shared ask protocol that the three asking skills reference.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,13 +18,21 @@ test('explain asks only decisions stated in the conversation and never invents o
   assert.match(explain, /free text/i, 'an answer in free text counts as answered');
 });
 
-test('explain is read-only, orders by dependency, batches in waves and re-scans once', () => {
-  assert.match(explain, /write nothing and run nothing/i);
-  assert.match(explain, /do not record the choices/i);
+test('explain orders by dependency, batches in waves and re-scans once', () => {
   assert.match(explain, /dependencies first/i);
   assert.match(explain, /at most four questions per call/i);
   assert.match(explain, /once more/i);
   assert.match(explain, /no third pass/i);
+});
+
+test('explain leaves recording to judgment, carries out the instructions, stopping before gated actions', () => {
+  assert.doesNotMatch(explain, /write nothing|do not record the choices/i);
+  assert.match(explain, /you decide whether and where/i);
+  assert.match(explain, /neither bars recording here nor requires it/i);
+  assert.match(explain, /create no file just to hold the answers/i);
+  assert.match(explain, /\*\*Carry out\*\*/);
+  assert.match(explain, /only before an action that is irreversible or outward-facing/i);
+  assert.match(explain, /where it was recorded/i);
 });
 
 test('clarify, explain and run-plan all read the one ask protocol, and it holds the option rules', () => {
