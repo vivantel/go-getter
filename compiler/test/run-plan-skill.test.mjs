@@ -84,3 +84,16 @@ test('working-a-change points to run-plan for a run', () => {
   const doc = readFileSync(path.join(root, 'docs/skills/working-a-change.md'), 'utf8');
   assert.match(doc, /run-plan/);
 });
+
+// TB-G2 of docs/plans/termenbox-adopts-go-getter-flow.md: a run closes over the session, not only the run.
+test('Finish releases every slot of `pool status --mine`, and the report has a slots line', () => {
+  const skill = read('SKILL.md');
+  assert.match(skill, /go-getter pool status --mine/);
+  assert.match(skill, /release each listed slot under its lease name/);
+  assert.match(skill, /^- `slots:` /m);
+});
+
+test('a slot taken after the report belongs to the session and is closed before "done"', () => {
+  assert.match(read('SKILL.md'), /A slot taken after the report belongs to the session: close it with the same check before the session answers "done"/);
+  assert.match(read('delegation.md'), /a slot taken after the report still belongs to the session and is closed by the same check before it answers "done"/);
+});
