@@ -46,6 +46,11 @@ export function doctor(cwd, { dryRun = false } = {}) {
         const to = path.join(slotsRoot(main), `orphan-${String(n).padStart(2, '0')}-${stamp}`);
         act({ action: 'move-aside', slot, path: dir, to, reason: 'a directory that is not a worktree sits in the slot', bytes: size(dir) }, () => renameSync(dir, to));
       }
+      if (lease?.branch && existsSync(dir) && isTree(dir)) {
+        let head = '';
+        try { head = git(dir, 'branch', '--show-current'); } catch { /* unreadable: no flag */ }
+        if (head !== lease.branch) out.push({ action: 'flag', slot, reason: `lease-head-mismatch: lease branch ${lease.branch}, HEAD ${head || 'detached'}; nothing changed` });
+      }
       if (lease && !existsSync(dir)) {
         const branchRef = lease.branch && (() => { try { return git(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${lease.branch}`); } catch { return null; } })();
         if (!branchRef) act({ action: 'drop-lease', slot, reason: 'the lease points at no directory and no branch' }, () => dropLease(main, slot));
