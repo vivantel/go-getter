@@ -19,7 +19,8 @@ import { baseRef, mainCheckout, poolStatus, slotDir } from './state.mjs';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 
 // [{slot, action: 'free' | 'keep', keep?, reason, backup?}] for every claimed slot.
-export function reap(cwd, { dryRun = false, prs, log = () => {} } = {}) {
+// `onlyMerged` (acquire's last resort when the pool is full) frees only work that landed, never a lapsed owner's slot.
+export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () => {} } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   fetchOrigin(main);
@@ -30,6 +31,7 @@ export function reap(cwd, { dryRun = false, prs, log = () => {} } = {}) {
     .map((s) => ({ slot: s.slot, dir: s.dir, lease: s.lease, ...endedOwner(main, target, s, decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) })) }));
   const results = [];
   for (const p of plan) {
+    if (onlyMerged && p.keepBranch) continue;
     if (!p.merged || dryRun) {
       results.push({ slot: p.slot, action: p.merged ? 'would-free' : 'keep', ...(p.keep && { keep: p.keep }), reason: p.reason });
       continue;

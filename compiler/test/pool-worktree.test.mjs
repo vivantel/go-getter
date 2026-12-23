@@ -23,12 +23,14 @@ test('worktree new acquires a slot, returns it again for the same branch, and re
 });
 
 test('worktree new refuses at the pool size with the limit message, and clean plans through reap', () => {
-  fx = poolFixture({ config: { size: 1, warm: 0, claimGraceSeconds: 0, sessionTtlSeconds: 0 } });
+  fx = poolFixture({ config: { size: 1, warm: 0 } });
   assert.equal(wt('new', 'one').code, 0);
   const full = wt('new', 'two');
   assert.notEqual(full.code, 0);
   assert.match(full.err, /pool is full/);
-  assert.match(wt('clean', '--dry-run').out, /pool-01/);
+  // With no claim grace the empty branch counts as landed, so `clean` plans it (and acquire would reap it before refusing).
+  const loose = { GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 1, warm: 0, base: fx.base, claimGraceSeconds: 0, sessionTtlSeconds: 0 }) };
+  assert.match(fx.run(['worktree', 'clean', '--dry-run'], { env: loose }).out, /pool-01/);
 });
 
 // The on/off table: `plan start --worktree` behaves the same with the pool on and off (a worktree, the marker set in its copy of the plan).

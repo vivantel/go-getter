@@ -58,7 +58,7 @@ export const SUBCOMMANDS = {
   ],
   pool: [
     row('pool', 'acquire', 'Take a free worktree slot for a branch or session.', '(--branch <name> | --session <id> | both) [--json]', [{ name: '--branch', meaning: 'branch the slot works on' }, { name: '--session', meaning: 'session id that owns the slot' }, JSON_F]),
-    row('pool', 'release', 'Give a slot back.', '<slot> [--force] [--backup]', [{ name: '--force', meaning: 'release even with unsaved work' }, { name: '--backup', meaning: 'checkpoint unsaved work first' }]),
+    row('pool', 'release', 'Give a slot back.', '<slot> [--expect <branch|->] [--force] [--backup]', [{ name: '--expect', meaning: 'the branch the slot must hold (- for none); a mismatch refuses, --force too' }, { name: '--force', meaning: 'release even with unsaved work' }, { name: '--backup', meaning: 'checkpoint unsaved work first' }]),
     row('pool', 'status', 'Show every slot and who holds it.', '[--mine [--session <id>]] [--json]', [{ name: '--mine', meaning: 'only the slots this session holds' }, { name: '--session', meaning: 'the session id for --mine' }, JSON_F]),
     row('pool', 'warm', 'Prepare free slots.', '[--sync]', [{ name: '--sync', meaning: 'bring slots up to date with the default branch' }]),
     row('pool', 'reap', 'Free slots whose owner is gone.', '[--sync] [--dry-run] [--json]', [{ name: '--sync', meaning: 'update freed slots' }, DRY, JSON_F]),

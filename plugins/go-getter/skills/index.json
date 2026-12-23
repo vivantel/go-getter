@@ -260,6 +260,7 @@
         "cli/compiler/src/pool/config.mjs",
         "cli/compiler/src/pool/doctor.mjs",
         "cli/compiler/src/pool/gate.mjs",
+        "cli/compiler/src/pool/gone.mjs",
         "cli/compiler/src/pool/hooks.mjs",
         "cli/compiler/src/pool/lease.mjs",
         "cli/compiler/src/pool/lock.mjs",

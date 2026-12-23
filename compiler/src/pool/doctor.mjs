@@ -10,6 +10,7 @@ import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { dropLease, leaseDir, pendingSlots, readLease, writeLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
+import { goneReason } from './gone.mjs';
 import { slotDir, slotName, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -51,10 +52,8 @@ export function doctor(cwd, { dryRun = false } = {}) {
         try { head = git(dir, 'branch', '--show-current'); } catch { /* unreadable: no flag */ }
         if (head !== lease.branch) out.push({ action: 'flag', slot, reason: `lease-head-mismatch: lease branch ${lease.branch}, HEAD ${head || 'detached'}; nothing changed` });
       }
-      if (lease && !existsSync(dir)) {
-        const branchRef = lease.branch && (() => { try { return git(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${lease.branch}`); } catch { return null; } })();
-        if (!branchRef) act({ action: 'drop-lease', slot, reason: 'the lease points at no directory and no branch' }, () => dropLease(main, slot));
-      }
+      const gone = goneReason(main, slot);
+      if (gone) act({ action: 'drop-lease', slot, reason: gone }, () => dropLease(main, slot));
     }
     for (const slot of pendingSlots(main)) {
       const file = path.join(leaseDir(main), `${slot}.pending.json`);
