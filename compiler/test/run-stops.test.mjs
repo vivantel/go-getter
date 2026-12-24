@@ -202,3 +202,25 @@ test('plan stop names the run it ends, and given a plan that is not the active r
     assert.match(two.stderr, /\| stop \[plan\]/, 'the usage shows the plan argument');
   } finally { s.cleanup(); }
 });
+
+test('plan stop <plan> refuses a plan that is not the timed-out run\'s and names that run', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+    startRun(s.dir, { plan: 'docs/plans/p.md', steps: ['1', '2', '3'], hours: 1 }, { now: () => new Date(Date.now() - 5 * 3600_000) });
+    const refused = s.cli('plan', 'stop', 'docs/plans/other.md');
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.match(refused.stderr, /plan stop: the run that timed out is on docs\/plans\/p\.md, not docs\/plans\/other\.md; nothing is ended\. End that run with: go-getter plan stop docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+test('the refusal of plan run on another plan names the stop command with the active run\'s plan', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+    s.start();
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md; a person ends it with: go-getter plan stop docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});

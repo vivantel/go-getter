@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { readPlan } from '../src/plan.mjs';
 import { stepBrief } from '../src/runs/next.mjs';
 
@@ -202,4 +202,55 @@ test('the same plan gives the same bytes twice, with no absolute path, for both 
   assert.equal(ok(dir, 'wave', REL, '--json'), ok(other, 'wave', REL, '--json'));
   assert.equal(ok(dir, 'brief', '3', REL), ok(other, 'brief', '3', REL));
   assert.match(ok(dir, 'wave', REL), /^Wave 1\n {2}gamma: steps? 4; executor implementer; model unrouted; delegate$/m);
+});
+
+// Review round 1: `Needs` in the `<stem>#<id>` form, routing by Data and Needs-capability, plans that do not parse, and gated steps.
+const st = (id, meta, extra = '', marker = ' ') => `### ${id} S${id} — [${marker}]\nClass: implement · Effort: medium · ${meta} · Check: \`true\`\nScope: src/s${id}.mjs\n${extra}Do: x.\nDone-when: x.\n`;
+const P = (...steps) => `# P — plan\n\n${steps.join('\n')}`;
+
+test('a Needs in the <stem>#<id> form of this file orders the waves; an open need of another plan holds the step', () => {
+  const dir = project(P(st(1, 'Needs: none'), st(2, 'Needs: p#1'), st(3, 'Needs: other#1'), st(4, 'Needs: other#2')));
+  writeFileSync(path.join(dir, 'docs/plans/other.md'), P(st(1, 'Needs: none'), st(2, 'Needs: none', '', 'x')));
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]); // the other plans are found from the repository root
+  const out = JSON.parse(ok(dir, 'wave', REL, '--json'));
+  assert.deepEqual(out.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['1', '4'], ['2']], '2 comes after the step it needs; 4 needs a done step of another plan');
+  assert.deepEqual(out.held.map((h) => [h.step, h.code]), [['3', 'needs-open']]);
+  assert.match(out.held[0].reason, /other#1/);
+});
+
+test('the model is routed by Class, Data and Needs-capability, and steps that differ in them are not one group', async () => {
+  const { planWaves } = await import('../src/runs/wave.mjs');
+  const dir = project(P(st(1, 'Needs: none'), st(2, 'Data: restricted · Needs: none'), st(3, 'Needs: none · Needs-capability: vision'), st(4, 'Data: restricted · Needs: none')));
+  const asked = [];
+  const ws = planWaves(readPlan(path.join(dir, REL)), { route: (cls, o) => (asked.push([cls, o.data, o.capabilities]), 'm') });
+  assert.deepEqual(asked, [['implement', null, []], ['implement', 'restricted', []], ['implement', null, ['vision']]], 'one question per class, data class and capability set');
+  assert.deepEqual(ws[0].groups.map((g) => [g.steps, g.data, g.capabilities]), [[['1'], null, []], [['2', '4'], 'restricted', []], [['3'], null, ['vision']]]);
+});
+
+test('a plan that does not parse is refused by brief and wave', () => {
+  const dir = project(P(st(1, 'Needs: none'), st(1, 'Needs: none')));
+  for (const args of [['wave', REL], ['wave', REL, '--json'], ['brief', '1', REL]]) {
+    const r = go(dir, ...args);
+    assert.equal(r.status, 1, `plan ${args.join(' ')}: ${r.stdout}`);
+    assert.match(r.stderr, /does not parse: .*used twice/);
+  }
+});
+
+test('gated steps are held with the reason and are never in a wave', async () => {
+  const text = P(st(1, 'Needs: none · Human: sign the contract'), st(2, 'Needs: none · Owner: human'), st(3, 'Needs: none · Window: 2999-01-01'), st(4, 'Needs: none', '', '!'),
+    st(5, 'Needs: none').replace('Class: implement', 'Class: plan'), st(6, 'Needs: 1'), st(7, 'Needs: 6'), st(8, 'Needs: none'), st(9, 'Needs: none'));
+  const dir = project(text);
+  const out = JSON.parse(ok(dir, 'wave', REL, '--json'));
+  assert.deepEqual(out.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['8', '9']]);
+  assert.deepEqual(out.held.map((h) => [h.step, h.code]), [['1', 'human-needed'], ['2', 'human-needed'], ['3', 'window'], ['4', 'human-needed'], ['5', 'human-needed'], ['6', 'needs-open'], ['7', 'needs-open']]);
+  assert.match(out.held[0].reason, /sign the contract/);
+  assert.match(out.held[5].reason, /needs 1, which is held/);
+  assert.ok(out.waves.every((w) => w.groups.every((g) => ['inline', 'delegate'].includes(g.mode))));
+  assert.match(ok(dir, 'wave', REL), /\nHeld\n {2}step 1: .*sign the contract/);
+  assert.equal(ok(dir, 'wave', REL, '--json'), ok(dir, 'wave', REL, '--json'), 'the same bytes twice');
+  // An active run on the plan narrows the waves to its range.
+  const { planSchedule } = await import('../src/runs/wave.mjs');
+  const ranged = planSchedule(readPlan(path.join(dir, REL)), { run: { steps: ['1', '8'], through: '8' } });
+  assert.deepEqual(ranged.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['8']]);
+  assert.deepEqual(ranged.held.find((h) => h.step === '9').code, 'out-of-range');
 });

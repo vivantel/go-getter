@@ -1,7 +1,10 @@
 // `plan brief <step>` and `plan wave`: the delegation brief and the waves of a plan, computed from the plan file and the router so the
 // parent does not write them by hand. Both are pure over the plan text and the routing answers: the same bytes in give the same bytes
-// out (plan order decides every tie; no time, no absolute path). A field the plan does not have is `not named`, never guessed.
-import { effectiveScope } from '../plan.mjs';
+// out (plan order decides every tie; no absolute path; of the clock only the date, which decides a `Window:`). A field the plan does
+// not have is `not named`, never guessed.
+import { effectiveScope, openNeeds, splitRef, stemOf } from '../plan.mjs';
+import { loadCapabilityTags, modelTags } from '../capability-tags.mjs';
+import { runGate } from './next.mjs';
 import { scopesOverlap } from '../work/scope.mjs';
 import { routingInputs, chooseRoute } from '../routing/policy.mjs';
 
@@ -56,13 +59,16 @@ export function stepDelegation(step, rel) {
 
 export const formatDelegation = ({ head, tail }) => `${head}\n${SEPARATOR}\n${tail}`;
 
-// The delegation model of a task class, as `go-getter route --class <class>` answers it with no host named; null when cost routing is
-// not adopted or the router sends the class to a person. Reads only: no telemetry record is written.
+// The delegation model of a step's task class, data class and capability tags, as `go-getter route --class <class> [--data-class <c>]
+// [--capabilities <tags>]` answers it with no host named; null when cost routing is not adopted or the router sends the step to a
+// person (no model is eligible for its data class or tags). Reads only: no telemetry record is written.
 export function routerOf(project) {
   const inputs = routingInputs(project, undefined);
   if (!inputs) return () => null;
   const ttl = inputs.policy.cacheTtl?.subagent ?? '5m';
-  return (taskClass) => chooseRoute({ ...inputs, taskClass, capabilities: [], step: { sessionTokens: 0, cache: 'warm' }, ttl }).model ?? null;
+  const vocab = loadCapabilityTags(project);
+  return (taskClass, { data = null, capabilities = [] } = {}) =>
+    chooseRoute({ ...inputs, taskClass, ...(data ? { dataClass: data } : {}), capabilities: modelTags(capabilities, vocab), step: { sessionTokens: 0, cache: 'warm' }, ttl }).model ?? null;
 }
 
 const DOC = (p) => p.startsWith('docs/') || p.endsWith('.md');
@@ -71,18 +77,47 @@ const DOC = (p) => p.startsWith('docs/') || p.endsWith('.md');
 // step in it is; else it is delegated.
 const inlineStep = (step, executor) => (step.effort === 'low' && ['parent', 'planner'].includes(executor)) || (step.scope?.length > 0 && step.scope.every(DOC));
 
-// The waves of the steps that are not done: [{ wave, groups: [{ group, cluster, executor, model, mode, warm, chain, steps }] }].
-// - A step is in the earliest wave after all its `Needs` that are still open in this plan (a need that is done, or that names a unit
-//   outside the plan, holds nothing back here).
+// The waves of the steps that are not done and not held, and the held steps with the reason:
+// { waves: [{ wave, groups: [{ group, cluster, executor, model, data, capabilities, mode, warm, chain, steps }] }], held: [{ step, code, reason }] }.
+// - A step is held, and in no wave, when a run would stop on it (`runGate`: `Human:`, `Owner: human`, a `Window:` ahead, blocked, a
+//   plan-class step, red outside the diff, out of fix attempts), when `run` (the active run on this plan) does not hold it in its
+//   range or skipped it, when a `Needs` on another plan is not done in `external` (`unitStates`), or when it needs a held step.
+// - A step is in the earliest wave after all its `Needs` that are still open in this plan, named bare or as `<stem>#<id>`.
 // - Two steps whose scope overlaps (`scopesOverlap` over `effectiveScope`) never share a wave: the later one by plan order moves on.
-// - A group is the steps of one wave with the same Cluster, executor and routed model; with no Cluster it is named `executor+model`.
+// - The model is routed by the step's Class, `Data` and `Needs-capability`. A group is the steps of one wave with the same Cluster,
+//   executor, routed model, data class and capability tags; with no Cluster it is named `executor+model`, then `+data` when declared.
 // - Groups are ordered by the longest remaining dependency chain any of their steps starts, then by plan order.
 // - warm: three or more delegated groups of one wave share executor and model (so one head, model, tool set and instruction file):
 //   one warmer goes first (delegation.md "Fork or fresh"). An inline group is never warm.
-export function planWaves(plan, { route = () => null } = {}) {
-  const open = plan.steps.filter(OPEN);
+export function planSchedule(plan, { route = () => null, external = new Map(), run = null, now = new Date() } = {}) {
+  const stem = stemOf(plan.file);
+  const ids = new Set(plan.steps.map((s) => s.id));
+  const localId = (n) => {
+    const r = splitRef(n);
+    return r && (!r.stem || r.stem === stem) && ids.has(r.id) ? r.id : null;
+  };
+  const all = plan.steps.filter(OPEN);
+  const why = new Map();
+  for (const s of all) {
+    const foreign = () => openNeeds(plan, s, external).filter((n) => !localId(n));
+    if (run && !run.steps.includes(s.id)) why.set(s.id, { code: 'out-of-range', reason: `step ${s.id} is outside the range of the active run (through step ${run.through})` });
+    else if (run?.counters?.skipped?.[s.id]) why.set(s.id, { code: 'skipped', reason: `step ${s.id} was skipped by the run: it needs ${run.counters.skipped[s.id]}, which is not on the start sheet` });
+    else if (runGate(s, run, now)) why.set(s.id, runGate(s, run, now));
+    else if (foreign().length) why.set(s.id, { code: 'needs-open', reason: `step ${s.id} needs ${foreign().join(', ')}, which is not done` });
+  }
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const s of all) {
+      const on = why.has(s.id) ? [] : s.needs.map(localId).filter((n) => n && why.has(n));
+      if (!on.length) continue;
+      why.set(s.id, { code: 'needs-open', reason: `step ${s.id} needs ${on.join(', ')}, which is held` });
+      grew = true;
+    }
+  }
+  const held = all.filter((s) => why.has(s.id)).map((s) => ({ step: s.id, ...why.get(s.id) }));
+  const open = all.filter((s) => !why.has(s.id));
   const index = new Map(open.map((s, i) => [s.id, i]));
-  const needs = (s) => s.needs.filter((n) => index.has(n));
+  const needs = (s) => s.needs.map(localId).filter((n) => n && index.has(n));
   const waveOf = new Map();
   const members = [];
   const left = [...open];
@@ -102,9 +137,11 @@ export function planWaves(plan, { route = () => null } = {}) {
     return chains.get(id);
   };
   const models = new Map();
-  const modelOf = (cls) => {
-    if (!models.has(cls)) models.set(cls, route(cls) ?? null);
-    return models.get(cls);
+  const capsOf = (step) => [...(step.needsCapability ?? [])].sort();
+  const modelOf = (step) => {
+    const key = JSON.stringify([step.class, step.data ?? null, capsOf(step)]);
+    if (!models.has(key)) models.set(key, route(step.class, { data: step.data ?? null, capabilities: capsOf(step) }) ?? null);
+    return models.get(key);
   };
   const waves = [];
   for (const steps of members) {
@@ -114,9 +151,11 @@ export function planWaves(plan, { route = () => null } = {}) {
       const run = runFields(step);
       const cluster = run.Cluster ?? step.fields?.Cluster ?? null;
       const executor = run.Executor ?? step.fields?.Executor ?? null;
-      const model = modelOf(step.class);
-      const key = JSON.stringify([cluster, executor, model]);
-      if (!groups.has(key)) groups.set(key, { group: cluster ?? `${executor ?? 'unnamed'}+${model ?? 'unrouted'}`, cluster, executor, model, mode: 'inline', warm: false, chain: 0, steps: [] });
+      const model = modelOf(step);
+      const data = step.data ?? null;
+      const capabilities = capsOf(step);
+      const key = JSON.stringify([cluster, executor, model, data, capabilities]);
+      if (!groups.has(key)) groups.set(key, { group: cluster ?? `${executor ?? 'unnamed'}+${model ?? 'unrouted'}${data ? `+${data}` : ''}`, cluster, executor, model, data, capabilities, mode: 'inline', warm: false, chain: 0, steps: [] });
       const g = groups.get(key);
       g.steps.push(step.id);
       g.chain = Math.max(g.chain, chain(step.id));
@@ -127,12 +166,17 @@ export function planWaves(plan, { route = () => null } = {}) {
     for (const g of list) g.warm = g.mode === 'delegate' && list.filter((o) => o.mode === 'delegate' && head(o) === head(g)).length >= 3;
     waves.push({ wave: waves.length + 1, groups: list });
   }
-  return waves;
+  return { waves, held };
 }
 
-export function formatWaves(waves) {
-  if (!waves.length) return 'no step is left: every step is done';
-  return waves
-    .map((w) => [`Wave ${w.wave}`, ...w.groups.map((g) => `  ${g.group}: step${g.steps.length > 1 ? 's' : ''} ${g.steps.join(', ')}; executor ${g.executor ?? NOT_NAMED}; model ${g.model ?? 'unrouted'}; ${g.mode}${g.warm ? '; warm' : ''}`)].join('\n'))
-    .join('\n');
+export const planWaves = (plan, options) => planSchedule(plan, options).waves;
+
+export function formatWaves(waves, held = []) {
+  const heldLines = held.length ? ['Held', ...held.map((h) => `  step ${h.step}: ${h.reason} (${h.code})`)] : [];
+  if (!waves.length && !held.length) return 'no step is left: every step is done';
+  return [
+    ...(waves.length ? [] : ['no step can start now']),
+    ...waves.map((w) => [`Wave ${w.wave}`, ...w.groups.map((g) => `  ${g.group}: step${g.steps.length > 1 ? 's' : ''} ${g.steps.join(', ')}; executor ${g.executor ?? NOT_NAMED}; model ${g.model ?? 'unrouted'}; ${g.mode}${g.warm ? '; warm' : ''}`)].join('\n')),
+    ...heldLines,
+  ].join('\n');
 }

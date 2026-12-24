@@ -137,14 +137,13 @@ async function planQueue(rest) {
 
 // `plan state [plan] [--check]`: writes the State section of a plan from the markers, the run record and the issue state; --check writes
 // nothing and exits 1 when the section on disk is not what it would write (plan step S6).
-async function planState(rest, { quiet = false } = {}) {
+async function planState(rest, { quiet = false, cwd = process.cwd() } = {}) {
   const check = rest.includes('--check');
   const positional = rest.filter((a) => a !== '--check');
   if (positional.length > 1 || positional.some((a) => a.startsWith('--'))) {
     console.error(USAGE);
     return 2;
   }
-  const cwd = process.cwd();
   try {
     const project = repoRoot(cwd);
     const file = resolvePlan(cwd, positional[0]);
@@ -191,17 +190,20 @@ async function planFinishStep(rest) {
   try {
     const { doneGate } = await import('../work/accept.mjs'); // loaded here: accept.mjs imports plan.mjs
     const { finishStep } = await import('../runs/finish.mjs');
+    // The project is the repository of the plan file, not of the caller's directory: the Accept gate, the State and the commit are the plan's.
+    const file = realpathSync(resolvePlan(cwd, plan));
+    const project = repoRoot(path.dirname(file));
     const r = await finishStep({
-      project: repoRoot(cwd), file: resolvePlan(cwd, plan), id, repoDir: o.repoDir, cwd, push: o.push, gate: doneGate,
-      writeState: async (file) => {
-        if ((await planState([path.relative(cwd, file)], { quiet: true })) === 1) throw new Error('the marker and the Progress line are written but the State section is not (see above); nothing is committed');
+      project, file, id, repoDir: o.repoDir, cwd, push: o.push, gate: doneGate,
+      writeState: async (f) => {
+        if ((await planState([path.relative(project, f)], { quiet: true, cwd: project })) === 1) throw new Error(`the marker and the Progress line are written but the State section is not (see above); nothing is committed. Fix that, then run it again to write State, commit and push: go-getter plan finish-step ${id} ${path.relative(project, f)}`);
       },
     });
     if (!r.ok) {
       console.error(`${id}: check failed (${r.check}); marker unchanged\n${r.output}`);
       return 1;
     }
-    console.log(r.already ? `${id}: already done` : r.line);
+    console.log(r.line ?? `${id}: already done`);
     return 0;
   } catch (e) {
     console.error(`plan finish-step ${id}: ${e.message.split('\n')[0]}`);
@@ -211,7 +213,7 @@ async function planFinishStep(rest) {
 
 // `plan brief <step> [plan] [--json]`: the delegation brief of one step, a head shared by its cluster and a tail of its own.
 // `plan wave [plan] [--json]`: the waves of the steps that are not done, with the groups, their executor, routed model and mode
-// (runs/wave.mjs). Both only read, and print the plan's path from its repository root, never an absolute one.
+// (runs/wave.mjs), and under `held` the steps a run would stop on, each with the reason. Both only read, and print the plan's path from its repository root, never an absolute one.
 async function planBriefWave(sub, rest) {
   const json = rest.includes('--json');
   const positional = rest.filter((a) => a !== '--json');
@@ -222,11 +224,12 @@ async function planBriefWave(sub, rest) {
   }
   const [id, planArg] = sub === 'brief' ? positional : [null, positional[0]];
   try {
-    const { stepDelegation, formatDelegation, planWaves, formatWaves, routerOf } = await import('../runs/wave.mjs');
+    const { stepDelegation, formatDelegation, planSchedule, formatWaves, routerOf } = await import('../runs/wave.mjs');
     const file = realpathSync(resolvePlan(process.cwd(), planArg));
     const project = repoRoot(path.dirname(file));
     const rel = path.relative(project, file).split(path.sep).join('/');
     const plan = readPlan(file);
+    if (plan.problems.length) throw new Error(`the plan does not parse: ${plan.problems[0]}`);
     if (sub === 'brief') {
       const step = plan.steps.find((s) => s.id === id);
       if (!step) throw new Error(`no step ${id} in ${rel}`);
@@ -234,8 +237,10 @@ async function planBriefWave(sub, rest) {
       console.log(json ? JSON.stringify(brief, null, 2) : formatDelegation(brief));
       return 0;
     }
-    const waves = planWaves(plan, { route: routerOf(project) });
-    console.log(json ? JSON.stringify({ plan: rel, waves }, null, 2) : formatWaves(waves));
+    // The gates of a run's next step apply (runs/next.mjs `runGate`), and the range of the run that is active on this plan.
+    const active = activeRun(project);
+    const { waves, held } = planSchedule(plan, { route: routerOf(project), external: unitStates(project), run: active?.plan === rel ? active : null });
+    console.log(json ? JSON.stringify({ plan: rel, waves, held }, null, 2) : formatWaves(waves, held));
     return 0;
   } catch (e) {
     console.error(`plan ${sub}: ${e.message.split('\n')[0]}`);
@@ -303,8 +308,8 @@ async function planRun(rest, deprecated) {
     const active = activeRun(project);
     const opening = o.through !== undefined || o.hours !== undefined || o.grants.length > 0;
     if (active) {
-      if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop`);
-      if (positional[0] && path.resolve(cwd, positional[0]) !== path.resolve(project, active.plan)) throw new Error(`a run is active on ${active.plan}, not ${positional[0]}; a person ends it with: go-getter plan stop`);
+      if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop ${active.plan}`);
+      if (positional[0] && path.resolve(cwd, positional[0]) !== path.resolve(project, active.plan)) throw new Error(`a run is active on ${active.plan}, not ${positional[0]}; a person ends it with: go-getter plan stop ${active.plan}`);
     } else {
       const file = resolvePlan(cwd, positional[0]);
       const rel = path.relative(cwd, file);
@@ -524,7 +529,8 @@ export default async function planCommand({ args, shared, io }) {
     }
     if (sub === 'done') {
       const { doneGate } = await import('../work/accept.mjs'); // loaded here: accept.mjs imports plan.mjs
-      const gate = doneGate(repoRoot(cwd), file, opts.id);
+      const real = realpathSync(file);
+      const gate = doneGate(repoRoot(path.dirname(real)), real, opts.id); // the plan's repository, not the caller's: a plan of another checkout keeps its Accept gate
       if (!gate.ok) {
         console.error(`${opts.id}: ${gate.reason}; marker unchanged`);
         return 1;

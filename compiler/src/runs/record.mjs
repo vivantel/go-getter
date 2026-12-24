@@ -1,7 +1,8 @@
 // The run record (decision 0130): "a person started an autonomous run on this plan range", kept per user outside git, per
 // project, beside the approvals store (same location, 0700 directory, 0600 file, atomic replace). The hook reads it; an
 // agent cannot write it (the hook refuses `go-getter run end`, a start on an unapproved plan or with --grant, and any call that opens the store directory).
-// It holds ids and numbers only: no command output, prompt or file content.
+// It holds ids, numbers and one path (`transcript`, where the host keeps the session's transcript; `run status --json` and
+// `plan status --json` print it): no command output, prompt or file content.
 //
 // Shape of a project's entry: { active: record | null, last: record | null } where a record is
 // { plan, steps, through, startedAt, timeoutAt, spendCapUsd, grants, counters?, stop?, endedAt?, endReason? }. `counters` holds

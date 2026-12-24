@@ -2,7 +2,7 @@
 // then marks, notes, writes State, commits and pushes the plan in one call; a red Check changes nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, chmodSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,7 +68,8 @@ function world() {
   sh(b, 'commit', '-q', '-m', 'feat: seed');
   const env = { ...cleanGitEnv(process.env), GO_GETTER_HOME: path.join(base, 'home') };
   return {
-    a, b, bare,
+    a, b, bare, init,
+    cliIn: (cwd, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8' }),
     plan: () => readFileSync(path.join(a, REL), 'utf8'),
     cli: (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: a, env, encoding: 'utf8' }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
@@ -181,6 +182,138 @@ test('bad arguments print the usage and exit 2', () => {
     assert.equal(w.cli('plan', 'finish-step').status, 2);
     assert.equal(w.cli('plan', 'finish-step', '1', REL, '--repo-dir').status, 2);
     assert.equal(w.cli('plan', 'finish-step', '1', REL, '--nope').status, 2);
+  } finally {
+    w.cleanup();
+  }
+});
+
+// Review round 1 of the step: the plan's own repository decides, a second call finishes a half-done one, and the Check is credited
+// only to a commit of the step's Repo that holds the work.
+const AGAIN = /go-getter plan finish-step 1 docs\/plans\/p\.md/;
+
+test('called from another repository, the Accept gate and the commit are still those of the plan\'s repository', () => {
+  const w = world();
+  try {
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    const file = path.join(w.a, REL);
+    const r = w.cliIn(w.b, 'plan', 'finish-step', '3', file, '--repo-dir', '.');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /Accept .*has not passed/);
+    untouched(w, head);
+    const done = w.cliIn(w.b, 'plan', 'done', '3', file);
+    assert.equal(done.status, 1, done.stdout);
+    assert.match(done.stderr, /Accept .*has not passed/);
+    untouched(w, head);
+    const ok = w.cliIn(w.b, 'plan', 'finish-step', '1', file, '--repo-dir', '.');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /\[x\] in docs\/plans\/p\.md, committed/);
+    assert.equal(sh(w.a, 'show', '--name-only', '--format=', 'HEAD'), REL);
+    assert.equal(sh(w.bare, 'rev-parse', 'refs/heads/docs/work'), sh(w.a, 'rev-parse', 'HEAD'));
+    assert.equal(sh(w.b, 'status', '--porcelain'), '');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a second call after a failed push pushes, and says so; a third has nothing to do', () => {
+  const w = world();
+  try {
+    sh(w.a, 'remote', 'set-url', 'origin', path.join(w.a, '..', 'gone.git'));
+    const first = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b);
+    assert.equal(first.status, 1);
+    assert.match(first.stderr, /push failed/);
+    assert.match(first.stderr, AGAIN, 'the error names the command that finishes it');
+    sh(w.a, 'remote', 'set-url', 'origin', w.bare);
+    const second = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /^1: already \[x\].*unpushed: pushed$/m);
+    assert.equal(sh(w.bare, 'rev-parse', 'refs/heads/docs/work'), sh(w.a, 'rev-parse', 'HEAD'), 'the second call pushed');
+    const third = w.cli('plan', 'finish-step', '1', REL);
+    assert.equal(third.status, 0);
+    assert.equal(third.stdout.trim(), '1: already done');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a second call after a failed commit commits and pushes the plan, and says so', () => {
+  const w = world();
+  try {
+    const before = sh(w.a, 'rev-parse', 'HEAD');
+    const hook = path.join(w.a, '.git', 'hooks', 'pre-commit');
+    writeFileSync(hook, '#!/bin/sh\necho refused-by-the-hook >&2\nexit 1\n');
+    chmodSync(hook, 0o755);
+    const first = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b);
+    assert.equal(first.status, 1);
+    assert.match(first.stderr, /commit failed/);
+    assert.match(first.stderr, AGAIN);
+    assert.match(w.plan(), /### 1 In the other repo — \[x\]/);
+    rmSync(hook);
+    const second = w.cli('plan', 'finish-step', '1', REL);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /^1: already \[x\].*uncommitted: committed [0-9a-f]+, pushed$/m);
+    assert.equal(sh(w.a, 'rev-list', '--count', `${before}..HEAD`), '1');
+    assert.equal(sh(w.a, 'status', '--porcelain', '--', 'docs'), '');
+    assert.equal(sh(w.bare, 'rev-parse', 'refs/heads/docs/work'), sh(w.a, 'rev-parse', 'HEAD'));
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('on the default branch it refuses before the Check and writes nothing', () => {
+  const w = world();
+  try {
+    sh(w.a, 'switch', '-q', 'main');
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    for (const extra of [[], ['--no-push']]) {
+      const r = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b, ...extra);
+      assert.equal(r.status, 1, r.stdout);
+      assert.match(r.stderr, /default branch \(main\)/);
+      assert.match(r.stderr, /git switch -c/, 'the refusal names the fix');
+      assert.equal(w.plan(), PLAN);
+      assert.equal(sh(w.a, 'rev-parse', 'HEAD'), head);
+      assert.equal(sh(w.bare, 'rev-parse', 'refs/heads/main'), head, 'nothing reached the default branch of the remote');
+    }
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a --repo-dir that is not a checkout of the step\'s Repo is refused even with a green Check', () => {
+  const w = world();
+  try {
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    const c = w.init('c');
+    writeFileSync(path.join(c, 'only-in-b.txt'), 'c\n');
+    sh(c, 'add', '-A');
+    sh(c, 'commit', '-q', '-m', 'feat: seed');
+    const r = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', c);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /not of the step's Repo: b/);
+    untouched(w, head);
+    const none = w.cli('plan', 'finish-step', '4', REL, '--repo-dir', w.b);
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /names no Repo/);
+    untouched(w, head);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('uncommitted changes in the Repo checkout are refused before the Check; untracked paths are named in the Progress line', () => {
+  const w = world();
+  try {
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    appendFileSync(path.join(w.b, 'only-in-b.txt'), 'not committed\n');
+    const r = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /1 uncommitted change \(only-in-b\.txt\)/);
+    untouched(w, head);
+    sh(w.b, 'checkout', '-q', '--', 'only-in-b.txt');
+    writeFileSync(path.join(w.b, 'new.txt'), 'n\n');
+    const ok = w.cli('plan', 'finish-step', '1', REL, '--repo-dir', w.b, '--no-push');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(w.plan(), /\nProgress: .* with 1 untracked path outside the commit; Check passed\.\n/);
   } finally {
     w.cleanup();
   }
