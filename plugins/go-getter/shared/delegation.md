@@ -40,7 +40,7 @@ Own: <the paths it may write>
 Slot: <the slot and the tracking file>
 Known: <proven and ruled out, with file:line>
 Checks: <the narrowest command per owned area>
-Limits: <for a heavy task: minimum available memory, minimum free disk, most heavy tasks at once>
+Limits: <for a heavy task, never `none`: minimum available memory, minimum free disk, most heavy tasks at once>
 ```
 
 ## Conduct

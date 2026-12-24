@@ -94,7 +94,8 @@ Done-when: …
 - `Needs` lists only ids in the same plan, with no cycles.
 - `Owner:` is `human`, `agent` or `either`; the parser rejects any other word. An extra condition ("then the owner merges") goes in `Scope`.
 - Each unit also states its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
-- `Accept` is one runnable command in backticks, because `go-getter plan done` runs it; state it when the acceptance is not the `Check`, else it is left out. Prose criteria go in `Done-when`.
+- `Accept` is one runnable command in backticks: `go-getter work accept` runs it, and `plan done` refuses the step until it passes. A named human review starts with `human:` and a meter reading with `meter:`.
+- A plan, a feature and a unit with children need an `Accept`. A step states one when the acceptance is not the `Check`, else it is left out. Prose criteria go in `Done-when`.
 
 ### Order the work: graph, waves, clusters
 
