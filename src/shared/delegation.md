@@ -73,3 +73,21 @@ Context is counted in tool calls you made yourself since the run began (a batche
 ## Cleanup
 
 The creator disposes of its own resources; before your report you dispose of what the tracking file still lists: temp files and build cache directories removed; containers, volumes and images removed; every background shell, monitor, watch, scheduled wakeup or job and background agent stopped; slots released after their work is pushed (agents never push: you do), found with `go-getter pool status --mine` rather than from memory, since a slot taken after the report still belongs to the session and is closed by the same check before it answers "done"; a BLOCKED group never pushed is reset to the remote, its diff files kept, then released (release refuses unsaved work; force only on the owner's word). Then no process or port of the run remains. Remove nothing the file does not list, keep the slot's primary build cache, never touch another session's resources. Report what remains and why.
+
+## What stays with the project
+
+The rules above are defaults. What differs per project is an answer or a project artifact, never an edit to this file.
+
+| Project-specific | Default | How a project overrides it |
+| --- | --- | --- |
+| Agent cap | 3 | the `max-concurrent` answer |
+| Guardrail names and bounds | none assumed | its own `docs/guardrails/`, which bind over this file |
+| Slots and their scripts | `go-getter pool` | the `slot-tool` answer |
+| Merge path | per the `landing` answer | `landing` (`ship`, `pr-only`, `manual`) |
+| CI log | `go-getter ci-log` | the `ci-log` answer |
+| Ledger line in the report | none | the project instructions name the command |
+| Models | the router's answer | cost-routing answers, or a routing hook |
+| Context limit | 150 calls | the `context-calls` answer |
+| Disk floor | the project's answer | `disk-floor-mb` |
+
+The tool-call budgets, the handoff length, the respawn limit and the review reply length have no answer of their own; a project states another number in its instructions.

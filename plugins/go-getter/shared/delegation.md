@@ -1,14 +1,14 @@
 # Delegation: decide, brief, budget, hand off, review
 
-Rules for a run that uses other agents. They are host-neutral; where a host has a setting for one (a turn cap, a cache lifetime), use it, and where it has none the rule is yours to keep. The numbers are defaults the project may change by answer: concurrency is the `max-concurrent` answer (decision 0156); the budgets of 40 and 60 tool calls and the 12-line handoff are this skill's defaults.
+Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral; where a host has a setting for one (a turn cap, a cache lifetime), use it, and where it has none the rule is yours to keep. The numbers are defaults the project may change by answer: concurrency is 3 by default and the `max-concurrent` answer overrides it (decision 0156); the budgets of 40 and 60 tool calls and the 12-line handoff are this skill's defaults.
 
 ## Decide
 
 1. Work inline when the brief plus the handoff cost more than the work, or it needs context only you hold. Delegate noisy work only when the handoff is cheaper, and delegate parallel and independent-review work.
 2. One agent per cluster (shared files or context). Clusters own disjoint paths; you do shared, lock and generated files first. Merge a cluster whose work is smaller than its own brief plus handoff.
-3. At most `max-concurrent` agents at once, reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file; you acquire the slots and name them in the brief. Longest chain first; never start one that waits on another.
+3. At most 3 agents at once by default (the `max-concurrent` answer overrides), reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file; you acquire the slots and name them in the brief. Longest chain first; never start one that waits on another.
 4. A serial resource (push, CI run, merge) has one user: you. Agents prepare; they never push, never wait on CI and never spawn agents. Start watches with `go-getter watch --until done`.
-5. Model: if no hook routes the delegation, pass the delegation model of `go-getter route --class <class>`; after the router's maximum escalations, queue it for the owner.
+5. Model: if no hook routes the delegation, pass the delegation model of `go-getter route --class <class>`; escalate only up to the router's maximum, then queue it for the owner.
 
 ## Brief
 
@@ -52,12 +52,13 @@ At most 12 lines, `field: value`, `none` when empty, result first; no recap, nar
 ## Fork or fresh
 
 - Fork only after compacting yourself to the plan, its State and one cluster's context. Otherwise use fresh agents with the brief head.
-- Three or more workers sharing a head: spawn one warmer in the background first; after its first tool call (the cache is written) spawn the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. A warmer and its siblings share one model, effort, tool set and instruction file. Fewer than three: spawn all at once.
-- Order clusters from most shared context to least.
+- Three or more workers sharing a head: spawn one warmer in the background first; after its first tool call (the cache is written) spawn the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. A warmer and its siblings share one model, effort, tool set and instruction file, so the prefix is byte-identical; keep the warmer working until they have started. Fewer than three: spawn all at once.
+- Order clusters from most shared context to least. Compact between clusters, not inside one.
+- Choose the cache lifetime per brief, not per role: 1 hour where the host offers it and any gap between the worker's requests is over 5 minutes (a build, a test, a wait), else 5 minutes. An unknown lifetime counts as 5 minutes.
 
 ## Review
 
-Required for a hand-resolved merge and for any change outside docs, inline work included. A reviewer is fresh, read-only (read, search, list; no shell, so it works from files), never a fork and never the author. Give it files only: the symptom or spec, the diff in a scratch file, the rule files to read; withhold your cause and conclusion. For a hand-resolved merge give two diffs, the squash diff and the combined diff, and check mechanically first that no added line holds a conflict marker and the file list equals the union of the pull requests' file lists.
+Required for a hand-resolved merge and for any change outside docs, inline work included. A large diff is read by 3 reviewers in disjoint slices at once, then by one cross-slice pass. A reviewer is fresh, read-only (read, search, list; no shell, so it works from files), never a fork and never the author. Give it files only: the symptom or spec, the diff in a scratch file, the rule files to read; withhold your cause and conclusion. For a hand-resolved merge give two diffs, the squash diff and the combined diff, and check mechanically first that no added line holds a conflict marker and the file list equals the union of the pull requests' file lists.
 
 Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed (you check that one). Reply `PASS | NOTES | BLOCK`, then `file:line, important|nit, finding`, at most 15 lines. On BLOCK one respawn fixes it and a new reviewer re-reads; a second BLOCK leaves the task BLOCKED. The verdict goes in the pull request body; a missing verdict word counts as NOTES.
 
@@ -67,8 +68,26 @@ Before a heavy task (a build, a test run, a container start), check free disk, m
 
 ## Context
 
-Context is counted in tool calls you made yourself since the run began (a batched turn counts as one; compaction does not reset the count), because an agent cannot see its tokens and cannot compact itself. The hook counts them in the run record and `go-getter plan run` returns the `context` stop at the project's limit (default 150); a change of area is never a reason to stop. A session that stays alive across a known wait may send one cheap request every cache lifetime minus two minutes to keep the cache; a run ends at a stop and has no such wait.
+Context is counted in tool calls you made yourself since the run began (a batched turn counts as one; compaction does not reset the count), because an agent cannot see its tokens and cannot compact itself. The hook counts them in the run record and `go-getter plan run` returns the `context` stop at the project's limit (default 150); a change of area is never a reason to stop. A session that stays alive across a known, short wait (a watch) may send one cheap request every cache lifetime minus two minutes to keep the cache; never for workers or for a session that may not resume. A run that has stopped has no such wait.
 
 ## Cleanup
 
 The creator disposes of its own resources; before your report you dispose of what the tracking file still lists: temp files and build cache directories removed; containers, volumes and images removed; every background shell, monitor, watch, scheduled wakeup or job and background agent stopped; slots released after their work is pushed (agents never push: you do), found with `go-getter pool status --mine` rather than from memory, since a slot taken after the report still belongs to the session and is closed by the same check before it answers "done"; a BLOCKED group never pushed is reset to the remote, its diff files kept, then released (release refuses unsaved work; force only on the owner's word). Then no process or port of the run remains. Remove nothing the file does not list, keep the slot's primary build cache, never touch another session's resources. Report what remains and why.
+
+## What stays with the project
+
+The rules above are defaults. What differs per project is an answer or a project artifact, never an edit to this file.
+
+| Project-specific | Default | How a project overrides it |
+| --- | --- | --- |
+| Agent cap | 3 | the `max-concurrent` answer |
+| Guardrail names and bounds | none assumed | its own `docs/guardrails/`, which bind over this file |
+| Slots and their scripts | `go-getter pool` | the `slot-tool` answer |
+| Merge path | per the `landing` answer | `landing` (`ship`, `pr-only`, `manual`) |
+| CI log | `go-getter ci-log` | the `ci-log` answer |
+| Ledger line in the report | none | the project instructions name the command |
+| Models | the router's answer | cost-routing answers, or a routing hook |
+| Context limit | 150 calls | the `context-calls` answer |
+| Disk floor | the project's answer | `disk-floor-mb` |
+
+The tool-call budgets, the handoff length, the respawn limit and the review reply length have no answer of their own; a project states another number in its instructions.

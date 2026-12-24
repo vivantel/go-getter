@@ -216,6 +216,7 @@ id,title,tags,status
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
+draft-delegation-rules-are-shared,"The delegation rules are one shared file that lays plans out and runs them","coordination, agent-roles, cost",active
 draft-explain-records-answers,"explain may record the answers and carries out the instructed ones; one shared protocol shapes every question to a person","packaging, coordination, eval",active
 draft-explain-skill-and-shared-ask-protocol,"An explain skill asks the decisions a conversation left open; one shared protocol shapes every question to a person","packaging, coordination, eval",superseded
 draft-h14-one-intent-reader-resolves-approvals-against-the-last-proposal,"One small-model reader turns what the user typed into release, grant, revoke or approve, and resolves ""go ahead"" against the agent's last proposal","hooks, enforcement, security",draft
