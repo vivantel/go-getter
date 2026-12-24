@@ -25,7 +25,7 @@ export default function poolCommand({ args }) {
       const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
       const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup'), expect: flag('--expect') });
-      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}`);
+      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}${claimsNote(done.claims)}`);
       return 0;
     }
     if (sub === 'session') {
@@ -112,4 +112,10 @@ export default function poolCommand({ args }) {
   }
   console.error(USAGE);
   return 2;
+}
+
+// The claims made from a released slot: an expired one is released with it, a live one stays and still gates the slot's next user.
+function claimsNote(claims) {
+  if (!claims?.length) return '';
+  return `; claims from it: ${claims.map((c) => `${c.unit} (${c.released ? 'lease expired, released' : `live until ${c.expires}, kept; release it with go-getter work release ${c.unit}`})`).join(', ')}`;
 }

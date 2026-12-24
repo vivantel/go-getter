@@ -150,6 +150,14 @@ test('releasing a slot reports the claims made from it and releases those whose 
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(claimsFile(), 'utf8')).claims), ['plan#2', 'plan#3'], 'a live claim and another worktree\'s claim are kept');
 });
 
+test('the text of pool release names the claims made from the slot', () => {
+  fx = poolFixture();
+  const got = ok(fx.pool('acquire', '--branch', 'feat/claims-text', '--json')).json();
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(got.path, -24), 'plan#2': claim(got.path, 1) } }));
+  const done = ok(fx.pool('release', got.slot));
+  assert.match(done.out, /released pool-\d+; claims from it: plan#1 \(lease expired, released\), plan#2 \(live until .*kept/);
+});
+
 test('the scope gate reports an expired claim without applying its scope', () => {
   fx = poolFixture();
   const got = ok(fx.pool('acquire', '--branch', 'feat/reused', '--json')).json();
