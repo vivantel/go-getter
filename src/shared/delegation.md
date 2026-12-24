@@ -27,6 +27,22 @@ Fields in order, for workers; a reviewer gets the Review section instead. Paths,
 - Head. Read: this file's Conduct, Handoff, Resources and Cleanup, plus the paths it reads. Budget: 40 tool calls, 60 if it builds a compiled language. Stop-if: an owner-only decision, an irreversible or outward action, a guardrail or hook denial, a fix needing a file outside Own, no repro for a bug. Return: the handoff.
 - Tail. Goal: one sentence. Done-when: a command and its expected result. Own: the paths it may write. Slot and tracking file. Known: proven and ruled out, with file:line. Checks: the narrowest command per owned area. Limits: for a heavy task, the minimum available memory, the minimum free disk and the most heavy tasks at once; a brief with a heavy task and no Limits is incomplete.
 
+Fill in this template, every label, `none` when empty:
+
+```
+Read: <this file's Conduct, Handoff, Resources and Cleanup, plus the paths it reads>
+Budget: <40 tool calls, 60 if it builds a compiled language>
+Stop-if: <an owner-only decision, an irreversible or outward action, a guardrail or hook denial, a fix needing a file outside Own, no repro for a bug>
+Return: the handoff, at most 12 lines, fields: result, proven, failing, ruled out, files, commits, calls, leftovers, hand-resolved, question, detail, next
+Goal: <one sentence>
+Done-when: <a command and its expected result>
+Own: <the paths it may write>
+Slot: <the slot and the tracking file>
+Known: <proven and ruled out, with file:line>
+Checks: <the narrowest command per owned area>
+Limits: <for a heavy task: minimum available memory, minimum free disk, most heavy tasks at once>
+```
+
 ## Conduct
 
 - Grep, then read ranges; batch independent calls; pipe output through tail or grep.

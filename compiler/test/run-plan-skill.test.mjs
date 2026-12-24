@@ -111,6 +111,20 @@ test('delegation.md carries the delegation rules', () => {
   for (const [name, re] of Object.entries(DELEGATION)) assert.match(text, re, `delegation.md lacks: ${name}`);
 });
 
+// A parent followed only part of a brief listed in sentences, so the brief is a template to fill in.
+test('delegation.md gives the brief as a fill-in template', () => {
+  const template = read('delegation.md').match(/## Brief\n[\s\S]*?```\n([\s\S]*?)```/)?.[1];
+  assert.ok(template, 'the Brief section holds a fenced template');
+  for (const label of ['Read', 'Budget', 'Stop-if', 'Return', 'Goal', 'Done-when', 'Own', 'Slot', 'Known', 'Checks', 'Limits']) {
+    assert.match(template, new RegExp(`^${label}: `, 'm'), `the template lacks ${label}`);
+  }
+  const ret = template.match(/^Return: .*$/m)[0];
+  assert.match(ret, /at most 12 lines/);
+  for (const field of ['result', 'proven', 'failing', 'ruled out', 'files', 'commits', 'calls', 'leftovers', 'hand-resolved', 'question', 'detail', 'next']) {
+    assert.ok(ret.includes(field), `the Return line lacks ${field}`);
+  }
+});
+
 test('autonomous-run is a one-line pointer that resolves', () => {
   const text = readFileSync(path.join(root, 'src/skills/autonomous-run/SKILL.md'), 'utf8');
   const body = text.split('---').slice(2).join('---').trim();
