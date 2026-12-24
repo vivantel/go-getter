@@ -63,6 +63,7 @@ const RULES = {
   'a blocked handoff is respawned at most twice': /BLOCKED handoff[\s\S]*at most 2/,
   'a fresh reviewer for any change outside docs, verdict in the PR body': /fresh read-only reviewer[\s\S]*withholding[\s\S]*pull request body/i,
   'the project ledger line': /ledger line/i,
+  'delegate to the role the Run: line names, without a model': /`Executor:`[\s\S]*without naming a model/i,
   'nothing left running after cleanup': /no process or open port/i,
 };
 test('the skill carries each rule of the synthesis table', () => {

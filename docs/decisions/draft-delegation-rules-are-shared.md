@@ -13,7 +13,7 @@ Accepted 2026-12-24 by the owner with the plan `roadmap-run-plan-delegation` (vi
 
 1. The rules are `src/shared/delegation.md`, referenced by `roadmap` and `run-plan`. Amends item 2 of `draft-single-run-flow`, which placed them under `run-plan`.
 2. A plan caps a wave at 3 agents unless the `max-concurrent` answer says otherwise.
-3. `roadmap` still names no model. The `Run:` line of a generated plan records the router's answer, which is advisory: a routing hook wins and the deviation goes in the handoff. Without an adopted router it records a tier.
+3. A plan names no model. Its `Run:` line names the executor, the role of the step's class in the roster (`0038-agent-roster`), and routing picks the model at delegation time.
 4. A session pings to keep its cache only across a known, short wait; a stopped run has none.
 
 ## Why

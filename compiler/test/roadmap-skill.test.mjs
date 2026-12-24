@@ -30,10 +30,11 @@ const RULES = {
   'the metadata line': /^Class: <class> · Effort: <level> · Needs: <[^>]+> · Check: /m,
   'the owner values the parser accepts': /`Owner:` is `human`, `agent` or `either`/,
   'extra owner conditions go in Scope': /condition[^\n]*`Scope`/i,
-  'the Run line': /^Run: .*Cluster: .*Owns: .*Model: .*Effort: .*Review: /m,
-  'the router answers at generation time': /go-getter route --class <class> --host <host>/,
-  'the Run line is advisory and a hook wins': /advisory[\s\S]*hook's routing wins[^\n]*deviation[^\n]*handoff/i,
-  'tiers when the router is not adopted': /not adopted[^\n]*`small`, `medium` or `large`/,
+  'the Run line': /^Run: .*Cluster: .*Owns: .*Executor: <role>.*Review: /m,
+  'the executor is the agent role of the step class': /planner[\s\S]*explorer[\s\S]*implementer[\s\S]*reviewer[\s\S]*tester/,
+  'the plan names no model, routing picks it': /plan names no model/i,
+  'a hook picks the model and a changed executor is handed off': /hook's routing wins[^\n]*handoff/i,
+  'a general agent when the project has no roster': /no roster[^\n]*`general`/,
   'housekeeping: small or medium, low or medium': /status flips[^\n]*\| small or medium \| low or medium \|/,
   'CI fixes and specified tests: medium, high': /tests to a clear spec[^\n]*\| medium \| high \|/i,
   'trade-offs, flaky tests, merges, decision drafts: large': /flaky[^\n]*\| large \| medium or high \|/i,
@@ -77,7 +78,7 @@ test('every open step has Class, Effort, Needs, Check, Owner and a full Run line
   assert.ok(open.length);
   for (const s of open) {
     for (const f of ['Class', 'Effort', 'Needs', 'Check', 'Owner', 'Run']) assert.ok(s.fields[f], `step ${s.id} has ${f}`);
-    assert.match(s.fields.Run, /^Wave .+ · Cluster: .+ · Owns: .+ · Model: .+ · Effort: .+ · Review: .+/, `step ${s.id}`);
+    assert.match(s.fields.Run, /^Wave .+ · Cluster: .+ · Owns: .+ · Executor: (planner|explorer|implementer|reviewer|tester|human) · Review: .+/, `step ${s.id}`);
   }
 });
 
@@ -100,3 +101,5 @@ test('the sample plan does not wait on a pull request that its own phase holds b
   for (const id of review.needs) assert.equal(phases.get(id), phases.get(review.id), `${id} is reviewed in its own phase`);
   assert.match(sample, /`pr-only`/);
 });
+
+test('the sample plan names no model', () => assert.doesNotMatch(sample, /\b(claude|opus|sonnet|haiku|fable|gpt|gemini)\b|Model:/i));

@@ -15,7 +15,7 @@ The input is an approved outcome brief, `docs/outcomes/<id>.md`. Read it and run
 ## Output
 
 - The knowledge artifacts the decomposition needs (facts, decisions, guardrails, procedures).
-- The unit tree, one plan file, where each unit carries its scope, `Accept` (a runnable acceptance), owner kind, capability tags and grants, laid out as waves of parallel steps with a routed model and effort.
+- The unit tree, one plan file, where each unit carries its scope, `Accept` (a runnable acceptance), owner kind, capability tags and grants, laid out as waves of parallel steps each with the agent role that executes it and an effort.
 
 ## Interview mechanics
 
@@ -83,7 +83,7 @@ Write each step in the format `go-getter plan` reads:
 Class: <class> · Effort: <level> · Needs: <step ids, or none> · Check: `<command that proves Done-when>`
 Owner: agent
 Scope: <paths it may write>
-Run: Wave <wave> · Cluster: <name> · Owns: <paths> · Model: <router's answer> · Effort: <router's answer> · Review: <the review step, or none with the reason>
+Run: Wave <wave> · Cluster: <name> · Owns: <paths> · Executor: <role> · Review: <the review step, or none with the reason>
 Context: …
 Do: …
 Done-when: …
@@ -106,11 +106,11 @@ The rules for clusters, slots, briefs and review are in `../../shared/delegation
 
 State the build venue once near the top (runner or local), from the project's rules; look it up, do not ask when a rule answers it. No step assumes a build that those rules forbid: its `Check` then reads the runner's result.
 
-### Route each step
+### Name the executor
 
-Run `go-getter route --class <class> --host <host>` once per class while writing the plan, with the host the plan will run on (add `--data-class` for a step with `Data:` and `--capabilities` for one with capability tags), and copy its `model` and effort into the `Run:` line. A run asks the router again when it delegates, so the line is a forecast. Never name a model from your own knowledge, and never in any other field. State once in the plan that the `Run:` lines are advisory: a hook's routing wins, and the deviation goes in the handoff. When the router is not adopted (the command says so), write `small`, `medium` or `large` as the model in `Run:` and say so in the plan.
+A plan names no model, in `Run:` or anywhere else. `Executor:` is the agent role that does the step, taken from its `Class` in the project's roster: `planner` (plan), `explorer` (explore, research included), `implementer` (implement), `reviewer` (review), `tester` (debug); `human` for an `Owner: human` step. A project whose roster has other ids uses those; with no roster, or no role for the class, write `general`. The run delegates to that role and routing picks the model then. State once in the plan that a hook's routing wins, and that a step run by another executor than its `Run:` line says so in the handoff.
 
-The router knows the class, not the kind of work. These are the defaults by kind:
+The role follows from the class, not from the kind of work. `Effort:` and `Tier:` say what the work needs, with these defaults:
 
 | Kind of work | Tier | Effort |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ The router knows the class, not the kind of work. These are the defaults by kind
 | Design with trade-offs, flaky-test diagnosis, a hand-resolved merge, a decision draft | large | medium or high |
 | Cold cross-cutting review of protocol, security or a large diff | the strongest the router allows (`large`) | high |
 
-Work not in the table takes the router's answer for its class. When the table and the router differ, keep the router's answer in `Run:` and put the table's level in `Effort:` and `Tier:` on the metadata line, which say what the work needs; the router still picks the model. Without a router the table is what runs.
+Work not in the table keeps its class's defaults.
 
 ### Resolve owner questions in the plan
 

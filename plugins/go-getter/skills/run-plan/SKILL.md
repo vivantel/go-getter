@@ -19,7 +19,7 @@ A run has one entry point, `go-getter plan run [plan]`, and one act of authority
 
 Read the plan once, take the ready steps from `go-getter plan next --json` and build the wave. Decide for each step whether it is inline or delegated: inline when the brief plus the handoff cost more than the work, or when it needs context only you hold. Push, CI watches, dispatch and merge are always yours.
 
-- Run a whole wave in one turn, up to the cap (3 agents by default). Merge clusters smaller than their own brief plus handoff. A step's `Run:` line gives its cluster, owned paths, effort, review and the planned model. The model that runs is a hook's choice, else the router's at delegation time (`../../shared/delegation.md`, Decide); a difference from the `Run:` line goes in the handoff and the report.
+- Run a whole wave in one turn, up to the cap (3 agents by default). Merge clusters smaller than their own brief plus handoff. A step's `Run:` line gives its cluster, owned paths, executor and review. Delegate to the agent role its `Executor:` names, without naming a model, so that routing picks one (`../../shared/delegation.md`, Decide).
 - Each brief is a head, identical across a cluster, and a tail that differs per agent: paths, never pasted content.
 - For three or more workers with one head, spawn one warmer first, then the rest once it has made a tool call (`../../shared/delegation.md`, Fork or fresh, which also sets the cache lifetime).
 - Order clusters from most shared context to least and compact between them, not inside one. Accept the handoff as given; open its detail or an agent's output only when a claim fails or is contradicted, never a transcript.

@@ -4,7 +4,7 @@ Outcome: `docs/outcomes/report-export.md`. An operator exports any report as a C
 
 Build venue: local. The project's rules allow `node --test` on the working machine; the full suite runs in CI.
 
-Routing: each `Run:` line records what `go-getter route` answered on 2026-12-24 and is advisory. A hook's routing wins; the deviation goes in the handoff.
+Routing: each `Run:` line names the agent role that does the step; a hook's routing wins and picks the model at delegation time; another executor than the line names goes in the handoff.
 
 ## Run order
 
@@ -34,7 +34,7 @@ Critical path: 1.1 -> 2.1 -> 2.2 -> 2.3. 1.4 needs no earlier result; it names 1
 Class: implement · Effort: medium · Needs: none · Check: `node --test test/csv-writer.test.mjs`
 Owner: agent
 Scope: src/csv-writer.mjs, test/csv-writer.test.mjs
-Run: Wave A1 · Cluster: Writer · Owns: src/csv-writer.mjs, test/csv-writer.test.mjs · Model: claude-sonnet-5-5 · Effort: medium · Review: in 2.2
+Run: Wave A1 · Cluster: Writer · Owns: src/csv-writer.mjs, test/csv-writer.test.mjs · Executor: implementer · Review: in 2.2
 Context: reports are arrays of plain objects; nothing writes them as text yet.
 Do: write the failing test, then export `toCsv(rows)` from `src/csv-writer.mjs`, quoting every field (D1).
 Done-when: the Check passes for an empty report, a quote and a line break inside a field.
@@ -43,7 +43,7 @@ Done-when: the Check passes for an empty report, a quote and a line break inside
 Class: implement · Effort: medium · Needs: none · Check: `node --test test/filter.test.mjs`
 Owner: agent
 Scope: src/filter.mjs, test/filter.test.mjs
-Run: Wave A1 · Cluster: Parser · Owns: src/filter.mjs, test/filter.test.mjs · Model: claude-sonnet-5-5 · Effort: medium · Review: in 2.2
+Run: Wave A1 · Cluster: Parser · Owns: src/filter.mjs, test/filter.test.mjs · Executor: implementer · Review: in 2.2
 Context: the command takes `--where key=value`; no parser exists.
 Do: write the failing test, then export `parseFilter(text)` from `src/filter.mjs`.
 Done-when: the Check passes for one filter, two filters and a malformed one.
@@ -52,7 +52,7 @@ Done-when: the Check passes for one filter, two filters and a malformed one.
 Class: implement · Effort: low · Tier: small · Needs: none · Check: `grep -q 'node --test test/' .github/workflows/ci.yml`
 Owner: agent
 Scope: .github/workflows/ci.yml
-Run: Wave A1 · Cluster: CI · Owns: .github/workflows/ci.yml · Model: claude-sonnet-5-5 · Effort: medium · Review: in 2.2
+Run: Wave A1 · Cluster: CI · Owns: .github/workflows/ci.yml · Executor: implementer · Review: in 2.2
 Context: CI runs only the lint job.
 Do: add a job to `.github/workflows/ci.yml` that runs `node --test test/`.
 Done-when: the Check passes and the workflow file parses.
@@ -61,7 +61,7 @@ Done-when: the Check passes and the workflow file parses.
 Class: implement · Effort: low · Tier: small · Needs: 1.3 · Check: `grep -q -- '--csv' docs/export.md`
 Owner: agent
 Scope: docs/export.md
-Run: Wave A2 · Cluster: Docs · Owns: docs/export.md · Model: claude-sonnet-5-5 · Effort: medium · Review: none, docs only
+Run: Wave A2 · Cluster: Docs · Owns: docs/export.md · Executor: implementer · Review: none, docs only
 Context: 1.3 is in Needs for its slot only (at most 3 agents at once).
 Do: describe the `--csv` and `--where` flags in `docs/export.md` with one example each.
 Done-when: the Check passes and both flags have an example.
@@ -70,7 +70,7 @@ Done-when: the Check passes and both flags have an example.
 Class: implement · Effort: medium · Needs: 1.1, 1.2 · Check: `node --test test/export.test.mjs`
 Owner: agent
 Scope: src/export.mjs, test/export.test.mjs
-Run: Wave B · Cluster: Command · Owns: src/export.mjs, test/export.test.mjs · Model: claude-sonnet-5-5 · Effort: medium · Review: in 2.2
+Run: Wave B · Cluster: Command · Owns: src/export.mjs, test/export.test.mjs · Executor: implementer · Review: in 2.2
 Context: joins `toCsv` (1.1) and `parseFilter` (1.2).
 Do: write the failing test, then add `src/export.mjs` with the `--csv` (D2) and `--where` flags.
 Done-when: the Check passes on a filtered and an unfiltered report.
@@ -79,7 +79,7 @@ Done-when: the Check passes on a filtered and an unfiltered report.
 Class: review · Effort: high · Needs: 1.3, 1.4, 2.1 · Check: `grep -Eq '^(PASS|NOTES)' docs/plans/evidence/export-review.md`
 Owner: agent
 Scope: none
-Run: Wave B · Cluster: Review · Owns: nothing, read-only · Model: claude-opus-5-5 · Effort: medium · Review: is the review, by a fresh read-only agent
+Run: Wave B · Cluster: Review · Owns: nothing, read-only · Executor: reviewer · Review: is the review, by a fresh read-only agent
 Context: a small diff, so one reviewer reads it whole.
 Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict to `docs/plans/evidence/export-review.md`, and copy it into the pull request body when that opens.
 Done-when: the Check passes.
@@ -90,7 +90,7 @@ Done-when: the Check passes.
 Class: implement · Effort: low · Needs: 2.2 · Check: `gh pr view --json state --jq .state | grep -q MERGED`
 Owner: human
 Scope: the pull request, once CI is green
-Run: Wave B · Cluster: owner · Owns: nothing · Model: none · Effort: none · Review: done in 2.2
+Run: Wave B · Cluster: owner · Owns: nothing · Executor: human · Review: done in 2.2
 Context: merging is the owner's action (Owner queue, item 1).
 Do: merge the pull request.
 Done-when: the Check passes.
