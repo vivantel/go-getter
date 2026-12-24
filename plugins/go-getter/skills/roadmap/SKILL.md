@@ -15,7 +15,7 @@ The input is an approved outcome brief, `docs/outcomes/<id>.md`. Read it and run
 ## Output
 
 - The knowledge artifacts the decomposition needs (facts, decisions, guardrails, procedures).
-- The unit tree, one plan file, where each unit carries its scope, `Accept` (a runnable acceptance), owner kind, capability tags and grants, laid out as waves of parallel steps each with the agent role that executes it and an effort.
+- The unit tree, one plan file, where each unit carries its scope, `Accept` where the unit needs one, owner kind, capability tags and grants, laid out as waves of parallel steps each with the agent role that executes it and an effort.
 
 ## Interview mechanics
 
@@ -93,7 +93,9 @@ Done-when: …
 - `Class` is explore, plan, implement, review or debug (default implement). `Effort:` is low, medium or high, on every step. Add `Tier:` (small, medium, large) only when a step is harder or easier than its class, and `Data:` (confidential or restricted) when it handles data above internal.
 - `Needs` lists only ids in the same plan, with no cycles.
 - `Owner:` is `human`, `agent` or `either`; the parser rejects any other word. An extra condition ("then the owner merges") goes in `Scope`.
-- Each unit also states `Accept` when the acceptance is not the `Check`, its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+- Each unit also states its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+- `Accept` is one runnable command in backticks: `go-getter work accept` runs it, under a worker who never held the unit unless `self-accept` is on, and `plan done` refuses the step until it passes.
+- A plan, a feature and a unit with children need an `Accept`, in the `Key: value` lines directly under its `#` or `##` heading (a phase is a unit only with an `Id:` line there). A step states one when the acceptance is not the `Check`, else it is left out. Prose criteria go in `Done-when`. `work accept` does not run a `human:` or `meter:` acceptance, so write one only on a plan or feature, never on a step.
 
 ### Order the work: graph, waves, clusters
 
