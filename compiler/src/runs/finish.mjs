@@ -31,7 +31,13 @@ export function repoNames(root) {
 
 // Where the step's Check runs: `--repo-dir` when given, else the plan's project when `Repo` is absent or names it. Another repository
 // with no directory given is an error that names the flag: no sibling directory is guessed. A `--repo-dir` must be a checkout of the
-// step's `Repo` (of the plan's project when the step names none), so a green Check is never credited to a commit of another repository.
+// step's `Repo` (of the plan's repository when the step names none: the project itself, a linked worktree or a pool slot of it, told
+// by the git common directory), so a green Check is never credited to a commit of another repository.
+const commonDir = (dir) => {
+  const common = quiet(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  return common && existsSync(common) ? realpathSync(common) : null;
+};
+
 export function checkDir(project, repo, repoDir, cwd = project) {
   const answers = (names) => names.has(repo) || names.has(repo.split('/').pop());
   if (repoDir) {
@@ -40,7 +46,7 @@ export function checkDir(project, repo, repoDir, cwd = project) {
     if (!top) throw new Error(`--repo-dir ${repoDir} is not a git checkout`);
     const names = repoNames(top);
     if (repo && !answers(names)) throw new Error(`--repo-dir ${repoDir} is a checkout of ${[...names].join(', ')}, not of the step's Repo: ${repo}; name a checkout of ${repo}`);
-    if (!repo && realpathSync(top) !== realpathSync(project)) throw new Error(`the step names no Repo, so its Check runs in the plan's project; --repo-dir ${repoDir} is another checkout: drop the flag or add Repo to the step`);
+    if (!repo && (!commonDir(top) || commonDir(top) !== commonDir(project))) throw new Error(`the step names no Repo, so its Check runs in the plan's repository; --repo-dir ${repoDir} is not a checkout of the plan's repository: drop the flag, name a worktree of it, or add Repo to the step`);
     return dir;
   }
   const names = repoNames(project);
@@ -69,13 +75,23 @@ export function addStepLine(text, step, line) {
   return lines.join('\n');
 }
 
+// A step's own lines, and the Progress line `finishStep` writes under it.
+const stepText = (text, step) => {
+  const lines = text.split('\n');
+  let end = step.line;
+  while (end < lines.length && !/^#{1,3}\s/.test(lines[end]) && !/^---\s*$/.test(lines[end])) end++;
+  return lines.slice(step.line, end).join('\n');
+};
+const OWN_PROGRESS = /^Progress: \d{4}-\d{2}-\d{2} done at \S+ [0-9a-f]{4,40}\b.*; Check passed\.$/m;
+
 // { ok: true, line } | { ok: true, already: true, line? } | { ok: false, check, output } (a red Check; nothing written). Throws on a
 // refusal, and on a failed commit or push with what was already written and the command that finishes it (the same call again).
 // `project` is the repository of the plan file, never of the caller's directory: the Accept gate and the commit belong to the plan.
 // `writeState(file)` is the writer `plan state` uses; `gate(project, file, id)` is `plan done`'s Accept gate.
 export async function finishStep({ project, file, id, repoDir, cwd = project, push = true, now = new Date(), gate, writeState }) {
   const rel = path.relative(project, file).split(path.sep).join('/');
-  const again = `go-getter plan finish-step ${id} ${rel}`;
+  // The call that finishes it, as it was made: the plan from the caller's directory, with the checkout and --no-push it named.
+  const again = `go-getter plan finish-step ${id} ${path.relative(cwd, file).split(path.sep).join('/')}${repoDir ? ` --repo-dir ${repoDir}` : ''}${push ? '' : ' --no-push'}`;
   // Guardrail no-commits-on-the-default-branch: refused before the Check runs and before anything is written.
   const branch = quiet(project, 'branch', '--show-current');
   const base = defaultBranch(project);
@@ -126,6 +142,11 @@ export async function finishStep({ project, file, id, repoDir, cwd = project, pu
   if (step.marker === 'x') {
     const wasDirty = dirty();
     if (!wasDirty && (!push || pushed())) return { ok: true, already: true };
+    // Only what this command wrote is committed as "done": its own Progress line says the Check ran. A marker set by hand, by another
+    // command, or left by a call that ended before the Progress line has none.
+    if (wasDirty && !OWN_PROGRESS.test(stepText(readFileSync(file, 'utf8'), step))) {
+      throw new Error(`step ${id} is [x] in ${rel} and uncommitted, but has no Progress line of finish-step ("Progress: <date> done at <repo> <sha>; Check passed."), so no Check of it is recorded; nothing is committed. Set its marker back to [ ] and run: ${again}; or, when it was finished another way, commit ${rel} yourself`);
+    }
     if (wasDirty) await writeState(file);
     const r = land(`step ${id} is [x] in ${rel}`, 'the step was already marked done, and an earlier call left the plan file uncommitted; the next session reads the marker, the Progress line and the State section from the branch.', false);
     const did = [r.committed ? `committed ${r.commit}` : null, r.pushing ? 'pushed' : null].filter(Boolean).join(', ');

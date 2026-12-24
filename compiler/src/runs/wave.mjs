@@ -7,9 +7,9 @@ import { loadCapabilityTags, modelTags } from '../capability-tags.mjs';
 import { runGate } from './next.mjs';
 import { scopesOverlap } from '../work/scope.mjs';
 import { routingInputs, chooseRoute } from '../routing/policy.mjs';
+import { BUDGET_CALLS, SEPARATOR, briefHead } from './brief-format.mjs';
 
-export const BUDGET_CALLS = 40;
-export const SEPARATOR = '--- tail: what follows differs per step ---';
+export { BUDGET_CALLS, SEPARATOR };
 const NOT_NAMED = 'not named';
 const OPEN = (s) => !['done', 'moved'].includes(s.state);
 
@@ -37,12 +37,7 @@ function ownOf(step) {
 // step (no id, no goal), so it is byte-identical for every step of a cluster and of the plan; the tail is the step's own.
 export function stepDelegation(step, rel) {
   const f = step.fields ?? {};
-  const head = [
-    `Read: the run-plan skill's delegation.md in full (Conduct, Handoff, Resources and Cleanup bind you); the instruction file of the repo you work in; ${rel}.`,
-    `Budget: ${BUDGET_CALLS} tool calls.`,
-    'Stop-if: an owner-only decision, an irreversible or outward action, a guardrail or hook denial, a fix needing a file outside Own, no repro for a bug.',
-    'Return: the handoff in the delegation.md format, at most 12 lines of `field: value`.',
-  ].join('\n');
+  const head = briefHead(rel);
   const check = step.check ? `\`${step.check}\`` : null;
   const doneWhen = [check ? `${check} exits 0` : null, step.doneWhen ?? null].filter(Boolean).join('; ');
   const tail = [
@@ -60,15 +55,17 @@ export function stepDelegation(step, rel) {
 export const formatDelegation = ({ head, tail }) => `${head}\n${SEPARATOR}\n${tail}`;
 
 // The delegation model of a step's task class, data class and capability tags, as `go-getter route --class <class> [--data-class <c>]
-// [--capabilities <tags>]` answers it with no host named; null when cost routing is not adopted or the router sends the step to a
-// person (no model is eligible for its data class or tags). Reads only: no telemetry record is written.
+// [--capabilities <tags>]` answers it with no host named; null when cost routing is not adopted, and `{ human: <reason> }` when the
+// router sends the step to a person (no model is eligible for its data class or tags). Reads only: no telemetry record is written.
 export function routerOf(project) {
   const inputs = routingInputs(project, undefined);
   if (!inputs) return () => null;
   const ttl = inputs.policy.cacheTtl?.subagent ?? '5m';
   const vocab = loadCapabilityTags(project);
-  return (taskClass, { data = null, capabilities = [] } = {}) =>
-    chooseRoute({ ...inputs, taskClass, ...(data ? { dataClass: data } : {}), capabilities: modelTags(capabilities, vocab), step: { sessionTokens: 0, cache: 'warm' }, ttl }).model ?? null;
+  return (taskClass, { data = null, capabilities = [] } = {}) => {
+    const r = chooseRoute({ ...inputs, taskClass, ...(data ? { dataClass: data } : {}), capabilities: modelTags(capabilities, vocab), step: { sessionTokens: 0, cache: 'warm' }, ttl });
+    return r.action === 'human' ? { human: r.reason } : r.model ?? null;
+  };
 }
 
 const DOC = (p) => p.startsWith('docs/') || p.endsWith('.md');
@@ -81,7 +78,9 @@ const inlineStep = (step, executor) => (step.effort === 'low' && ['parent', 'pla
 // { waves: [{ wave, groups: [{ group, cluster, executor, model, data, capabilities, mode, warm, chain, steps }] }], held: [{ step, code, reason }] }.
 // - A step is held, and in no wave, when a run would stop on it (`runGate`: `Human:`, `Owner: human`, a `Window:` ahead, blocked, a
 //   plan-class step, red outside the diff, out of fix attempts), when `run` (the active run on this plan) does not hold it in its
-//   range or skipped it, when a `Needs` on another plan is not done in `external` (`unitStates`), or when it needs a held step.
+//   range or skipped it, when a `Needs` on another plan is not done in `external` (`unitStates`) or one of this plan is moved (`plan
+//   run` counts a moved need as not done), when the router sends it to a person (`route` answers `{ human: <reason> }`), or when it
+//   needs a held step.
 // - A step is in the earliest wave after all its `Needs` that are still open in this plan, named bare or as `<stem>#<id>`.
 // - Two steps whose scope overlaps (`scopesOverlap` over `effectiveScope`) never share a wave: the later one by plan order moves on.
 // - The model is routed by the step's Class, `Data` and `Needs-capability`. A group is the steps of one wave with the same Cluster,
@@ -97,13 +96,25 @@ export function planSchedule(plan, { route = () => null, external = new Map(), r
     return r && (!r.stem || r.stem === stem) && ids.has(r.id) ? r.id : null;
   };
   const all = plan.steps.filter(OPEN);
+  const scheduled = new Set(all.map((s) => s.id));
   const why = new Map();
+  const models = new Map();
+  const capsOf = (step) => [...(step.needsCapability ?? [])].sort();
+  // The router's answer for a step: a model name, null (routing is not adopted) or { human: reason }.
+  const routeOf = (step) => {
+    const key = JSON.stringify([step.class, step.data ?? null, capsOf(step)]);
+    if (!models.has(key)) models.set(key, route(step.class, { data: step.data ?? null, capabilities: capsOf(step) }) ?? null);
+    return models.get(key);
+  };
+  const modelOf = (step) => (typeof routeOf(step) === 'string' ? routeOf(step) : null);
   for (const s of all) {
-    const foreign = () => openNeeds(plan, s, external).filter((n) => !localId(n));
+    // The needs no wave of this call can close: one of another plan, or one of this plan that is moved (not done, and in no wave).
+    const foreign = () => openNeeds(plan, s, external).filter((n) => !scheduled.has(localId(n)));
     if (run && !run.steps.includes(s.id)) why.set(s.id, { code: 'out-of-range', reason: `step ${s.id} is outside the range of the active run (through step ${run.through})` });
     else if (run?.counters?.skipped?.[s.id]) why.set(s.id, { code: 'skipped', reason: `step ${s.id} was skipped by the run: it needs ${run.counters.skipped[s.id]}, which is not on the start sheet` });
     else if (runGate(s, run, now)) why.set(s.id, runGate(s, run, now));
     else if (foreign().length) why.set(s.id, { code: 'needs-open', reason: `step ${s.id} needs ${foreign().join(', ')}, which is not done` });
+    else if (routeOf(s)?.human) why.set(s.id, { code: 'human-needed', reason: `step ${s.id} goes to a person: ${routeOf(s).human}` });
   }
   for (let grew = true; grew; ) {
     grew = false;
@@ -135,13 +146,6 @@ export function planSchedule(plan, { route = () => null, external = new Map(), r
   const chain = (id) => {
     if (!chains.has(id)) chains.set(id, 1 + Math.max(0, ...open.filter((s) => needs(s).includes(id)).map((s) => chain(s.id))));
     return chains.get(id);
-  };
-  const models = new Map();
-  const capsOf = (step) => [...(step.needsCapability ?? [])].sort();
-  const modelOf = (step) => {
-    const key = JSON.stringify([step.class, step.data ?? null, capsOf(step)]);
-    if (!models.has(key)) models.set(key, route(step.class, { data: step.data ?? null, capabilities: capsOf(step) }) ?? null);
-    return models.get(key);
   };
   const waves = [];
   for (const steps of members) {
@@ -176,7 +180,7 @@ export function formatWaves(waves, held = []) {
   if (!waves.length && !held.length) return 'no step is left: every step is done';
   return [
     ...(waves.length ? [] : ['no step can start now']),
-    ...waves.map((w) => [`Wave ${w.wave}`, ...w.groups.map((g) => `  ${g.group}: step${g.steps.length > 1 ? 's' : ''} ${g.steps.join(', ')}; executor ${g.executor ?? NOT_NAMED}; model ${g.model ?? 'unrouted'}; ${g.mode}${g.warm ? '; warm' : ''}`)].join('\n')),
+    ...waves.map((w) => [`Wave ${w.wave}`, ...w.groups.map((g) => `  ${g.group}: step${g.steps.length > 1 ? 's' : ''} ${g.steps.join(', ')}; executor ${g.executor ?? NOT_NAMED}; model ${g.model ?? 'unrouted'}; ${g.data ? `data ${g.data}; ` : ''}${g.mode}${g.warm ? '; warm' : ''}`)].join('\n')),
     ...heldLines,
   ].join('\n');
 }

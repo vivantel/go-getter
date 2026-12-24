@@ -318,3 +318,55 @@ test('uncommitted changes in the Repo checkout are refused before the Check; unt
     w.cleanup();
   }
 });
+
+test('a step with no Repo takes a linked worktree of the plan\'s repository as --repo-dir; another repository is still refused', async () => {
+  const { checkDir } = await import('../src/runs/finish.mjs');
+  const w = world();
+  try {
+    const slot = path.join(path.dirname(w.a), 'slot');
+    sh(w.a, 'worktree', 'add', '-q', '-b', 'feat/slot', slot);
+    assert.equal(checkDir(w.a, undefined, slot), slot, 'a worktree of the same repository');
+    assert.throws(() => checkDir(w.a, undefined, w.b), /not a checkout of the plan's repository/);
+    const sha = sh(slot, 'rev-parse', '--short', 'HEAD');
+    const r = w.cli('plan', 'finish-step', '4', REL, '--repo-dir', slot);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^4: check passed .*${sha}`));
+    const other = w.cli('plan', 'review-packet', '4', REL, '--repo-dir', w.b);
+    assert.equal(other.status, 1, other.stdout);
+    assert.match(other.stderr, /not a checkout of the plan's repository/);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a dirty [x] with no Progress line of finish-step is not committed, and the message says what is missing', () => {
+  const w = world();
+  try {
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    const marked = PLAN.replace('### 4 In the plan\'s own repo — [ ]', '### 4 In the plan\'s own repo — [x]');
+    writeFileSync(path.join(w.a, REL), marked);
+    const r = w.cli('plan', 'finish-step', '4', REL);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /no Progress line of finish-step/);
+    assert.match(r.stderr, /nothing is committed/);
+    assert.equal(w.plan(), marked, 'the plan file is left as it was');
+    assert.equal(sh(w.a, 'rev-parse', 'HEAD'), head, 'no commit');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('the command to run again is printed as it was called: the plan from the caller\'s directory, --repo-dir and --no-push', () => {
+  const w = world();
+  try {
+    const hook = path.join(w.a, '.git', 'hooks', 'pre-commit');
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+    chmodSync(hook, 0o755);
+    const r = w.cliIn(w.b, 'plan', 'finish-step', '1', path.join(w.a, REL), '--repo-dir', '.', '--no-push');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /commit failed/);
+    assert.ok(r.stderr.includes('go-getter plan finish-step 1 ../a/docs/plans/p.md --repo-dir . --no-push'), r.stderr);
+  } finally {
+    w.cleanup();
+  }
+});

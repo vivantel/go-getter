@@ -254,3 +254,34 @@ test('gated steps are held with the reason and are never in a wave', async () =>
   assert.deepEqual(ranged.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['8']]);
   assert.deepEqual(ranged.held.find((h) => h.step === '9').code, 'out-of-range');
 });
+
+test('a step that needs a moved step of this plan is held, as plan run stops on it', () => {
+  const dir = project(P(st(1, 'Needs: none', '', '>'), st(2, 'Needs: 1'), st(3, 'Needs: 2'), st(4, 'Needs: none')));
+  const out = JSON.parse(ok(dir, 'wave', REL, '--json'));
+  assert.deepEqual(out.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['4']]);
+  assert.deepEqual(out.held.map((h) => [h.step, h.code]), [['2', 'needs-open'], ['3', 'needs-open']]);
+  assert.match(out.held[0].reason, /needs 1, which is not done/);
+});
+
+test('wave.mjs, agents.mjs, next.mjs and delegate.mjs each load first in a fresh process', async () => {
+  const { pathToFileURL } = await import('node:url');
+  for (const m of ['runs/wave.mjs', 'agents.mjs', 'runs/next.mjs', 'routing/delegate.mjs']) {
+    const url = pathToFileURL(path.resolve(path.dirname(cli), '..', 'src', m)).href;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(url)});`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${m}: ${r.stderr.split('\n').find((l) => /Error/.test(l))}`);
+  }
+});
+
+test('a step the router sends to a person is held and never delegated; the text form shows a group\'s data class', async () => {
+  const { planSchedule, formatWaves } = await import('../src/runs/wave.mjs');
+  const dir = project(P(st(1, 'Needs: none'), st(2, 'Needs: none · Needs-capability: vision'), st(3, 'Needs: 2'), st(4, 'Data: restricted · Needs: none')));
+  const route = (cls, o) => (o.capabilities.length ? { human: 'no eligible model for data class "internal" with vision' } : 'm');
+  const s = planSchedule(readPlan(path.join(dir, REL)), { route });
+  assert.deepEqual(s.waves.map((w) => w.groups.flatMap((g) => g.steps)), [['1', '4']]);
+  assert.deepEqual(s.held.map((h) => [h.step, h.code]), [['2', 'human-needed'], ['3', 'needs-open']]);
+  assert.match(s.held[0].reason, /step 2 goes to a person: no eligible model for data class "internal" with vision/);
+  assert.ok(s.waves[0].groups.every((g) => g.model === 'm'));
+  const text = formatWaves(s.waves, s.held);
+  assert.match(text, /step 4; executor [^;]+; model m; data restricted; /);
+  assert.doesNotMatch(text.split('\n').find((l) => /step 1;/.test(l)), /data/);
+});

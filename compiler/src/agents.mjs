@@ -8,7 +8,7 @@ import { loadCapabilities } from './capabilities.mjs';
 import { compiledDefault } from './routing/policy.mjs';
 import { AGENT_MARKER, roleBody } from './hosts/agent-format.mjs';
 import { hostOp } from './hosts/registry.mjs';
-import { stepDelegation } from './runs/wave.mjs';
+import { briefHead, REVIEW_FORMAT } from './runs/brief-format.mjs';
 
 export { AGENT_MARKER, roleBody };
 
@@ -18,12 +18,17 @@ const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 // part of the head that differs between plans, so here it is a phrase that points at the brief's tail, which names the plan. A role
 // that writes carries the head in its definition, so the parent sends it the tail only and every such agent starts from the same bytes.
 export const BRIEF_PLAN = 'the plan your brief names';
-export const BRIEF_HEAD = stepDelegation({ fields: {} }, BRIEF_PLAN).head;
+export const BRIEF_HEAD = briefHead(BRIEF_PLAN);
 // Where an agent finds the file the head's Read line names: beside the installed skills, or in a checkout of go-getter itself.
 export const DELEGATION_PATH = 'delegation.md is `shared/delegation.md` beside the `skills` directory that holds `run-plan` (in the go-getter repository, `src/shared/delegation.md`).';
 const withBriefHead = (role) => (role.access === 'write' ? { ...role, note: [role.note, `Every brief you get starts with these lines, sent or not:\n\n${BRIEF_HEAD}\n\n${DELEGATION_PATH}`].filter(Boolean).join('\n\n') } : role);
-// A role that holds the head returns what its Return line says; the roster's general reply format would be a second one.
-const rosterFor = (roster, role) => (role.access === 'write' ? { ...roster, handoff: null } : roster);
+// A role that holds the head returns what its Return line says; the roster's general reply format would be a second one. A read-only
+// reviewer is checked by the stop hook for the review format (handoff.mjs `contractOf`), so its definition asks for that one: its
+// evidence is each finding's file:line.
+const rosterFor = (roster, role) => {
+  if (role.access === 'write') return { ...roster, handoff: null };
+  return role['task-class'] === 'review' ? { ...roster, handoff: `${REVIEW_FORMAT}; the file:line is the evidence of a finding.` } : roster;
+};
 
 // The adopted orchestration data: roles with access overrides and the shared contract text.
 export function readRoster(project) {

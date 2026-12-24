@@ -275,3 +275,17 @@ test('apply installs the SubagentStop hook where hooks are on and the host can r
     assert.equal(JSON.parse(off.content).hooks?.SubagentStop, undefined, 'no entry when the tool hooks are off');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the reviewer definition asks for the format the stop hook checks, and a reply in it passes', async () => {
+  const { agentOutputs } = await import('../src/agents.mjs');
+  const p = project({ run: false });
+  try {
+    const out = agentOutputs(p.dir, ['claude-code']);
+    const of = (role) => Object.entries(out).find(([k]) => k.endsWith(`${role}.md`))[1].content;
+    assert.match(of('reviewer'), /Handoff: at most 15 lines, the first starting with PASS \| NOTES \| BLOCK, then `file:line, important\|nit, finding`/);
+    assert.doesNotMatch(of('explorer'), /PASS \| NOTES \| BLOCK/);
+    assert.equal(checkHandoff('NOTES\nsrc/a.mjs:3, nit, a finding', { agentType: 'reviewer' }).ok, true);
+  } finally {
+    p.done();
+  }
+});
