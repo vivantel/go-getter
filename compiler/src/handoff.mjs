@@ -12,7 +12,7 @@
 // - Cannot: the reference names no field that replaces the subagent's final message or hands text to the parent (the one
 //   context field, `hookSpecificOutput.additionalContext`, goes to the subagent and keeps it running). So the parent still receives
 //   the handoff as the subagent wrote it; the verdict line and the saved path are written to the state directory and read back with
-//   `go-getter hook handoff-check --agent <id>`, which also checks a text the parent pipes in.
+//   `go-getter hook handoff-check --agent <id>`, which for a person also checks a text piped in with --stdin (an agent may only read the saved verdict).
 // - The matcher is the agent type. Only Claude Code is confirmed; on any other host the check never refuses a stop.
 //
 // Who is checked: `agent_type` is matched against the adopted roster (agents.mjs). A role that writes owes the worker handoff and

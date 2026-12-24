@@ -252,7 +252,7 @@ test('go-getter hook subagent-stop refuses once through the host, then lets the 
   assert.equal(check(['--agent', 'agent-3'], '').stdout, hooks);
   const none = check(['--agent', 'agent-5'], GOOD);
   assert.equal(none.status, 1);
-  assert.match(none.stderr, /no handoff is saved for agent-5.*--stdin/);
+  assert.match(none.stderr, /no handoff is saved for agent-5.*read the handoff itself/);
   // Only its own flags: --project would save a handoff under any directory the caller can write.
   const other = mkdtempSync(path.join(tmpdir(), 'gg-handoff-other-'));
   const elsewhere = check(['--agent', 'agent-6', '--stdin', '--worker', '--project', other], GOOD);

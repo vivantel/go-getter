@@ -108,7 +108,7 @@ export default async function hookCommand({ root, args }) {
     }
     const line = text.trim() ? parentCheck(dir, text, { agent, kind }).line : agent ? savedVerdict(dir, agent) : null;
     if (!line) {
-      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text in with --stdin to check it` : HANDOFF_USAGE);
+      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; read the handoff itself and apply the same limits` : HANDOFF_USAGE);
       return 1;
     }
     process.stdout.write(`${line}\n`);

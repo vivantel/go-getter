@@ -343,7 +343,7 @@ const SESSION_REUSE = /^(?:-c|-r|--continue|--resume(?:=.*)?|--session-id(?:=.*)
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 
 // The one shape in which an agent may run `go-getter hook`: the whole raw command text is `go-getter hook handoff-check --agent <id>`
-// with at most `--reviewer` or `--worker`, on one line, alone. It only prints a verdict the host's hook saved. No input is piped in
+// plus `--reviewer` or `--worker` (a repeated flag is harmless, the last wins), on one line, alone. It only prints a verdict the host's hook saved. No input is piped in
 // and no other command may stand beside it: every piped form tried so far let the shell run a hidden command (a substitution the
 // reader resolves to an empty word; `printf -v 'x[$(...)]'`, whose subscript bash expands inside single quotes). It is matched on
 // the raw text, not on the parsed words, and holds nothing the shell expands, so the words the shell runs are the words written.
