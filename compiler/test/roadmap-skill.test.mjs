@@ -50,6 +50,7 @@ const RULES = {
   'a large diff is reviewed in slices': /large diff[^\n]*3 reviewers[^\n]*disjoint slices[^\n]*cross-slice/i,
   'a hand-resolved merge is reviewed with two diffs': /hand-resolved merge[^\n]*squash diff[^\n]*`git show --cc`/i,
   'a cold-start State section': /State section[\s\S]*Last commit:[\s\S]*Open gaps:[\s\S]*Next:/,
+  '`Accept` is one runnable command or is left out': /`Accept` is one runnable command in backticks[^\n]*`go-getter plan done` runs it[^\n]*left out[^\n]*`Done-when`/,
   'the closing checks': /go-getter plan status <plan>[\s\S]*go-getter plan next --json <plan>[\s\S]*at most 3/,
 };
 for (const [name, re] of Object.entries(RULES)) test(`the skill states: ${name}`, () => assert.match(skill, re));

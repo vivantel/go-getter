@@ -93,7 +93,8 @@ Done-when: …
 - `Class` is explore, plan, implement, review or debug (default implement). `Effort:` is low, medium or high, on every step. Add `Tier:` (small, medium, large) only when a step is harder or easier than its class, and `Data:` (confidential or restricted) when it handles data above internal.
 - `Needs` lists only ids in the same plan, with no cycles.
 - `Owner:` is `human`, `agent` or `either`; the parser rejects any other word. An extra condition ("then the owner merges") goes in `Scope`.
-- Each unit also states `Accept` when the acceptance is not the `Check`, its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+- Each unit also states its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+- `Accept` is one runnable command in backticks, because `go-getter plan done` runs it; state it when the acceptance is not the `Check`, else it is left out. Prose criteria go in `Done-when`.
 
 ### Order the work: graph, waves, clusters
 
