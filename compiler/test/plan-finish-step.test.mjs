@@ -370,3 +370,61 @@ test('the command to run again is printed as it was called: the plan from the ca
     w.cleanup();
   }
 });
+
+test('a step finished once, reopened and marked [x] by hand is not committed on the Progress line of the earlier finish', () => {
+  const w = world();
+  try {
+    const first = w.cli('plan', 'finish-step', '4', REL);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(w.plan(), /Done-when: d\.\nProgress: .*; Check passed\.\n/);
+    writeFileSync(path.join(w.a, REL), w.plan().replace('### 4 In the plan\'s own repo — [x]', '### 4 In the plan\'s own repo — [ ]'));
+    sh(w.a, 'commit', '-q', '-am', 'docs(plans): step 4 reopened');
+    const head = sh(w.a, 'rev-parse', 'HEAD');
+    const marked = w.plan().replace('### 4 In the plan\'s own repo — [ ]', '### 4 In the plan\'s own repo — [x]');
+    writeFileSync(path.join(w.a, REL), marked);
+    const r = w.cli('plan', 'finish-step', '4', REL);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /no Progress line of finish-step that the last commit lacks/);
+    assert.match(r.stderr, /nothing is committed/);
+    assert.equal(w.plan(), marked, 'the plan file is left as it was');
+    assert.equal(sh(w.a, 'rev-parse', 'HEAD'), head, 'no commit');
+    // Reopened and run again, the Check runs and a second Progress line is its record.
+    writeFileSync(path.join(w.a, REL), marked.replace('### 4 In the plan\'s own repo — [x]', '### 4 In the plan\'s own repo — [ ]'));
+    const again = w.cli('plan', 'finish-step', '4', REL);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(w.plan().match(/; Check passed\.$/gm).length, 2);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a path with a space is quoted in the command to run again', () => {
+  const w = world();
+  try {
+    const hook = path.join(w.a, '.git', 'hooks', 'pre-commit');
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+    chmodSync(hook, 0o755);
+    sh(w.b, 'worktree', 'add', '-q', '--detach', path.join(path.dirname(w.b), 'b wt'));
+    const r = w.cliIn(w.b, 'plan', 'finish-step', '1', path.join(w.a, REL), '--repo-dir', '../b wt', '--no-push');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /commit failed/);
+    assert.ok(r.stderr.includes("go-getter plan finish-step 1 ../a/docs/plans/p.md --repo-dir '../b wt' --no-push"), r.stderr);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a failed State write prints the command as it was called, with the plan from the caller\'s directory, --repo-dir and --no-push', () => {
+  const w = world();
+  try {
+    // An earlier call left [x] and its Progress line; the State section cannot be written now (the plan file is read-only).
+    writeFileSync(path.join(w.a, REL), PLAN.replace('### 4 In the plan\'s own repo — [ ]', '### 4 In the plan\'s own repo — [x]').replace('Done-when: d.\n', 'Done-when: d.\nProgress: 2026-01-01 done at a abc1234; Check passed.\n'));
+    chmodSync(path.join(w.a, REL), 0o444);
+    const r = w.cliIn(w.b, 'plan', 'finish-step', '4', path.join(w.a, REL), '--repo-dir', '.', '--no-push');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /State section is not/);
+    assert.ok(r.stderr.includes('go-getter plan finish-step 4 ../a/docs/plans/p.md --repo-dir . --no-push'), r.stderr);
+  } finally {
+    w.cleanup();
+  }
+});

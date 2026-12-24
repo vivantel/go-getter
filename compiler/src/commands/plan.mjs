@@ -195,8 +195,8 @@ async function planFinishStep(rest) {
     const project = repoRoot(path.dirname(file));
     const r = await finishStep({
       project, file, id, repoDir: o.repoDir, cwd, push: o.push, gate: doneGate,
-      writeState: async (f) => {
-        if ((await planState([path.relative(project, f)], { quiet: true, cwd: project })) === 1) throw new Error(`the marker and the Progress line are written but the State section is not (see above); nothing is committed. Fix that, then run it again to write State, commit and push: go-getter plan finish-step ${id} ${path.relative(project, f)}`);
+      writeState: async (f, again) => {
+        if ((await planState([path.relative(project, f)], { quiet: true, cwd: project })) === 1) throw new Error(`the marker and the Progress line are written but the State section is not (see above); nothing is committed. Fix that, then run it again to write State, commit and push: ${again}`);
       },
     });
     if (!r.ok) {

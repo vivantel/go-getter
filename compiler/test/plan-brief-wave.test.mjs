@@ -285,3 +285,18 @@ test('a step the router sends to a person is held and never delegated; the text 
   assert.match(text, /step 4; executor [^;]+; model m; data restricted; /);
   assert.doesNotMatch(text.split('\n').find((l) => /step 1;/.test(l)), /data/);
 });
+
+test('with routing adopted, a class whose start tier no eligible model reaches goes to a person, never out as unrouted', async () => {
+  const { routerOf, planSchedule, formatWaves } = await import('../src/runs/wave.mjs');
+  const dir = project(P(st(1, 'Needs: none')));
+  const small = { id: 'small-1', provider: 'p', input: 1, cache_write_5m: 1.25, cache_write_1h: 2, cache_read: 0.1, output: 5 };
+  const inputs = (start) => ({ policy: { classes: {}, startTiers: { implement: start }, efforts: {}, maxEscalations: 2, cacheTtl: {} }, models: [small], tiers: { small: ['small-1'] }, hostProviders: null, registry: { providers: [{ id: 'p' }] }, dataClass: 'public' });
+  assert.equal(routerOf(dir, inputs('small'))('implement'), 'small-1', 'a model at the start tier is the answer');
+  const route = routerOf(dir, inputs('large'));
+  assert.deepEqual(route('implement'), { human: 'no eligible model reaches the start tier of class "implement"' });
+  const s = planSchedule(readPlan(path.join(dir, REL)), { route });
+  assert.deepEqual(s.waves, []);
+  assert.deepEqual(s.held.map((h) => [h.step, h.code]), [['1', 'human-needed']]);
+  assert.doesNotMatch(formatWaves(s.waves, s.held), /unrouted/);
+  assert.equal(routerOf(dir, null)('implement'), null, 'not adopted: no model, and no person either');
+});

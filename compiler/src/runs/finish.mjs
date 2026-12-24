@@ -82,16 +82,26 @@ const stepText = (text, step) => {
   while (end < lines.length && !/^#{1,3}\s/.test(lines[end]) && !/^---\s*$/.test(lines[end])) end++;
   return lines.slice(step.line, end).join('\n');
 };
-const OWN_PROGRESS = /^Progress: \d{4}-\d{2}-\d{2} done at \S+ [0-9a-f]{4,40}\b.*; Check passed\.$/m;
+const OWN_PROGRESS = /^Progress: \d{4}-\d{2}-\d{2} done at \S+ [0-9a-f]{4,40}\b.*; Check passed\.$/;
+// Whether the step holds a Progress line of `finishStep` that `committed` (the plan as HEAD has it) lacks: the line of a Check that ran
+// since the last commit. A line HEAD already has is of an earlier finish, and says nothing of a step reopened and marked again.
+const newProgress = (text, step, committed) => {
+  const count = (lines, line) => lines.filter((l) => l === line).length;
+  const now = text.split('\n');
+  const before = committed.split('\n');
+  return stepText(text, step).split('\n').some((l) => OWN_PROGRESS.test(l) && count(now, l) > count(before, l));
+};
+// A path or id as one shell word of a printed command: quoted when it holds anything but plain characters (a space, a quote).
+const word = (s) => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`);
 
 // { ok: true, line } | { ok: true, already: true, line? } | { ok: false, check, output } (a red Check; nothing written). Throws on a
 // refusal, and on a failed commit or push with what was already written and the command that finishes it (the same call again).
 // `project` is the repository of the plan file, never of the caller's directory: the Accept gate and the commit belong to the plan.
-// `writeState(file)` is the writer `plan state` uses; `gate(project, file, id)` is `plan done`'s Accept gate.
+// `writeState(file, again)` is the writer `plan state` uses (`again` is the call that finishes the step, for its error); `gate(project, file, id)` is `plan done`'s Accept gate.
 export async function finishStep({ project, file, id, repoDir, cwd = project, push = true, now = new Date(), gate, writeState }) {
   const rel = path.relative(project, file).split(path.sep).join('/');
   // The call that finishes it, as it was made: the plan from the caller's directory, with the checkout and --no-push it named.
-  const again = `go-getter plan finish-step ${id} ${path.relative(cwd, file).split(path.sep).join('/')}${repoDir ? ` --repo-dir ${repoDir}` : ''}${push ? '' : ' --no-push'}`;
+  const again = `go-getter plan finish-step ${word(id)} ${word(path.relative(cwd, file).split(path.sep).join('/'))}${repoDir ? ` --repo-dir ${word(repoDir)}` : ''}${push ? '' : ' --no-push'}`;
   // Guardrail no-commits-on-the-default-branch: refused before the Check runs and before anything is written.
   const branch = quiet(project, 'branch', '--show-current');
   const base = defaultBranch(project);
@@ -142,12 +152,13 @@ export async function finishStep({ project, file, id, repoDir, cwd = project, pu
   if (step.marker === 'x') {
     const wasDirty = dirty();
     if (!wasDirty && (!push || pushed())) return { ok: true, already: true };
-    // Only what this command wrote is committed as "done": its own Progress line says the Check ran. A marker set by hand, by another
-    // command, or left by a call that ended before the Progress line has none.
-    if (wasDirty && !OWN_PROGRESS.test(stepText(readFileSync(file, 'utf8'), step))) {
-      throw new Error(`step ${id} is [x] in ${rel} and uncommitted, but has no Progress line of finish-step ("Progress: <date> done at <repo> <sha>; Check passed."), so no Check of it is recorded; nothing is committed. Set its marker back to [ ] and run: ${again}; or, when it was finished another way, commit ${rel} yourself`);
+    // Only what this command wrote is committed as "done": its own Progress line, written since the last commit, says the Check ran. A
+    // marker set by hand, by another command, or left by a call that ended before the Progress line has none; a step finished once,
+    // reopened and marked again by hand has only the line of the earlier finish, which HEAD already holds.
+    if (wasDirty && !newProgress(readFileSync(file, 'utf8'), step, quiet(project, 'show', `HEAD:${rel}`))) {
+      throw new Error(`step ${id} is [x] in ${rel} and uncommitted, but has no Progress line of finish-step that the last commit lacks ("Progress: <date> done at <repo> <sha>; Check passed."), so no Check of it since then is recorded; nothing is committed. Set its marker back to [ ] and run: ${again}; or, when it was finished another way, commit ${rel} yourself`);
     }
-    if (wasDirty) await writeState(file);
+    if (wasDirty) await writeState(file, again);
     const r = land(`step ${id} is [x] in ${rel}`, 'the step was already marked done, and an earlier call left the plan file uncommitted; the next session reads the marker, the Progress line and the State section from the branch.', false);
     const did = [r.committed ? `committed ${r.commit}` : null, r.pushing ? 'pushed' : null].filter(Boolean).join(', ');
     return { ok: true, already: true, line: `${id}: already [x] in ${rel}; an earlier call left it ${wasDirty ? 'uncommitted' : 'unpushed'}: ${did || 'nothing left to do'}${push ? '' : ', not pushed (--no-push)'}` };
@@ -167,7 +178,7 @@ export async function finishStep({ project, file, id, repoDir, cwd = project, pu
   const extra = loose.untracked ? ` with ${loose.untracked} untracked path${loose.untracked > 1 ? 's' : ''} outside the commit` : '';
   const after = readPlan(file).steps.find((s) => s.id === id);
   writeFileSync(file, addStepLine(readFileSync(file, 'utf8'), after, `Progress: ${now.toISOString().slice(0, 10)} done at ${where} ${sha}${extra}; Check passed.`));
-  await writeState(file);
+  await writeState(file, again);
   const { commit } = land(`[x], Progress and State are written in ${rel}`, `its Check passed in ${where} at ${sha}${extra}, so the marker, the Progress line and the State section say so where the next session reads them.`, true);
   return { ok: true, line: `${id}: check passed in ${where} at ${sha}${extra}; [x] in ${rel}, committed ${commit}${push ? ', pushed' : ', not pushed (--no-push)'}` };
 }
