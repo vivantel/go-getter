@@ -204,10 +204,12 @@ test('the Handoff list has one field per line, as the checker reads it', () => {
   assert.match(handoff, /one field per line/i);
 });
 
-test('the Parent section states where the handoff hook checks and the fallback on stdin', () => {
+test('the Parent section states where the handoff hook checks and the fallback of reading the handoff', () => {
   const parent = read('delegation.md').match(/## Parent\n[\s\S]*?(?=\n## )/)[0];
   assert.match(parent, /checkout that opened the run/);
-  assert.match(parent, /another checkout or slot[\s\S]*handoff-check[^`]*--stdin/);
+  // No piped form is offered to an agent: the pre-tool hook exempts only `hook handoff-check --agent <id>`.
+  assert.match(parent, /another checkout or slot[\s\S]*read the handoff itself/);
+  assert.doesNotMatch(parent, /--stdin/);
   assert.match(parent, /writing role|role that writes/);
 });
 

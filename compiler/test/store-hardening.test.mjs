@@ -98,9 +98,6 @@ test('the parent may run hook handoff-check; every other hook subcommand stays d
       'go-getter hook handoff-check --agent abc123',
       'go-getter hook handoff-check --agent abc123 --reviewer',
       '  go-getter  hook handoff-check --worker --agent a_1-b  ',
-      "printf 'result: DONE' | go-getter hook handoff-check --agent a1 --stdin --worker",
-      "printf '%s' 'result: DONE\nproven: `npm test`=0, $HOME {a,b} $(x) <(y) *; | &\nnext: none' | go-getter hook handoff-check --stdin --worker",
-      'cat .go-getter/state/handoffs/a1.md | go-getter hook handoff-check --agent a1 --stdin --reviewer',
     ]) {
       assert.ok(!s.ask(command).deny, `${command} runs`);
     }
@@ -164,6 +161,14 @@ test('hook handoff-check is exempt only as its one exact shape: nothing the shel
       'A=1 go-getter hook handoff-check --agent a1',
       'sh -c "go-getter hook handoff-check --agent a1"',
       'go-getter watch -- go-getter hook handoff-check --agent a1',
+      "printf 'result: DONE' | go-getter hook handoff-check --agent a1 --stdin --worker",
+      "printf '%s' 'result: DONE\nproven: `npm test`=0, $HOME {a,b} $(x) <(y) *; | &\nnext: none' | go-getter hook handoff-check --stdin --worker",
+      'cat .go-getter/state/handoffs/a1.md | go-getter hook handoff-check --agent a1 --stdin --reviewer',
+      // bash expands an array subscript of `printf -v` a second time, inside single quotes: no piped form is exempt at all
+      "printf -v 'x[$(go-getter hook post-tool --host claude-code <p.json)]' 1 | go-getter hook handoff-check --stdin --worker",
+      'go-getter hook handoff-check --stdin --worker',
+      'go-getter hook handoff-check --agent a1 --stdin',
+      'go-getter hook handoff-check --worker',
       'printf "result: $(date)" | go-getter hook handoff-check --stdin --worker',
       'printf result: `date` | go-getter hook handoff-check --stdin --worker',
       "printf 'a' | printf 'b' | go-getter hook handoff-check --stdin --worker",
