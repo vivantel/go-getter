@@ -1,5 +1,5 @@
 // go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] |
-// finish-step <id> [plan] [--repo-dir <path>] [--no-push] |
+// finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] |
 // issue create|comment|close <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned]:
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { callSource } from '../trackers/worksource.mjs';
 import { planStaleness, planFromDefault, staleWarning } from '../plan-stale.mjs';
 import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { activeRun } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
@@ -24,7 +24,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -208,6 +208,40 @@ async function planFinishStep(rest) {
   }
 }
 
+// `plan brief <step> [plan] [--json]`: the delegation brief of one step, a head shared by its cluster and a tail of its own.
+// `plan wave [plan] [--json]`: the waves of the steps that are not done, with the groups, their executor, routed model and mode
+// (runs/wave.mjs). Both only read, and print the plan's path from its repository root, never an absolute one.
+async function planBriefWave(sub, rest) {
+  const json = rest.includes('--json');
+  const positional = rest.filter((a) => a !== '--json');
+  const [min, max] = sub === 'brief' ? [1, 2] : [0, 1];
+  if (positional.some((a) => a.startsWith('--')) || positional.length < min || positional.length > max) {
+    console.error(USAGE);
+    return 2;
+  }
+  const [id, planArg] = sub === 'brief' ? positional : [null, positional[0]];
+  try {
+    const { stepDelegation, formatDelegation, planWaves, formatWaves, routerOf } = await import('../runs/wave.mjs');
+    const file = realpathSync(resolvePlan(process.cwd(), planArg));
+    const project = repoRoot(path.dirname(file));
+    const rel = path.relative(project, file).split(path.sep).join('/');
+    const plan = readPlan(file);
+    if (sub === 'brief') {
+      const step = plan.steps.find((s) => s.id === id);
+      if (!step) throw new Error(`no step ${id} in ${rel}`);
+      const brief = stepDelegation(step, rel);
+      console.log(json ? JSON.stringify(brief, null, 2) : formatDelegation(brief));
+      return 0;
+    }
+    const waves = planWaves(plan, { route: routerOf(project) });
+    console.log(json ? JSON.stringify({ plan: rel, waves }, null, 2) : formatWaves(waves));
+    return 0;
+  } catch (e) {
+    console.error(`plan ${sub}: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
+}
+
 const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (plan status and plan next --json only read)`;
 
 // `plan run [plan] [--through N] [--hours H] [--grant <id>]... [--json]` (plan step S5): the one verb that acts. With a run record it applies the
@@ -329,6 +363,7 @@ export default async function planCommand({ args, shared, io }) {
   if (sub === 'queue') return planQueue(rest);
   if (sub === 'state') return planState(rest);
   if (sub === 'finish-step') return planFinishStep(rest);
+  if (sub === 'brief' || sub === 'wave') return planBriefWave(sub, rest);
   if (sub === 'issue') {
     const o = parseIssueArgs(rest);
     if (!o) {
