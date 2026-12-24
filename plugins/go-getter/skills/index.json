@@ -301,6 +301,7 @@
         "cli/compiler/src/runs/spend.mjs",
         "cli/compiler/src/runs/state.mjs",
         "cli/compiler/src/runs/stop-classes.mjs",
+        "cli/compiler/src/runs/wave.mjs",
         "cli/compiler/src/sandbox.mjs",
         "cli/compiler/src/schema.mjs",
         "cli/compiler/src/secrets/approvals.mjs",

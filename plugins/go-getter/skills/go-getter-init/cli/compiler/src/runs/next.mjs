@@ -39,7 +39,8 @@ export { filesOf };
 export function stepBrief(file, step, text = readFileSync(file, 'utf8')) {
   const goal = /^\*\*Goal\*\*:\s*(.+)$/m.exec(text)?.[1];
   const f = step.fields;
-  const files = [...new Set([...(f.Files ?? '').split(/\s*,\s*/).filter(Boolean), ...filesOf(f.Do)])];
+  // A declared `Scope` is what the step may change, so it is named; the paths of the `Do` text stand in only for an undeclared one.
+  const files = [...new Set([...(f.Files ?? '').split(/\s*,\s*/).filter(Boolean), ...(step.scope?.length ? step.scope : filesOf(f.Do))])];
   return [
     `Step ${step.id} of ${path.basename(file)}: ${step.title}`,
     ...(goal ? [`Goal of the plan: ${goal}`] : []),
