@@ -2,10 +2,12 @@
 // or host tool, and `autonomous-run` is a pointer to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_TERMS } from '../src/checks/neutral.mjs';
+import { agentOutputs, BRIEF_HEAD, BRIEF_PLAN } from '../src/agents.mjs';
+import { stepDelegation } from '../src/runs/wave.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = path.join(root, 'src/skills/run-plan');
@@ -53,7 +55,8 @@ const RULES = {
   'delivery and an empty run': /delivery[\s\S]*empty-run|empty-run[\s\S]*delivery/,
   'a denied shape is queued and its step skipped': /not on the start sheet|queued and (its|the) step is skipped/i,
   'any actor may end a run': /go-getter plan stop/,
-  'the wave is planned before anything is spawned': /Before spawning[\s\S]*go-getter plan next --json[\s\S]*inline or delegated/i,
+  // Step 9 of run-plan-efficiency: `plan wave` computes the waves and inline or delegate, so the skill names it instead of `plan next --json`.
+  'the wave is planned before anything is spawned': /Before spawning[\s\S]*go-getter plan wave[\s\S]*`inline`[\s\S]*`delegate`/i,
   'push, CI, dispatch and merge stay with the parent': /push, CI watches, dispatch and merge are always yours/i,
   'long-lead items first, a text before each question': /long-lead[\s\S]*at the start[\s\S]*text first/i,
   'a wave runs in one turn and the Run: line routes it': /whole wave in one turn[\s\S]*`Run:` line/i,
@@ -111,18 +114,61 @@ test('delegation.md carries the delegation rules', () => {
   for (const [name, re] of Object.entries(DELEGATION)) assert.match(text, re, `delegation.md lacks: ${name}`);
 });
 
-// A parent followed only part of a brief listed in sentences, so the brief is a template to fill in.
-test('delegation.md gives the brief as a fill-in template', () => {
-  const template = read('delegation.md').match(/## Brief\n[\s\S]*?```\n([\s\S]*?)```/)?.[1];
+// A parent followed only part of a brief listed in sentences, so the brief was a template to fill in. Since step 9 of
+// run-plan-efficiency `plan brief` prints the head (Read, Budget, Stop-if, Return) and the step's tail, so the file keeps a template of
+// the tail only, for the lines the parent adds and for work that is no plan step; the handoff fields are named in Handoff.
+test('delegation.md names `plan brief` and gives the tail as a fill-in template', () => {
+  const brief = read('delegation.md').match(/## Brief\n[\s\S]*?(?=\n## )/)?.[0] ?? '';
+  assert.match(brief, /go-getter plan brief/);
+  const template = brief.match(/```\n([\s\S]*?)```/)?.[1];
   assert.ok(template, 'the Brief section holds a fenced template');
-  for (const label of ['Read', 'Budget', 'Stop-if', 'Return', 'Goal', 'Done-when', 'Own', 'Slot', 'Known', 'Checks', 'Limits']) {
+  for (const label of ['Goal', 'Done-when', 'Own', 'Slot', 'Known', 'Checks', 'Limits']) {
     assert.match(template, new RegExp(`^${label}: `, 'm'), `the template lacks ${label}`);
   }
-  const ret = template.match(/^Return: .*$/m)[0];
-  assert.match(ret, /at most 12 lines/);
+  for (const label of ['Read', 'Budget', 'Stop-if', 'Return']) assert.doesNotMatch(template, new RegExp(`^${label}: `, 'm'), `${label} is the command's`);
+  const handoff = read('delegation.md').match(/## Handoff\n[\s\S]*?(?=\n## )/)[0];
   for (const field of ['result', 'proven', 'failing', 'ruled out', 'files', 'commits', 'calls', 'leftovers', 'hand-resolved', 'question', 'detail', 'next']) {
-    assert.ok(ret.includes(field), `the Return line lacks ${field}`);
+    assert.ok(handoff.includes(field), `Handoff lacks ${field}`);
   }
+});
+
+// Step 9 of docs/plans/run-plan-efficiency.md (akasha): the skill uses the commands instead of prose procedures, and gets shorter.
+test('the skill names each command that replaced a prose procedure', () => {
+  const skill = read('SKILL.md');
+  for (const name of ['plan finish-step', 'plan brief', 'plan wave', 'plan review-packet', 'handoff-check', 'context-tokens']) {
+    assert.ok(skill.includes(name), `run-plan does not name ${name}`);
+  }
+  assert.match(skill, /review-packet[^\n]*--out/, 'the packet goes to a scratch directory');
+  assert.match(skill, /second round[^\n]*important[^\n]*`--since <sha> --findings <file>`/i);
+  assert.match(skill, /never spawns a writing agent/);
+  assert.match(skill, /read-only explorers/);
+  assert.match(skill, /full suite[^\n]*once/i);
+  assert.match(skill, /send (it |them )?the tail only/i);
+  const rules = read('delegation.md');
+  for (const name of ['plan brief', 'plan wave', 'plan review-packet', 'handoff-check', 'context-tokens']) assert.ok(rules.includes(name), `delegation.md does not name ${name}`);
+  assert.match(rules, /never spawn a writing agent/);
+});
+
+test('both files are smaller than they were before the commands existed', () => {
+  // Sizes in bytes at go-getter d36d5ee, the commit the plan was written against.
+  const BEFORE = { 'SKILL.md': 12903, 'delegation.md': 13731 };
+  for (const [f, was] of Object.entries(BEFORE)) {
+    const now = statSync(path.join(f === 'delegation.md' ? shared : dir, f)).size;
+    assert.ok(now < was, `${f} is ${now} bytes, it was ${was}`);
+  }
+});
+
+test('the writing agents are generated with the head `plan brief` prints, so a brief to them is the tail only', () => {
+  const step = { id: '3', title: 't', fields: { Do: 'x' }, check: 'true' };
+  const rel = 'docs/plans/some-plan.md';
+  const printed = stepDelegation(step, rel).head;
+  assert.ok(printed.includes(rel));
+  assert.equal(BRIEF_HEAD, printed.replace(rel, BRIEF_PLAN), 'one source: the same bytes but for the plan path');
+  const out = agentOutputs(root, ['claude-code']);
+  const of = (role) => out[`.claude/agents/${role}.md`].content;
+  assert.ok(of('implementer').includes(BRIEF_HEAD), 'the implementer definition holds the head');
+  assert.ok(of('tester').includes(BRIEF_HEAD), 'so does the other role that writes');
+  assert.ok(!of('reviewer').includes('Budget:'), 'a reviewer gets the Review section, not a brief');
 });
 
 test('autonomous-run is a one-line pointer that resolves', () => {
