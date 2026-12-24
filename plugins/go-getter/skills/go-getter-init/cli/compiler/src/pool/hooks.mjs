@@ -5,7 +5,7 @@ import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
 import { endSession, slotOf } from './session.mjs';
-import { acquire } from './slots.mjs';
+import { acquire, claimsNote } from './slots.mjs';
 import { mainCheckout, poolStatus } from './state.mjs';
 import { warmInBackground } from './warm.mjs';
 
@@ -58,7 +58,7 @@ export function poolSessionEnd(cwd, payload = {}, env = process.env) {
   const say = (x) => `${x.slot} (lease ${x.leaseBranch ?? 'none'}, HEAD ${x.head ?? 'missing'}, ${x.clean ? 'clean' : 'unsaved'}, ${x.pushed ? 'pushed' : 'unpushed'})`;
   const lines = r.slots.map((x) => {
     const moved = x.leaseBranch && x.head !== x.leaseBranch;
-    if (x.action === 'freed') return `go-getter pool: ${x.slot} was finished and is released${moved ? `; HEAD had left its lease: ${say(x)}` : ''}`;
+    if (x.action === 'freed') return `go-getter pool: ${x.slot} was finished and is released${moved ? `; HEAD had left its lease: ${say(x)}` : ''}${claimsNote(x.claims)}`;
     return `go-getter pool: slots still held: ${say(x)}; kept (${x.reason}); it shows as orphaned in \`go-getter pool status\``;
   });
   return { ...r, line: lines.join('\n') };

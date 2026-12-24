@@ -16,7 +16,7 @@ export default {
     return { content: md(head, roster, role) };
   },
 
-  // { current, plugin, events: { preTool, postTool, userPrompt, sessionStart, sessionEnd, stop } } -> { file, config }.
+  // { current, plugin, events: { preTool, postTool, userPrompt, sessionStart, sessionEnd, stop, subagentStop } } -> { file, config }.
   // `current` is the parsed settings file; each event is go-getter's hook entry or null (remove it).
   hookSettings({ current, plugin, events }) {
     // The marketplace is pinned to the release tag of the CLI that wrote it; other plugins and marketplaces are kept.
@@ -32,6 +32,8 @@ export default {
       [['hooks', 'SessionStart'], events.sessionStart],
       [['hooks', 'SessionEnd'], events.sessionEnd],
       [['hooks', 'Stop'], events.stop],
+      // The handoff check (handoff.mjs): absent from `events`, go-getter's entry is removed.
+      [['hooks', 'SubagentStop'], events.subagentStop ?? null],
     ];
     return { file: HOOK_FILE, config: list.reduce((acc, [keys, entry]) => setEvent(acc, keys, entry), withPlugin) };
   },

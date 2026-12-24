@@ -106,3 +106,8 @@ test('an unknown subcommand exits 2 and still lists the subcommands', () => {
   const r = run('pool', 'nonsense');
   assert.equal(r.status, 2);
 });
+
+test('the plan wave row says that steps a run would stop on are listed as held', () => {
+  const row = SUBCOMMANDS.plan.find((r) => r.name.split(' ')[0] === 'wave');
+  assert.match(JSON.stringify(row), /held/);
+});

@@ -158,7 +158,7 @@ export async function openPr(project, opts = {}, run = defaultRunner, log = () =
   // The scope gate (decision 0167 item 2): a change inside the scope of the unit claimed from this worktree; no claimed unit passes.
   const scoped = checkScope(project, { base: `origin/${base.name}` });
   if (scoped.status === 'out-of-scope') throw new ShipError(`${verb}: ${formatScope(scoped)} (guardrail a-change-stays-inside-its-units-scope)`);
-  log('scope gate', scoped.status === 'ok' ? `inside the scope of ${scoped.units.join(', ')}` : 'no unit claimed');
+  log('scope gate', `${scoped.status === 'ok' ? `inside the scope of ${scoped.units.join(', ')}` : 'no unit claimed'}${scoped.expired?.length ? `; expired claim not applied: ${scoped.expired.join(', ')}` : ''}`);
 
   // 3 Checks: the adopted tier-3 guardrail checks, the same set as the pre-push hook.
   const results = await runTier3(project, { stage: 'pre-push' });

@@ -20,16 +20,16 @@
       "hash": "sha256:b5e3757fa6dfb80804d71b876862226e8e698cb230cc8f6a0ebc43b93a9ddb52"
     },
     ".claude/agents/implementer.md": {
-      "hash": "sha256:9794c376155521f9a7947f1d0303011ea8358a233d524d4f7fafb574046921de"
+      "hash": "sha256:ae8d09e8acb9b32d6c45bfeeea690d8fb5a7e4022b058e127159305ebf49636c"
     },
     ".claude/agents/planner.md": {
       "hash": "sha256:5dc81a2e2d108e3198207341df2532cfb332780b8e518bc14fcfe2383d26279d"
     },
     ".claude/agents/reviewer.md": {
-      "hash": "sha256:1ec388588d7bc775eceed051193389f464c0cf2dd4371b60d1cb8e81a7903902"
+      "hash": "sha256:e21e399113fd76297ff802805b3c3ae198f61bffe62b41fd6da0ca93d0729615"
     },
     ".claude/agents/tester.md": {
-      "hash": "sha256:0258e824e1ba1f14911cd222a51bfc0f008dc12697db1549b14fbf2bf6470c8b"
+      "hash": "sha256:078bd5dc87b9ece4f705f7f4116d05f41dbc72c3bf1c357fe1c55b59bc7cab56"
     },
     ".githooks/pre-commit": {
       "hash": "sha256:29c07f01ce4716ad83628b52d69441ee3340662279c52ceabe2626ca2d368d1a",
@@ -172,6 +172,23 @@
               {
                 "type": "command",
                 "command": "sh -c 'd=$PWD; while [ ! -f \"$d/.go-getter/bin/go-getter\" ] && [ \"$d\" != / ]; do d=$(dirname \"$d\"); done; [ -f \"$d/.go-getter/bin/go-getter\" ] || { echo \"go-getter: runner not found; enforcement is OFF, run go-getter apply\" >&2; exit 0; }; exec sh \"$d/.go-getter/bin/go-getter\" hook stop --host claude-code --project \"$d\"'"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "items",
+        "path": [
+          "hooks",
+          "SubagentStop"
+        ],
+        "items": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh -c 'd=$PWD; while [ ! -f \"$d/.go-getter/bin/go-getter\" ] && [ \"$d\" != / ]; do d=$(dirname \"$d\"); done; [ -f \"$d/.go-getter/bin/go-getter\" ] || { echo \"go-getter: runner not found; enforcement is OFF, run go-getter apply\" >&2; exit 0; }; exec sh \"$d/.go-getter/bin/go-getter\" hook subagent-stop --host claude-code --project \"$d\"'"
               }
             ]
           }

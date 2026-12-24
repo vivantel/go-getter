@@ -1,6 +1,6 @@
 // go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot> [--expect <branch|->] [--force] [--backup] | status [--json]
 import { fileURLToPath } from 'node:url';
-import { acquire, poolStatus, release } from '../pool/slots.mjs';
+import { acquire, claimsNote, poolStatus, release } from '../pool/slots.mjs';
 import { reap, reapInBackground } from '../pool/reap.mjs';
 import { endSession, name, slotOf } from '../pool/session.mjs';
 import { readLease } from '../pool/lease.mjs';
@@ -25,7 +25,7 @@ export default function poolCommand({ args }) {
       const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
       const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup'), expect: flag('--expect') });
-      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}`);
+      console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}${claimsNote(done.claims)}`);
       return 0;
     }
     if (sub === 'session') {
@@ -43,7 +43,7 @@ export default function poolCommand({ args }) {
     if (sub === 'end-session') {
       if (!rest[0] || rest[0].startsWith('--')) throw Object.assign(new Error(USAGE), { usage: true });
       const got = endSession(process.cwd(), rest[0], { backup: rest.includes('--backup') });
-      console.log(json ? JSON.stringify(got, null, 2) : `${got.action}${got.slot ? ` ${got.slot}` : ''}: ${got.reason ?? `work saved in ${got.backup}`}`);
+      console.log(json ? JSON.stringify(got, null, 2) : `${got.action}${got.slot ? ` ${got.slot}` : ''}: ${got.reason ?? `work saved in ${got.backup}`}${claimsNote(got.slots.flatMap((s) => s.claims ?? []))}`);
       return 0;
     }
     if (sub === 'adopt' || sub === 'remove') {
@@ -70,7 +70,7 @@ export default function poolCommand({ args }) {
       const results = reap(process.cwd(), { dryRun: rest.includes('--dry-run'), log: (m) => console.error(`pool: ${m}`) });
       if (json) console.log(JSON.stringify(results, null, 2));
       else {
-        for (const r of results) console.log(`${r.action}\t${r.slot}\t${r.keep ? `${r.keep}: ` : ''}${r.reason}${r.backup ? `; saved ${r.saved.files} files, ${r.saved.commits} commits in ${r.backup}` : ''}`);
+        for (const r of results) console.log(`${r.action}\t${r.slot}\t${r.keep ? `${r.keep}: ` : ''}${r.reason}${r.backup ? `; saved ${r.saved.files} files, ${r.saved.commits} commits in ${r.backup}` : ''}${claimsNote(r.claims)}`);
         if (!results.length) console.log('no claimed slots');
       }
       return 0;

@@ -15,7 +15,7 @@ import { approvalStatus } from '../src/plan-approval.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cli = path.join(root, 'compiler/bin/go-getter.mjs');
 const GATE = 'builtin:gate-command classes=irreversible,outward free=\\"\\" grantable=\\"git-push, pr-create, pr-merge, pr-close, comment-post\\"';
-const step = (id, extra = '') => `### ${id} Step ${id} — [ ]\nClass: implement · Effort: low · Needs: none · Check: \`true\`\n${extra}Do: x${id}.\nDone-when: x${id}.\n`;
+const step = (id, extra = '') => `### ${id} Step ${id} — [ ]\nClass: implement · Effort: low · Needs: none · Check: \`true\`\nScope: src/\n${extra}Do: x${id}.\nDone-when: x${id}.\n`;
 const PLAN = `# P — plan\n\n**Status legend**: x\n**Default**: squash merges\n\n${step('1', 'Grants: comment-post\n')}\n${step('2')}\n${step('3', 'Human: sign off the design\n')}`;
 
 function setup() {

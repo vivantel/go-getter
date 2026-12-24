@@ -1,10 +1,11 @@
 // Delegation-time router (decision 0020, layer 2): a pre-tool hook on the host's delegation tool picks the cheapest eligible
 // model by expected total step cost and rewrites the delegated model. Hosts without a rewrite lever get no router (advisory).
-import { statSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { readRoster } from '../agents.mjs';
 import { packageCapabilities } from '../governance.mjs';
 import { chooseRoute, routingInputs, DEFAULT_HANDOFF_TOKENS } from './policy.mjs';
 import { FIELDS } from '../telemetry/schema.mjs';
+import { PARSERS } from '../spend/transcript.mjs';
 
 const TTL_MS = { '5m': 5 * 60 * 1000, '1h': 60 * 60 * 1000 };
 const CHARS_PER_TOKEN = 4;
@@ -19,6 +20,56 @@ export function sessionEstimate(payload, ttl, now) {
   } catch {
     return null;
   }
+}
+
+// The size of the session's context at its last request, in tokens: { tokens, source } or null when nothing is readable.
+// `usage`: the host's own count on the last main-chain reply of the transcript (uncached input plus cache read plus cache write: one
+// request's whole prefix, never a sum over replies). It is preferred because a transcript file keeps what compaction dropped, so its
+// size overstates the prefix. `estimate`: `sessionEstimate`, for a transcript that carries no usage.
+const TAIL_CHUNK = 1 << 20;
+const TAIL_MAX = 16 * TAIL_CHUNK; // the last reply is near the end; an older one says nothing about the context now
+function lastUsageTokens(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const size = statSync(file).size;
+    const parsers = Object.values(PARSERS);
+    let rest = Buffer.alloc(0); // the start of the line that the chunk read before this one cut
+    for (let end = size; end > 0 && size - end < TAIL_MAX; ) {
+      const start = Math.max(0, end - TAIL_CHUNK);
+      const chunk = Buffer.alloc(end - start);
+      readSync(fd, chunk, 0, chunk.length, start);
+      const buf = Buffer.concat([chunk, rest]);
+      const first = start === 0 ? 0 : buf.indexOf(10) + 1; // bytes before the first newline belong to a line that begins earlier
+      if (start > 0 && first === 0) { rest = buf; end = start; continue; }
+      const lines = buf.subarray(first).toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].trim()) continue;
+        let entry;
+        try { entry = JSON.parse(lines[i]); } catch { continue; }
+        if (!entry || entry.isSidechain === true) continue; // a side chain is a subagent's context, not this session's
+        for (const parse of parsers) {
+          const u = parse(entry)?.usage;
+          const tokens = u ? u.input + u.cacheRead + u.cacheWrite5m + u.cacheWrite1h : 0;
+          if (tokens > 0) return tokens; // a reply with no input counted (a synthetic one) measures nothing
+        }
+      }
+      rest = buf.subarray(0, first);
+      end = start;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+export function contextSize(transcriptPath, { now = Date.now() } = {}) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return null;
+  const tokens = lastUsageTokens(transcriptPath);
+  if (tokens) return { tokens, source: 'usage' };
+  const estimate = sessionEstimate({ transcript_path: transcriptPath }, '5m', now);
+  return estimate && estimate.sessionTokens > 0 ? { tokens: estimate.sessionTokens, source: 'estimate' } : null;
 }
 
 // The value the host's delegation tool accepts for a model id: the id itself, or the alias of the first manifest
