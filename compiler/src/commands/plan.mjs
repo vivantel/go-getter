@@ -1,4 +1,5 @@
 // go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] |
+// finish-step <id> [plan] [--repo-dir <path>] [--no-push] |
 // issue create|comment|close <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned]:
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
 import path from 'node:path';
@@ -23,7 +24,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -169,6 +170,44 @@ async function planState(rest, { quiet = false } = {}) {
   }
 }
 
+// `plan finish-step <id> [plan] [--repo-dir <path>] [--no-push]`: the Check in the checkout of the step's `Repo`, then the marker, a
+// `Progress` line, the State section, the commit and the push of the plan, in one call and one line (runs/finish.mjs).
+async function planFinishStep(rest) {
+  const o = { push: true };
+  const positional = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--no-push') o.push = false;
+    else if (rest[i] === '--repo-dir') o.repoDir = rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : null;
+    else if (rest[i].startsWith('--')) o.bad = true;
+    else positional.push(rest[i]);
+  }
+  if (o.bad || o.repoDir === null || positional.length < 1 || positional.length > 2) {
+    console.error(USAGE);
+    return 2;
+  }
+  const cwd = process.cwd();
+  const [id, plan] = positional;
+  try {
+    const { doneGate } = await import('../work/accept.mjs'); // loaded here: accept.mjs imports plan.mjs
+    const { finishStep } = await import('../runs/finish.mjs');
+    const r = await finishStep({
+      project: repoRoot(cwd), file: resolvePlan(cwd, plan), id, repoDir: o.repoDir, cwd, push: o.push, gate: doneGate,
+      writeState: async (file) => {
+        if ((await planState([path.relative(cwd, file)], { quiet: true })) === 1) throw new Error('the marker and the Progress line are written but the State section is not (see above); nothing is committed');
+      },
+    });
+    if (!r.ok) {
+      console.error(`${id}: check failed (${r.check}); marker unchanged\n${r.output}`);
+      return 1;
+    }
+    console.log(r.already ? `${id}: already done` : r.line);
+    return 0;
+  } catch (e) {
+    console.error(`plan finish-step ${id}: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
+}
+
 const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (plan status and plan next --json only read)`;
 
 // `plan run [plan] [--through N] [--hours H] [--grant <id>]... [--json]` (plan step S5): the one verb that acts. With a run record it applies the
@@ -289,6 +328,7 @@ export default async function planCommand({ args, shared, io }) {
   if (sub === 'run') return planRun(rest);
   if (sub === 'queue') return planQueue(rest);
   if (sub === 'state') return planState(rest);
+  if (sub === 'finish-step') return planFinishStep(rest);
   if (sub === 'issue') {
     const o = parseIssueArgs(rest);
     if (!o) {
