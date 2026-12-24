@@ -8,7 +8,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { cleanGitEnv } from '../src/git-env.mjs';
-import { matchesAny } from '../src/glob.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -294,38 +293,141 @@ test('refusals name the fix: an unknown step, another repository with no --repo-
   }
 });
 
-// Property: over several diffs, every rule that declares a path matching a changed path (by the gitignore-style matcher the checks
-// themselves use, an oracle independent of the packet's own matcher) is in the matched section, and every rule that declares neither a
-// path nor a tag is listed. No matching rule is ever missing from rules.md.
+// Property: over several diffs, the rules that declare a path are matched exactly as this hand-written table says (the oracle is the
+// table, not a matcher of the source), and every rule that declares neither a path nor a tag is listed. The paths include non-ASCII
+// names, quotes, spaces and a tab, which git quotes unless asked not to. No matching rule is ever missing from rules.md.
+const DENY = 'docs/guardrails/deny-secrets.md';
+const CAP = 'docs/guardrails/agents-cap.md';
+const PAY = 'docs/decisions/0002-payments.md';
+const EXPECTED = [
+  [['src/a.mjs'], []],
+  [['AGENTS.md'], [CAP]],
+  [['secrets/deep/down/key.txt'], [DENY]],
+  [['certs/nested/server.pem'], [DENY]],
+  [['server.pem', 'src/pay/charge.mjs'], [DENY, PAY]],
+  [['src/pay/deep/refund.mjs', 'AGENTS.md', 'secrets/x'], [DENY, CAP, PAY]],
+  [['docs/notes.md'], []],
+  [['src/payments.mjs', 'AGENTS.md.bak', 'secretsfile'], []],
+  [['secrets/ключ.txt'], [DENY]],
+  [['certs/sertifikát "prod".pem'], [DENY]],
+  [['src/pay/plať\tnow.mjs'], [PAY]],
+  [['src/a b.mjs', 'docs/заметки "x".md'], []],
+];
 test('for several diffs no matching rule is ever missing from rules.md', () => {
   const w = world();
   try {
-    const diffs = [
-      ['src/a.mjs'],
-      ['AGENTS.md'],
-      ['secrets/deep/down/key.txt'],
-      ['certs/nested/server.pem'],
-      ['server.pem', 'src/pay/charge.mjs'],
-      ['src/pay/deep/refund.mjs', 'AGENTS.md', 'secrets/x'],
-      ['docs/notes.md'],
-      ['src/payments.mjs', 'AGENTS.md.bak', 'secretsfile'],
-    ];
-    const active = RULES.filter((r) => r.status !== 'superseded');
-    diffs.forEach((changed, i) => {
+    const withPaths = RULES.filter((r) => r.paths).map((r) => r.file);
+    assert.deepEqual(withPaths.sort(), [DENY, CAP, PAY].sort(), 'the table covers every rule that declares a path');
+    EXPECTED.forEach(([changed, expected], i) => {
       w.branch(`feat/prop-${i}`);
       for (const file of changed) w.write(file, `change ${i}\n`);
       w.commit(`feat: diff ${i}`);
       ok(w.cli('1', '--base', 'main', '--out', `out/prop-${i}`));
       const { matched, unscoped } = sections(w.read(`out/prop-${i}`, 'rules.md'));
-      for (const r of active) {
-        const hit = r.paths && changed.some((c) => matchesAny(c, r.paths));
-        if (hit) assert.ok(matched.includes(r.file), `diff ${i} (${changed.join(', ')}): ${r.file} matches and is listed`);
-        if (!r.paths && !r.tags) assert.ok(unscoped.includes(r.file), `diff ${i}: ${r.file} declares nothing and is listed`);
-        if (r.paths && !hit) assert.ok(![...matched, ...unscoped].includes(r.file), `diff ${i} (${changed.join(', ')}): ${r.file} does not match and is left out`);
-      }
       const packet = JSON.parse(w.read(`out/prop-${i}`, 'packet.json'));
+      assert.deepEqual(packet.changed, [...changed].sort(), `diff ${i}: the changed paths are read as they are named`);
+      for (const file of withPaths) {
+        if (expected.includes(file)) assert.ok(matched.includes(file), `diff ${i} (${changed.join(', ')}): ${file} matches and is listed`);
+        else assert.ok(![...matched, ...unscoped].includes(file), `diff ${i} (${changed.join(', ')}): ${file} does not match and is left out`);
+      }
+      for (const r of RULES) if (!r.paths && !r.tags && r.status !== 'superseded') assert.ok(unscoped.includes(r.file), `diff ${i}: ${r.file} declares nothing and is listed`);
       assert.equal(packet.rules.matched.length + packet.rules.unscoped.length + packet.rules.leftOut + packet.rules.inactive, RULES.length, 'every rule is accounted for');
     });
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('a rule checked by gitignore-includes governs .gitignore: a change to it lists the rule', () => {
+  const w = world();
+  try {
+    const file = 'docs/guardrails/no-secrets.md';
+    w.write(file, rule('no-secrets', { run: 'builtin:gitignore-includes patterns=.env,*.key' }));
+    w.commit('docs: rule');
+    w.branch('feat/ignore');
+    w.write('.gitignore', '.go-getter/state/\nout/\n.envrc\n');
+    w.commit('chore: ignore');
+    ok(w.cli('1', '--base', 'main', '--out', 'out/i'));
+    assert.ok(sections(w.read('out/i', 'rules.md')).matched.includes(file), w.read('out/i', 'rules.md'));
+    w.branch('feat/not-ignore');
+    w.write('src/a.mjs', 'export const a = 2;\n');
+    w.commit('feat: a');
+    ok(w.cli('1', '--base', 'main', '--out', 'out/n'));
+    const s = sections(w.read('out/n', 'rules.md'));
+    assert.ok(![...s.matched, ...s.unscoped].includes(file), 'a change elsewhere leaves it out');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('--repo-dir naming a subdirectory reads the rules of the whole checkout', () => {
+  const w = world();
+  try {
+    w.branch('feat/sub');
+    w.write('AGENTS.md', 'x\n');
+    w.commit('docs: agents');
+    ok(w.cli('1', '--base', 'main', '--repo-dir', 'src', '--out', 'out/sub'));
+    const s = sections(w.read('out/sub', 'rules.md'));
+    assert.ok(s.matched.includes(CAP), 'the rule of the changed path is matched');
+    assert.ok(s.unscoped.includes('docs/guardrails/bare.md'), 'the unscoped rules are listed');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('generated paths are left out of the depth and of diff.patch, and packet.json says so', () => {
+  const w = world();
+  try {
+    // Outside a go-getter source checkout (no plugins/go-getter beside src/), a path named skills/ is source.
+    w.branch('feat/plain');
+    w.write('skills/y.md', lines(200));
+    w.commit('feat: y');
+    const plain = JSON.parse(ok(w.cli('1', '--base', 'main', '--out', 'out/p', '--json')).stdout);
+    assert.deepEqual([plain.lines.changed, plain.depth, plain.generated.paths], [200, 'standard', []]);
+    sh(w.a, 'switch', '-q', 'main');
+    w.write('plugins/go-getter/skills/x/SKILL.md', 'x\n');
+    w.write('skills/x/SKILL.md', 'x\n');
+    w.write('.go-getter/manifest.json', JSON.stringify({ schema: 1, files: { '.claude/hooks/run.sh': { hash: 'h' } }, shared: { 'AGENTS.md': [{ kind: 'block' }] } }));
+    w.commit('build: seed the generated copy');
+    w.branch('feat/gen');
+    w.write('src/a.mjs', lines(100));
+    w.write('AGENTS.md', lines(10));
+    w.write('plugins/go-getter/skills/x/SKILL.md', lines(600));
+    w.write('skills/x/SKILL.md', lines(600));
+    w.write('.claude/hooks/run.sh', lines(50));
+    w.commit('feat: source and its generated copy');
+    const r = ok(w.cli('1', '--base', 'main', '--out', 'out/g', '--json'));
+    const packet = JSON.parse(r.stdout);
+    assert.deepEqual(packet.lines, { added: 110, removed: 1, changed: 111 }, 'only the source lines are counted; a file apply owns in part (AGENTS.md) is source');
+    assert.equal(packet.depth, 'light');
+    assert.deepEqual(packet.generated.paths, ['.claude/hooks/run.sh', 'plugins/go-getter/skills/x/SKILL.md', 'skills/x/SKILL.md']);
+    assert.deepEqual(packet.generated.lines, { added: 1250, removed: 2, changed: 1252 });
+    assert.equal(packet.generated.inDiff, false);
+    assert.ok(packet.changed.includes('skills/x/SKILL.md'), 'the rules are still selected from every changed path');
+    const patch = w.read('out/g', 'diff.patch');
+    assert.match(patch, /b\/src\/a\.mjs/);
+    assert.doesNotMatch(patch, /SKILL\.md|run\.sh/);
+    assert.match(w.read('out/g', 'spec.md'), /3 generated paths \(1252 changed lines\) are left out of diff\.patch and of the depth/);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('an empty diff is written with a warning, and the spec names the step\'s Check', () => {
+  const w = world();
+  try {
+    w.branch('feat/empty');
+    const r = ok(w.cli('1', '--base', 'main', '--out', 'out/e'));
+    assert.match(r.stdout, /warning: the diff is empty/);
+    const packet = JSON.parse(w.read('out/e', 'packet.json'));
+    assert.equal(packet.warnings.length, 1);
+    assert.match(w.read('out/e', 'spec.md'), /Warning: the diff is empty/);
+    assert.match(w.read('out/e', 'spec.md'), /^Check: true$/m);
+    w.write('src/a.mjs', 'export const a = 3;\n');
+    w.commit('feat: a');
+    const full = ok(w.cli('1', '--base', 'main', '--out', 'out/e'));
+    assert.doesNotMatch(full.stdout, /warning/);
+    assert.deepEqual(JSON.parse(w.read('out/e', 'packet.json')).warnings, []);
   } finally {
     w.cleanup();
   }
