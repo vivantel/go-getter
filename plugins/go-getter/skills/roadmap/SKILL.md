@@ -134,7 +134,7 @@ The interview settles how to split the outcome. For every question a step would 
 
 - Its class is `default`, and the run proceeds on it. A reversible choice is never a stop.
 - Use `blocking` only for what cannot proceed without an answer: a missing secret, an owner-only merge, a device in the owner's hands.
-- Write one "Owner queue" block, long-lead items first: each item with its class, the step it belongs to, the recommendation, and, for a `blocking` item, the steps that wait for it. An action with its own `Owner: human` step needs no queued item: the run stops at the step. Ask any other `blocking` item before the run starts: any open one stops the whole run, and `plan queue add` files an item that has both a recommendation and a `--proceeds` line as `default`, so queue a `blocking` item without `--proceeds`. An action only the owner can do is also its own step with `Owner: human`.
+- Write one "Owner queue" block, long-lead items first: each item with its class, the step it belongs to, the recommendation, and, for a `blocking` item, the steps that wait for it. An action with its own `Owner: human` step needs no queued item: the run stops at the step. Ask any other `blocking` item before the run starts: any open one stops the whole run, and `plan queue add` files an item that has both a recommendation and a `--proceeds` line as `default`, so queue a `blocking` item without `--proceeds`. An action only the owner can do is also its own step with `Owner: human` (except the merge under `per-run`, see Plan the reviews: list it in the Owner queue block and do not queue it with the CLI).
 
 ### Plan the reviews
 
