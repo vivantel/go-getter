@@ -1,5 +1,6 @@
 // go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] |
 // finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] |
+// review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] |
 // issue create|comment|close <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned]:
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
 import path from 'node:path';
@@ -24,7 +25,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -242,6 +243,38 @@ async function planBriefWave(sub, rest) {
   }
 }
 
+// `plan review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json]`:
+// the files a reviewer reads (the spec of the step(s), the diff, the guardrails and decisions that can apply), in one directory, and one
+// line naming it, the review depth and the counts (runs/review-packet.mjs).
+async function planReviewPacket(rest) {
+  const o = { json: false };
+  const positional = [];
+  const VALUED = { '--base': 'base', '--since': 'since', '--findings': 'findings', '--repo-dir': 'repoDir', '--out': 'out' };
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--json') o.json = true;
+    else if (rest[i] in VALUED) o[VALUED[rest[i]]] = rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : null;
+    else if (rest[i].startsWith('--')) return usage();
+    else positional.push(rest[i]);
+  }
+  const ids = (positional[0] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!ids.length || positional.length > 2 || Object.values(VALUED).some((k) => o[k] === null)) return usage();
+  try {
+    const { reviewPacket } = await import('../runs/review-packet.mjs');
+    const file = realpathSync(resolvePlan(process.cwd(), positional[1]));
+    const project = repoRoot(path.dirname(file));
+    const r = reviewPacket({ project, file, ids: [...new Set(ids)], base: o.base, since: o.since, findings: o.findings, repoDir: o.repoDir, out: o.out, cwd: process.cwd() });
+    console.log(o.json ? JSON.stringify(r.packet, null, 2) : r.line);
+    return 0;
+  } catch (e) {
+    console.error(`plan review-packet: ${e.message.split('\n')[0]}`);
+    return 1;
+  }
+  function usage() {
+    console.error(USAGE);
+    return 2;
+  }
+}
+
 const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (plan status and plan next --json only read)`;
 
 // `plan run [plan] [--through N] [--hours H] [--grant <id>]... [--json]` (plan step S5): the one verb that acts. With a run record it applies the
@@ -364,6 +397,7 @@ export default async function planCommand({ args, shared, io }) {
   if (sub === 'state') return planState(rest);
   if (sub === 'finish-step') return planFinishStep(rest);
   if (sub === 'brief' || sub === 'wave') return planBriefWave(sub, rest);
+  if (sub === 'review-packet') return planReviewPacket(rest);
   if (sub === 'issue') {
     const o = parseIssueArgs(rest);
     if (!o) {
