@@ -23,7 +23,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -266,7 +266,18 @@ async function autonomy(sub, rest) {
   // Plain `plan next` acts as a run (decision amendment 2026-12-04); only `plan next --json` still reads.
   if (sub === 'next' && !rest.includes('--json')) return planRun(rest, 'next');
   if (sub === 'attempt') return forward(['attempt', ...rest]);
-  if (sub === 'stop' && !rest.length) return forward(['end']);
+  // `plan stop [plan]`: a named plan must be the one the run is on, so a call meant for one run never ends another.
+  if (sub === 'stop' && rest.length <= 1 && !rest[0]?.startsWith('--')) {
+    if (rest.length) {
+      const project = repoRoot(process.cwd());
+      const run = activeRun(project) ?? (lastRun(project)?.endReason === 'timeout' ? lastRun(project) : null);
+      if (run && path.resolve(process.cwd(), rest[0]) !== path.resolve(project, run.plan)) {
+        console.error(`plan stop: the ${run.endedAt ? 'run that timed out' : 'active run'} is on ${run.plan}, not ${rest[0]}; nothing is ended. End that run with: go-getter plan stop ${run.plan}`);
+        return 1;
+      }
+    }
+    return forward(['end']);
+  }
   return undefined;
 }
 

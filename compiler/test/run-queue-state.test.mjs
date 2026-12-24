@@ -148,3 +148,16 @@ test('with several blocking items open the stop names them all and `queue list` 
     assert.equal(s.cli('plan', 'queue', 'list', 'docs/plans/p.md').status, 0);
   } finally { s.cleanup(); }
 });
+
+test('plan state puts the block under a State heading the plan already has, without a second heading', () => {
+  const s = setup();
+  try {
+    writeFileSync(s.plan, `${PLAN}\n## State\n\nOpen gaps: the gain is not measured.\n\n## Later\n\nKept.\n`);
+    assert.equal(s.cli('plan', 'state', 'docs/plans/p.md').status, 0);
+    const text = readFileSync(s.plan, 'utf8');
+    assert.equal(text.match(/^## State$/gm).length, 1, 'one State heading');
+    assert.match(text, /^## State\n\n<!-- go-getter:state:begin -->\n[\s\S]*<!-- go-getter:state:end -->\n\nOpen gaps: the gain is not measured\.\n\n## Later\n\nKept\.\n$/m, 'the block is under the heading and the agent\'s lines follow it');
+    assert.equal(text.split('Open gaps:').length, 2, 'no placeholder lines are added to a section that exists');
+    assert.equal(s.cli('plan', 'state', 'docs/plans/p.md', '--check').status, 0);
+  } finally { s.cleanup(); }
+});

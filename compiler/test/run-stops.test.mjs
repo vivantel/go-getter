@@ -175,3 +175,30 @@ test('a plan-class step stops the run by default, and a later plan-class step is
     assert.deepEqual(nextInRun(t.dir).steps.map((x) => x.id), ['1']);
   } finally { t.cleanup(); }
 });
+
+test('plan stop names the run it ends, and given a plan that is not the active run\'s it refuses and names that run', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+    s.start();
+    const refused = s.cli('plan', 'stop', 'docs/plans/other.md');
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /plan stop: the active run is on docs\/plans\/p\.md, not docs\/plans\/other\.md/);
+    assert.ok(activeRun(s.dir), 'the run of the other plan is still active');
+    const named = s.cli('plan', 'stop', 'docs/plans/p.md');
+    assert.equal(named.status, 0, named.stderr);
+    assert.match(named.stdout, /run ended: plan docs\/plans\/p\.md/);
+    assert.equal(activeRun(s.dir), null);
+    s.start();
+    const bare = s.cli('plan', 'stop');
+    assert.equal(bare.status, 0, bare.stderr);
+    assert.match(bare.stdout, /run ended: plan docs\/plans\/p\.md/);
+    assert.equal(activeRun(s.dir), null);
+    const none = s.cli('plan', 'stop', 'docs/plans/p.md');
+    assert.equal(none.status, 1);
+    assert.match(none.stdout, /no run is active/);
+    const two = s.cli('plan', 'stop', 'docs/plans/p.md', 'docs/plans/other.md');
+    assert.equal(two.status, 2);
+    assert.match(two.stderr, /\| stop \[plan\]/, 'the usage shows the plan argument');
+  } finally { s.cleanup(); }
+});

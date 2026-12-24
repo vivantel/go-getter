@@ -44,10 +44,16 @@ export function renderState({ plan, steps, run }) {
   return lines.join('\n');
 }
 
-// The plan text with the generated block replaced, or the section added at the end the first time. The agent's lines are kept as they are.
+// The plan text with the generated block replaced; the first time, the block goes under the `## State` heading the plan already has, or
+// the section is added at the end. The agent's lines are kept as they are.
 export function applyState(text, block) {
   const a = text.indexOf(BEGIN);
   const b = text.indexOf(END);
   if (a >= 0 && b > a) return text.slice(0, a) + block + text.slice(b + END.length);
+  const heading = /^## State[ \t]*$/m.exec(text);
+  if (heading) {
+    const rest = text.slice(heading.index + heading[0].length).replace(/^\s*\n/, '');
+    return `${text.slice(0, heading.index)}## State\n\n${block}\n${rest ? `\n${rest}` : ''}`;
+  }
   return `${text.replace(/\s*$/, '')}\n\n## State\n\n${block}\n\nOpen gaps: (the agent writes them here)\nNext: (the agent writes the next step here)\n`;
 }
