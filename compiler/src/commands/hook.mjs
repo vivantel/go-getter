@@ -6,6 +6,8 @@
 // go-getter hook post-tool --host <id>: redacts secrets and masks PII in the tool result where the host can replace it.
 // go-getter hook user-prompt --host <id>: saves a release the user asked for in the chat (decision 0187); prints and blocks nothing.
 // go-getter hook session-end --host <id>: deletes the session's pseudonym map (best effort; a 24-hour sweep backs it up).
+// go-getter hook subagent-stop --host <id>: inside a run, checks the subagent's handoff; a bad one is sent back once (handoff.mjs).
+// go-getter hook handoff-check [--agent <id>] [--reviewer|--worker]: the parent's side; checks the text on stdin, or prints the saved verdict.
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { evaluatePreTool, isReadOnlyTool, evaluateUserPrompt, respond, sessionNudges, hookRecord, evaluatePostTool, respondPostTool, evaluateSessionEnd } from '../hook.mjs';
@@ -16,6 +18,7 @@ import { wrapWatch } from '../watch.mjs';
 import { recordHookError } from '../telemetry/block-outcome.mjs';
 import { recordHostSpend } from '../spend/index.mjs';
 import { poolSessionStart, poolSessionEnd } from '../pool/hooks.mjs';
+import { evaluateSubagentStop, respondSubagentStop, parentCheck, savedVerdict } from '../handoff.mjs';
 
 // Without --project: the nearest ancestor of `from` that holds the project's go-getter state, else `from` itself.
 function projectRootFrom(from) {
@@ -49,8 +52,12 @@ export default async function hookCommand({ root, args }) {
   let host;
   let project = process.cwd();
   let explicitProject = false;
+  let agent;
+  let kind;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--host') host = rest[++i];
+    else if (rest[i] === '--agent') agent = rest[++i];
+    else if (rest[i] === '--reviewer' || rest[i] === '--worker') kind = rest[i].slice(2);
     else if (rest[i] === '--project') {
       project = path.resolve(rest[++i]);
       explicitProject = true;
@@ -75,8 +82,25 @@ export default async function hookCommand({ root, args }) {
     }
     return 0;
   }
-  if (!['pre-tool', 'post-tool', 'stop', 'session-end', 'user-prompt'].includes(event) || !host) {
-    console.error('usage: go-getter hook <pre-tool|post-tool|stop|session-start|session-end|user-prompt> --host <id>');
+  if (event === 'handoff-check') {
+    // Run by the parent, not by a host: prints the verdict line (it ends with the saved path) and exits 1 on a bad handoff.
+    const dir = explicitProject ? project : projectRootFrom(project);
+    let text = '';
+    try {
+      if (!process.stdin.isTTY) text = readFileSync(0, 'utf8');
+    } catch {
+      // no stdin: the saved verdict is the answer
+    }
+    const line = text.trim() ? parentCheck(dir, text, { agent, kind }).line : agent ? savedVerdict(dir, agent) : null;
+    if (!line) {
+      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text on stdin to check it` : 'usage: go-getter hook handoff-check [--agent <id>] [--reviewer|--worker] < handoff text');
+      return 1;
+    }
+    process.stdout.write(`${line}\n`);
+    return line.startsWith('handoff: ok') ? 0 : 1;
+  }
+  if (!['pre-tool', 'post-tool', 'stop', 'subagent-stop', 'session-end', 'user-prompt'].includes(event) || !host) {
+    console.error('usage: go-getter hook <pre-tool|post-tool|stop|subagent-stop|session-start|session-end|user-prompt> --host <id>');
     return 0; // never block on a misconfigured hook
   }
   let payload = {};
@@ -125,6 +149,17 @@ export default async function hookCommand({ root, args }) {
     recordHostSpend(dir, host, payload);
     const out = respondPostTool(host, result);
     if (out.stdout) process.stdout.write(out.stdout);
+    return out.code;
+  }
+  if (event === 'subagent-stop') {
+    let out;
+    try {
+      out = respondSubagentStop(host, evaluateSubagentStop(dir, payload, { host }));
+    } catch {
+      recordHookError(dir, { hook: 'subagent-stop', trigger: 'exception', host });
+      return 0; // a broken check must never trap a subagent
+    }
+    if (out.stderr) process.stderr.write(`${out.stderr}\n`);
     return out.code;
   }
   if (event === 'stop') {
