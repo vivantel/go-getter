@@ -4,7 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
-import { clockNow, identity } from '../work/ops.mjs';
+import { claimSettings, clockNow, identity } from '../work/ops.mjs';
+import { readRecord, updateRecord } from '../work/ledger.mjs';
+import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
 import { backupDir, dropLease, ensurePoolRoot, readLease, writeLease } from './lease.mjs';
@@ -86,10 +88,31 @@ export function backup(main, slot, dir, baseSha, { dirty, unpushed }) {
   return out;
 }
 
+// The work claims recorded from a slot's worktree, as the slot is freed: [{ unit, expires, released }]. One whose lease has lapsed (the
+// heartbeat's test: past `expires` plus the clock margin) is dropped from the local record, so it cannot gate the slot's next user; the
+// ledger already reads it as expired, so nothing is pushed. A live claim is the worker's to release (`go-getter work release`): it is kept.
+export function releaseClaims(main, dir, { now = clockNow() } = {}) {
+  const from = (c) => c.worktree === dir;
+  if (!Object.values(readRecord(main).claims ?? {}).some(from)) return [];
+  const { skewMs } = claimSettings(main);
+  const out = [];
+  updateRecord(main, (r) => {
+    for (const [unit, c] of Object.entries(r.claims)) {
+      if (!from(c)) continue;
+      const released = claimExpired(c, { now, skewMs });
+      out.push({ unit, expires: c.expires ?? null, released });
+      if (released) delete r.claims[unit];
+    }
+  });
+  return out;
+}
+
 // Frees a slot whose work is saved or finished: detaches it at the base and drops the lease. The branch is the user's: it is deleted only
 // when the caller has proved it merged (`merged`, by `reap`), never by `release` or a session end. No lock here: callers hold it.
+// Returns the work claims made from the slot (see `releaseClaims`).
 export function free(main, slot, lease, baseSha, { merged = false } = {}) {
   const dir = slotDir(main, slot);
+  const claims = releaseClaims(main, dir);
   if (existsSync(dir)) {
     run(dir, 'reset', '-q', '--hard');
     run(dir, 'clean', '-qfd');
@@ -97,6 +120,7 @@ export function free(main, slot, lease, baseSha, { merged = false } = {}) {
   }
   if (merged && lease.branch) tryRun(main, 'branch', '-D', lease.branch);
   dropLease(main, slot);
+  return claims;
 }
 
 // Frees a claimed slot: refuses unsaved or unique work unless forced; `backup` archives it first (and implies force).
@@ -121,15 +145,15 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
       const lost = found.dirty.length + found.unpushed.length > 0;
       if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits; commit and push it, or use --backup or --force`);
       const saved = lost && doBackup ? backup(main, slot, dir, baseSha, found) : null;
-      free(main, slot, {}, baseSha);
-      return { slot, path: dir, branch: head, backup: saved, lostLease: true };
+      const claims = free(main, slot, {}, baseSha);
+      return { slot, path: dir, branch: head, backup: saved, lostLease: true, claims };
     }
     const found = existsSync(dir) ? unsaved(dir, lease.base ?? baseSha) : { dirty: [], unpushed: [] };
     const lost = found.dirty.length + found.unpushed.length > 0;
     let saved = null;
     if (lost && !force && !doBackup) throw new Error(`${slot} holds work that exists nowhere else (${found.dirty.length} changed files, ${found.unpushed.length} unpushed commits); commit and push it, or use --backup or --force`);
     if (lost && doBackup) saved = backup(main, slot, dir, lease.base ?? baseSha, found);
-    free(main, slot, lease, baseSha);
-    return { slot, path: dir, branch: lease.branch ?? null, backup: saved };
+    const claims = free(main, slot, lease, baseSha);
+    return { slot, path: dir, branch: lease.branch ?? null, backup: saved, claims };
   });
 }
