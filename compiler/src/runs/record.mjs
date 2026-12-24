@@ -180,9 +180,12 @@ export function grantShape(project, shape, { env = process.env, now = () => new 
 
 // One tool call of the parent session, counted in the run record (plan step S11): the record, not the session, holds the count, so a
 // resumed or compacted session adds to the same number. Returns the new count, or null when no run is active.
-export function noteCall(project, { env = process.env, now = () => new Date() } = {}) {
+// `transcript` is the path of that session's transcript as the hook's payload gives it: the context stop measures the session's size
+// from it (`contextSize`). The latest call wins, so a fresh session replaces the path of the one before.
+export function noteCall(project, { env = process.env, now = () => new Date(), transcript } = {}) {
   return updateActive(project, (run) => {
     const counters = (run.counters ??= { attempts: {}, denials: {} });
+    if (typeof transcript === 'string' && transcript) run.transcript = transcript;
     return (counters.calls = (counters.calls ?? 0) + 1);
   }, { env, now });
 }
@@ -203,12 +206,18 @@ export function useHostAnswer(project, { env = process.env, now = () => new Date
   }, { env, now });
 }
 
-// Records that a `continue` stop was returned: a phase boundary is stopped on once, and a context stop starts a fresh count.
+// Records that a `continue` stop was returned: a phase boundary is stopped on once, and a context stop starts a fresh count and forgets
+// the transcript it measured.
 export function noteContinue(project, kind, phase, { env = process.env, now = () => new Date() } = {}) {
   return updateActive(project, (run) => {
     const counters = (run.counters ??= { attempts: {}, denials: {} });
     if (kind === 'phase') run.phaseStops = [...new Set([...(run.phaseStops ?? []), phase])];
-    else counters.callsBase = counters.calls ?? 0;
+    else {
+      counters.callsBase = counters.calls ?? 0;
+      // The transcript measured is the stopped session's: the fresh session's first counted call names its own. Without one (a host
+      // with no hook), a stale path would stop every later `plan run` on the old session's size, so the call count decides instead.
+      delete run.transcript;
+    }
     return true;
   }, { env, now });
 }

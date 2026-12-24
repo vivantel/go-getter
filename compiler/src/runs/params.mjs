@@ -28,3 +28,12 @@ export function runParams(project) {
   }
   return out;
 }
+
+// `context-tokens` (step 8 of run-plan-efficiency): the measured size of the parent's context, in tokens, at which a run stops as
+// `context`. Unlike the parameters above it has no default: unset (or not a whole number of at least 1) means the token stop is off and
+// `context-calls` alone decides, so it is read here and not through PARAMS, whose every entry has a default the hitl pack recommends.
+export function contextTokensLimit(project) {
+  const value = adoptedData(project, 'context-tokens');
+  const n = value === undefined || value === null || value === '' ? NaN : Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}

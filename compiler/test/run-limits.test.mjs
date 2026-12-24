@@ -7,7 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluatePreTool } from '../src/hook.mjs';
-import { startRun } from '../src/runs/record.mjs';
+import { startRun, noteCall } from '../src/runs/record.mjs';
+import { nextInRun } from '../src/runs/next.mjs';
+import { contextSize } from '../src/routing/delegate.mjs';
 import { runsFile } from '../src/runs/record.mjs';
 import { addShape } from '../src/secrets/approvals.mjs';
 import { shapeAllowance } from '../src/runs/shapes.mjs';
@@ -136,4 +138,118 @@ test('in a run, plan issue comment and close on a step of the range are free; cr
   } finally {
     s.cleanup();
   }
+});
+
+// Step 8 of run-plan-efficiency: the `context` stop on the measured size of the parent's context (`context-tokens`), with the call count
+// (`context-calls`) as the fallback where no size is readable.
+const usageLine = (tokens, extra = {}) => JSON.stringify({ type: 'assistant', ...extra, message: { id: `msg_${tokens}_${Math.random().toString(36).slice(2)}`, model: 'm', usage: { input_tokens: 10, cache_read_input_tokens: tokens - 30, cache_creation_input_tokens: 20, output_tokens: 999 } } });
+const userLine = (chars) => JSON.stringify({ type: 'user', message: { content: 'x'.repeat(chars) } });
+function context(s, { tokens, calls, lines } = {}) {
+  mkdirSync(path.join(s.dir, 'docs/decisions'), { recursive: true });
+  const data = [tokens ? `  context-tokens: "${tokens}"` : '', calls ? `  context-calls: "${calls}"` : ''].filter(Boolean).join('\n');
+  if (data) writeFileSync(path.join(s.dir, 'docs/decisions/0001-c.md'), `---\nid: 0001-c\ntitle: c\nstatus: active\ndate: 2026-10-05\ntags: [roadmap]\ngo-getter:\n${data}\n---\n\n## Decision\n\nx\n`);
+  const transcript = path.join(s.base, 'transcript.jsonl');
+  if (lines) writeFileSync(transcript, lines.join('\n') + '\n');
+  s.run();
+  return { transcript, call: (n = 1, t = transcript) => { for (let i = 0; i < n; i++) noteCall(s.dir, t ? { transcript: t } : {}); } };
+}
+
+test('context-tokens: usage under the limit hands out the step; at the limit the run stops as context, naming tokens, limit and source', () => {
+  for (const [size, stops] of [[49999, false], [50000, true], [61234, true]]) {
+    const s = setup();
+    try {
+      context(s, { tokens: 50000, lines: [usageLine(1000), userLine(50), usageLine(size), userLine(50)] }).call();
+      const r = nextInRun(s.dir);
+      if (!stops) { assert.equal(r.step?.id, '1', JSON.stringify(r.stop)); continue; }
+      assert.equal(r.stop.code, 'context');
+      assert.equal(r.stop.class, 'continue');
+      assert.ok(r.stop.reason.includes(String(size)) && r.stop.reason.includes('50000') && /\busage\b/.test(r.stop.reason), r.stop.reason);
+    } finally { s.cleanup(); }
+  }
+});
+
+test('context-tokens: after compaction the file is large but the last usage is small, and usage wins over the estimate', () => {
+  const s = setup();
+  try {
+    const c = context(s, { tokens: 50000, lines: [usageLine(180000), ...Array.from({ length: 40 }, () => userLine(20000)), usageLine(20000), userLine(100)] });
+    c.call();
+    assert.deepEqual(contextSize(c.transcript), { tokens: 20000, source: 'usage' });
+    assert.equal(nextInRun(s.dir).step?.id, '1');
+  } finally { s.cleanup(); }
+});
+
+test('context-tokens: entries of a side chain are not the parent\'s context', () => {
+  const s = setup();
+  try {
+    const c = context(s, { tokens: 50000, lines: [usageLine(30000), usageLine(90000, { isSidechain: true }), userLine(10)] });
+    c.call();
+    assert.deepEqual(contextSize(c.transcript), { tokens: 30000, source: 'usage' });
+    assert.equal(nextInRun(s.dir).step?.id, '1');
+  } finally { s.cleanup(); }
+});
+
+test('context-tokens: a transcript without usage fields is measured by the estimate from its size', () => {
+  const s = setup();
+  try {
+    const c = context(s, { tokens: 1000, lines: [userLine(3000), userLine(3000)] });
+    c.call();
+    const size = contextSize(c.transcript);
+    assert.equal(size.source, 'estimate');
+    assert.ok(size.tokens >= 1500, String(size.tokens));
+    const r = nextInRun(s.dir);
+    assert.equal(r.stop?.code, 'context');
+    assert.ok(r.stop.reason.includes(String(size.tokens)) && r.stop.reason.includes('1000') && /\bestimate\b/.test(r.stop.reason), r.stop.reason);
+  } finally { s.cleanup(); }
+});
+
+test('context-tokens: when the size is readable the call count does not stop the run earlier', () => {
+  const s = setup();
+  try {
+    context(s, { tokens: 50000, calls: 2, lines: [usageLine(1000)] }).call(5);
+    assert.equal(nextInRun(s.dir).step?.id, '1');
+  } finally { s.cleanup(); }
+});
+
+test('context-tokens: where no size is readable, context-calls decides as before', () => {
+  assert.equal(contextSize(undefined), null);
+  for (const how of ['no path', 'missing file']) {
+    const s = setup();
+    try {
+      const c = context(s, { tokens: 50000, calls: 2 });
+      const t = how === 'no path' ? null : path.join(s.base, 'absent.jsonl');
+      c.call(1, t);
+      assert.equal(nextInRun(s.dir).step?.id, '1', how);
+      c.call(1, t);
+      const r = nextInRun(s.dir);
+      assert.equal(r.stop?.code, 'context', how);
+      assert.match(r.stop.reason, /made 2 of its own tool calls, the limit is 2/, how);
+    } finally { s.cleanup(); }
+  }
+});
+
+test('context-tokens unset: a large measured context does not stop the run, and the call count does as today', () => {
+  const s = setup();
+  try {
+    const c = context(s, { calls: 3, lines: [usageLine(900000)] });
+    c.call(2);
+    assert.equal(nextInRun(s.dir).step?.id, '1');
+    c.call();
+    assert.match(nextInRun(s.dir).stop.reason, /made 3 of its own tool calls, the limit is 3/);
+  } finally { s.cleanup(); }
+});
+
+test('context-tokens: after the stop a fresh session is measured on its own transcript, and with none reported the call count decides', () => {
+  const s = setup();
+  try {
+    const c = context(s, { tokens: 50000, lines: [usageLine(70000)] });
+    c.call();
+    assert.equal(nextInRun(s.dir).stop?.code, 'context');
+    assert.equal(nextInRun(s.dir).step?.id, '1', 'no call of a new session yet: the old transcript is not measured again');
+    c.call();
+    assert.equal(nextInRun(s.dir).stop?.code, 'context', 'the same session goes on: it is still too large');
+    const fresh = path.join(s.base, 'fresh.jsonl');
+    writeFileSync(fresh, usageLine(8000) + '\n');
+    c.call(1, fresh);
+    assert.equal(nextInRun(s.dir).step?.id, '1');
+  } finally { s.cleanup(); }
 });
