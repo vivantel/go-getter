@@ -9,11 +9,14 @@ import { HOST_TERMS } from '../src/checks/neutral.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = path.join(root, 'src/skills/run-plan');
-const read = (f) => readFileSync(path.join(dir, f), 'utf8');
+// The delegation rules are shared by `run-plan` and `roadmap`, so they live with the other shared files.
+const shared = path.join(root, 'src/shared');
+const read = (f) => readFileSync(path.join(f === 'delegation.md' ? shared : dir, f), 'utf8');
 const HOST_TOOLS = /\b(AskUserQuestion|ask_user|request_user_input|TodoWrite|TaskStop|Agent tool|subagent_type)\b/;
 
 test('run-plan and delegation.md exist, with the skill front matter', () => {
-  assert.ok(existsSync(path.join(dir, 'SKILL.md')) && existsSync(path.join(dir, 'delegation.md')));
+  assert.ok(existsSync(path.join(dir, 'SKILL.md')) && existsSync(path.join(shared, 'delegation.md')));
+  assert.ok(!existsSync(path.join(dir, 'delegation.md')), 'one copy of the rules');
   const head = read('SKILL.md').split('---')[1];
   assert.match(head, /^\s*name: run-plan\s*$/m);
   assert.match(head, /description: .*plan/);
@@ -43,13 +46,31 @@ const RULES = {
   'the owner queue is asked once at a stop': /once at a stop|asked once/i,
   'never ask mid-run': /never ask (a question )?mid-run|do not ask mid-run/i,
   'push after every step': /push after every step|push after each step/i,
-  'delegation lives in delegation.md': /delegation\.md/,
+  'delegation lives in the shared delegation.md': /\.\.\/\.\.\/shared\/delegation\.md/,
   'a 20-line report with a verdict': /20 lines/,
   'the meter line': /asks:.*interruptions:.*queued:.*steps:.*proven:/s,
   'the project answers': /slot-tool[\s\S]*landing[\s\S]*ci-log[\s\S]*finish-checks[\s\S]*disk-floor-mb/,
   'delivery and an empty run': /delivery[\s\S]*empty-run|empty-run[\s\S]*delivery/,
   'a denied shape is queued and its step skipped': /not on the start sheet|queued and (its|the) step is skipped/i,
   'any actor may end a run': /go-getter plan stop/,
+  'the wave is planned before anything is spawned': /Before spawning[\s\S]*go-getter plan next --json[\s\S]*inline or delegated/i,
+  'push, CI, dispatch and merge stay with the parent': /push, CI watches, dispatch and merge are always yours/i,
+  'long-lead items first, a text before each question': /long-lead[\s\S]*at the start[\s\S]*text first/i,
+  'a wave runs in one turn and the Run: line routes it': /whole wave in one turn[\s\S]*`Run:` line/i,
+  'a brief is a shared head and a tail, paths only': /head[\s\S]*tail[\s\S]*paths, never pasted content/i,
+  'warm then spawn for three or more': /three or more[\s\S]*warmer/i,
+  'no poll loop and no pgrep on its own text': /no poll loop[\s\S]*pgrep -f/i,
+  'a blocked handoff is respawned at most twice': /BLOCKED handoff[\s\S]*at most 2/,
+  'a fresh reviewer for any change outside docs, verdict in the PR body': /fresh read-only reviewer[\s\S]*withholding[\s\S]*pull request body/i,
+  'a landing that must not merge opens the pull request with pr': /`pr-only`[^\n]*`go-getter pr`/,
+  'a plan that leaves the merge to a person is never shipped': /leaves the merge to a person[^\n]*`go-getter pr`[^\n]*never[^\n]*`ship`/i,
+  'a branch with a Data step is shipped without the model gates': /`Data:` step[^\n]*`--no-conform --no-review`/,
+  'a change is reviewed before its pull request opens': /review step is not done when its pull request opens/i,
+  'under per-run the owner merge does not hold the pull request': /`per-run`[^\n]*`go-getter plan stop`, then `go-getter pr`/,
+  'prep on a Data branch follows the Data rule': /prep[\s\S]*`Data:` step[^\n]*Data steps/,
+  'the project ledger line': /ledger line/i,
+  'delegate to the role the Run: line names, without a model': /`Executor:`[\s\S]*without naming a model/i,
+  'nothing left running after cleanup': /no process or open port/i,
 };
 test('the skill carries each rule of the synthesis table', () => {
   const text = read('SKILL.md');
@@ -66,6 +87,24 @@ const DELEGATION = {
   'one warmer, then the rest': /warm/i,
   'a worker never pushes or waits on CI': /never push/i,
   'cleanup of what the run created': /cleanup/i,
+  '3 agents by default, the project answer overrides': /3 by default[\s\S]*max-concurrent/,
+  'cache lifetime chosen per brief': /1 hour[\s\S]*over 5 minutes[\s\S]*5 minutes/,
+  'the warmed prefix is byte-identical': /prefix is byte-identical/,
+  'compact between clusters, not inside one': /between clusters, not inside one/,
+  'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
+  'escalation is bounded by the router and ends at a human': /escalate only up to the router's maximum, then queue it/i,
+  'an escalation keeps the data class': /--escalate [^`]*\[--data-class <class>\]/,
+  'a router that answers human means nothing is spawned': /`action: human`, spawn nothing[^\n]*owner/i,
+  'a Data step is inline only on an eligible model': /`Data:` step inline only[^\n]*`options`/,
+  'without cost-routing a delegation still happens': /not adopted[^\n]*without a model[^\n]*`Data:`[^\n]*queue/i,
+  'the review of a Data step is routed with its class': /--class review --data-class <class> --host <host>/,
+  'the verdict is passed to pr or ship, not edited in': /`--why`[^\n]*`gh pr edit`/,
+  'the model gates are skipped for Data': /`--no-conform --no-review`[^\n]*review[^\n]*stands in/i,
+  'one rule covers every path by which a model sees Data content': /## Data steps[\s\S]*No model reads[^\n]*unless[^\n]*`options`/,
+  'the parent does not read an ineligible diff': /`go-getter:conform`[^\n]*`go-getter:attribute`[^\n]*`options`/,
+  'a missing delegateModel counts as no model': /null `delegateModel`/,
+  'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
+  'a step with Data is routed with its data class, not by the hook': /`Data:`[^\n]*always[^\n]*--data-class/i,
 };
 test('delegation.md carries the delegation rules', () => {
   const text = read('delegation.md');

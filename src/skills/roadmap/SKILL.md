@@ -15,7 +15,7 @@ The input is an approved outcome brief, `docs/outcomes/<id>.md`. Read it and run
 ## Output
 
 - The knowledge artifacts the decomposition needs (facts, decisions, guardrails, procedures).
-- The unit tree, one plan file, where each unit carries its scope, `Accept` (a runnable acceptance), owner kind, capability tags and grants.
+- The unit tree, one plan file, where each unit carries its scope, `Accept` (a runnable acceptance), owner kind, capability tags and grants, laid out as waves of parallel steps each with the agent role that executes it and an effort.
 
 ## Interview mechanics
 
@@ -79,17 +79,82 @@ Alongside the knowledge artifacts, produce one more file: the unit tree, as a ch
 Write each step in the format `go-getter plan` reads:
 
 ```
-### <id> <title> — [ ]
-Class: <class> · Needs: <step ids, or none> · Check: `<command that proves Done-when>`
+### 1.2 Title — [ ]‖
+Class: <class> · Effort: <level> · Needs: <step ids, or none> · Check: `<command that proves Done-when>`
+Owner: agent
+Scope: <paths it may write>
+Run: Wave <wave> · Cluster: <name> · Owns: <paths> · Executor: <role> · Review: <the review step, or none with the reason>
 Context: …
 Do: …
 Done-when: …
 ```
 
-- Ids are dotted alphanumerics (`1.2`, `A.3`, `2.1a`). Markers: `[ ]` pending, `[~]` in progress, `[x]` done, `[!]` blocked, `[>]` moved to another plan. Put `‖` after the marker on steps that can run in parallel.
-- `Class` is explore, plan, implement, review or debug (default implement). Add `Effort:` (low, medium, high) or `Tier:` (small, medium, large) only when a step is harder or easier than its class, and `Data:` (confidential or restricted) when it handles data above internal. Never name a model: the router picks one per step.
+- Ids are dotted alphanumerics (`1.2`, `A.3`, `2.1a`). Markers: `[ ]` pending, `[~]` in progress, `[x]` done, `[!]` blocked, `[>]` moved to another plan. `‖` after the marker means the step runs at the same time as the others of its wave.
+- `Class` is explore, plan, implement, review or debug (default implement). `Effort:` is low, medium or high, on every step. Add `Tier:` (small, medium, large) only when a step is harder or easier than its class, and `Data:` (confidential or restricted) when it handles data above internal.
 - `Needs` lists only ids in the same plan, with no cycles.
-- Each unit also states its scope (the paths or resources it may touch), `Accept` (the runnable acceptance, usually the `Check`), owner kind (person, agent or either), capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+- `Owner:` is `human`, `agent` or `either`; the parser rejects any other word. An extra condition ("then the owner merges") goes in `Scope`.
+- Each unit also states `Accept` when the acceptance is not the `Check`, its capability tags (hard filters; never a model name) and the grants it may hand to sub-units.
+
+### Order the work: graph, waves, clusters
+
+The rules for clusters, slots, briefs and review are in `../../shared/delegation.md`; read it before laying out the plan and point to it, do not copy it.
+
+1. Draw the dependency graph first: a step needs another only when it uses its result. Then cut it into waves: steps that can run at once form a wave and carry `‖`. The critical path is the longest chain through `Needs`; name it in the plan.
+2. Steps whose owned paths overlap never share a wave: merge them into one cluster (one agent, one step or a chain of steps) or order them with `Needs`. Shared, lock and generated files belong to one step.
+3. Plan at most 3 agents at once by default (the project's `max-concurrent` answer overrides), reviewers included, each cluster in its own slot. A wider wave splits into sub-waves, longest chain first: a step of the later sub-wave names in `Needs` the step whose slot it takes, and its `Context` says the need is for the slot only. Leave these slot needs out of the critical path.
+4. Put a "Run order" block near the top: the waves side by side, each step with its cluster, then the critical path. A wave is not a `## Phase` heading: a run stops at the end of a phase, so use phases for units of delivery.
+5. Write steps in run order: no step before one it needs, and an `Owner: human` or `Class: plan` step after every step that does not wait for it, because a run stops at the first unfinished step in the file.
+
+State the build venue once near the top (runner or local), from the project's rules; look it up, do not ask when a rule answers it. No step assumes a build that those rules forbid: its `Check` then reads the runner's result.
+
+### Name the executor
+
+A plan names no model, in `Run:` or anywhere else. `Executor:` is the agent role that does the step, taken from its `Class` in the project's roster: `planner` (plan), `explorer` (explore, research included), `implementer` (implement), `reviewer` (review), `tester` (debug); `human` for an `Owner: human` step. A project whose roster has other ids uses those; with no roster, or no role for the class, write `general`. The run delegates to that role and routing picks the model then. State once in the plan that a hook's routing wins, and that a step run by another executor than its `Run:` line says so in the handoff.
+
+A step that changes production code is `implement`, not `debug`: a tester does not change it. A read-only role returns its findings or draft, and the run's parent writes the file.
+
+The role follows from the class, not from the kind of work. `Effort:` and `Tier:` say what the work needs; they are advisory, since routing goes by class and reads neither. Defaults:
+
+| Kind of work | Tier | Effort |
+| --- | --- | --- |
+| Docs, status flips, housekeeping, CI plumbing, narrow edits | small or medium | low or medium |
+| CI reading and fixes, tests to a clear spec | medium | high |
+| Design with trade-offs, flaky-test diagnosis, a hand-resolved merge, a decision draft | large | medium or high |
+| Cold cross-cutting review of protocol, security or a large diff | the strongest the router allows (`large`) | high |
+
+Work not in the table keeps its class's defaults.
+
+### Resolve owner questions in the plan
+
+The interview settles how to split the outcome. For every question a step would still put to the owner, write the answer into the plan as a default, one line each, which the start sheet lists for approval:
+
+```
+**Default**: D1 (1.2) <choice>. Alternative: <other choice>. Effect: <what changes, and what reversing costs>
+```
+
+- Its class is `default`, and the run proceeds on it. A reversible choice is never a stop.
+- Use `blocking` only for what cannot proceed without an answer: a missing secret, an owner-only merge, a device in the owner's hands.
+- Write one "Owner queue" block, long-lead items first: each item with its class, the step it belongs to, the recommendation, and, for a `blocking` item, the steps that wait for it. An action with its own `Owner: human` step needs no queued item: the run stops at the step. Ask any other `blocking` item before the run starts: any open one stops the whole run, and `plan queue add` files an item that has both a recommendation and a `--proceeds` line as `default`, so queue a `blocking` item without `--proceeds`. An action only the owner can do is also its own step with `Owner: human` (except the merge under `per-run`, see Plan the reviews: list it in the Owner queue block and do not queue it with the CLI).
+
+### Plan the reviews
+
+- Every change outside docs gets a review step, which names the steps it covers in `Needs`; one review step may cover a wave. Reviewers are always fresh and read-only, never the author.
+- Under `per-run` delivery the pull request waits for every step, so write no `Owner: human` merge step: put the merge in the Owner queue and state `landing: pr-only`.
+- Under `per-step` a later review step comes too late: each step is reviewed before its own pull request.
+- A review step carries the highest `Data:` of the steps it covers.
+- A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, the slice's paths in `Context`, its verdict file in `Scope` and `Owns`), then by one cross-slice pass that needs all three.
+- A hand-resolved merge is reviewed with two diffs: the squash diff and `git show --cc`.
+- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase. A review shares the phase of every step it covers, or the pull request can open unreviewed. An owner-only merge also needs `pr-only` landing: state `landing: pr-only` in the plan, and read the project's `landing` answer. If that is not `pr-only`, write that the plan's `pr-only` binds the run, and put it in the Owner queue.
+
+### End with State
+
+The last section of the plan is a State section a session with no other context can start from. Write its per-step status with `go-getter plan state <plan>`, which creates the section, then fill these lines below the generated block:
+
+```
+Last commit: <sha and subject, or none>
+Open gaps: <what is unproven or undecided, or none>
+Next: <the exact first step and its first command>
+```
 
 A plan is not a 5th artifact type: it carries no `status` from the enum above, and no `expires` — only its own per-step done/pending/blocked legend. The test for which bucket content belongs in: a procedure doesn't name the specific objects it acts on — those are supplied at invocation. A plan does — it names concrete files, decisions, and steps for one occasion. If a candidate procedure hardcodes the files/decisions it acts on, it's actually a plan.
 
@@ -101,7 +166,16 @@ Follow the same structure-detection rule for this file: reuse an existing plans/
 
 ## End of session
 
-After writing the plan, run `go-getter plan next <plan path>`. If it reports that the plan does not parse (unknown field value, unknown `Needs` id, dependency cycle), fix the plan and rerun. End the session with its numbered options (at most 4), so the user can pick the next step by number or id. If the command is unavailable, list the first ready steps the same way.
+After writing the plan and its State, run both; they only read:
+
+```
+go-getter plan status <plan>
+go-getter plan next --json <plan>
+```
+
+The plan must parse (no unknown field value, unknown `Needs` id or dependency cycle), and the first wave must list at most 3 parallel steps (or the `max-concurrent` answer). `plan next --json` lists at most 4 ready steps, so also count the `‖` steps of the first wave in the file. Fix the plan and rerun until both hold.
+
+End the session with the ready steps as numbered options (at most 4), so the user can pick the next step by number or id. If the commands are unavailable, list the first ready steps the same way.
 
 ## Before writing anything
 
