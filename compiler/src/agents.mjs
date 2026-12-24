@@ -19,7 +19,11 @@ const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 // that writes carries the head in its definition, so the parent sends it the tail only and every such agent starts from the same bytes.
 export const BRIEF_PLAN = 'the plan your brief names';
 export const BRIEF_HEAD = stepDelegation({ fields: {} }, BRIEF_PLAN).head;
-const withBriefHead = (role) => (role.access === 'write' ? { ...role, note: [role.note, `Every brief you get starts with these lines, sent or not:\n\n${BRIEF_HEAD}`].filter(Boolean).join('\n\n') } : role);
+// Where an agent finds the file the head's Read line names: beside the installed skills, or in a checkout of go-getter itself.
+export const DELEGATION_PATH = 'delegation.md is `shared/delegation.md` beside the `skills` directory that holds `run-plan` (in the go-getter repository, `src/shared/delegation.md`).';
+const withBriefHead = (role) => (role.access === 'write' ? { ...role, note: [role.note, `Every brief you get starts with these lines, sent or not:\n\n${BRIEF_HEAD}\n\n${DELEGATION_PATH}`].filter(Boolean).join('\n\n') } : role);
+// A role that holds the head returns what its Return line says; the roster's general reply format would be a second one.
+const rosterFor = (roster, role) => (role.access === 'write' ? { ...roster, handoff: null } : roster);
 
 // The adopted orchestration data: roles with access overrides and the shared contract text.
 export function readRoster(project) {
@@ -48,7 +52,7 @@ export function agentOutputs(project, hosts, caps = loadCapabilities(PACKAGE_ROO
     if (!agents) continue;
     for (const role of roster.roles.map(withBriefHead)) {
       const route = agents.model ? compiledDefault(project, host, role, { effortControl: agents.effort }) : null;
-      const file = hostOp(host, 'agent', { roster, role, route, capabilities: { agents } });
+      const file = hostOp(host, 'agent', { roster: rosterFor(roster, role), role, route, capabilities: { agents } });
       if (file.missing) continue;
       out[`${agents.dir}/${role.id}${agents.extension}`] = { content: file.content };
     }

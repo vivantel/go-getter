@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkHandoff, evaluateSubagentStop, respondSubagentStop, parentCheck, WORKER_LINES, REVIEWER_LINES } from '../src/handoff.mjs';
+import { checkHandoff, evaluateSubagentStop, respondSubagentStop, parentCheck, savedVerdict, WORKER_LINES, REVIEWER_LINES } from '../src/handoff.mjs';
 import { evaluatePostTool, REDACTED } from '../src/hook.mjs';
 import { startRun, activeRun } from '../src/runs/record.mjs';
 import { hostOp } from '../src/hosts/registry.mjs';
@@ -19,18 +19,26 @@ const GOOD = ['result: DONE', 'proven: node --test compiler/test/x.test.mjs=0', 
 const filler = (n) => Array.from({ length: n }, (_, i) => `note ${i + 1}: more`);
 const reviewer = (n) => ['PASS', ...Array.from({ length: n - 1 }, (_, i) => `src/a.mjs:${i + 1}, nit, finding ${i + 1}`)].join('\n');
 
-// A project with an active run, its run store in the project's own temp dir. `pii` adopts PII masking of email.
-function project({ run = true, pii = false } = {}) {
+const ROLES = [['planner', 'plan', 'read-only'], ['explorer', 'explore', 'read-only'], ['implementer', 'implement', 'write'], ['reviewer', 'review', 'read-only'], ['tester', 'debug', 'write']];
+const ROSTER = `---\nid: 0001-agent-roster\ntitle: roster\nstatus: active\ndate: 2026-10-05\ntags: [harness]\ngo-getter:\n  roles:\n${ROLES.map(([id, cls, access]) => `    - id: ${id}\n      description: d\n      task-class: ${cls}\n      access: ${access}\n      instructions: i\n`).join('')}  generated-by: orchestration@0.1.0\n---\n\n## Decision\n\nRoles.\n`;
+
+// A project with an active run, its run store in the project's own temp dir. `pii` adopts PII masking of email; `roster: false`
+// leaves the project without adopted agent roles.
+function project({ run = true, pii = false, roster = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'gg-handoff-'));
   const env = { ...process.env, GO_GETTER_HOME: path.join(dir, '.home') };
   mkdirSync(path.join(dir, 'docs/guardrails'), { recursive: true });
+  if (roster) {
+    mkdirSync(path.join(dir, 'docs/decisions'), { recursive: true });
+    writeFileSync(path.join(dir, 'docs/decisions/0001-agent-roster.md'), ROSTER);
+  }
   if (pii) {
     writeFileSync(path.join(dir, 'docs/guardrails/pii-masked.md'), '---\nid: pii-masked\ntitle: pii-masked\nstatus: active\ndate: 2026-10-05\ntags: [guardrail]\ngo-getter:\n  enforcement:\n    - tier: 2\n      check: "pii"\n      run: "builtin:redact-pii classes=email"\n---\n\n## Guardrail\n\nMask.\n');
   }
   if (run) startRun(dir, { plan: 'docs/plans/p.md', steps: ['4'] }, { env });
   return { dir, env, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
-const stop = (text, extra = {}) => ({ session_id: 's1', hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: 'agent-1', agent_type: 'general-purpose', last_assistant_message: text, ...extra });
+const stop = (text, extra = {}) => ({ session_id: 's1', hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: 'agent-1', agent_type: 'implementer', last_assistant_message: text, ...extra });
 
 test('a good worker handoff is ok', () => {
   assert.deepEqual(checkHandoff(GOOD), { ok: true, kind: 'worker', lines: 5, limit: WORKER_LINES, reasons: [] });
@@ -92,6 +100,61 @@ test('a bad handoff is sent back once with the reasons, then accepted with a war
   assert.equal(evaluateSubagentStop(p.dir, stop(bad, { agent_id: 'agent-2' }), { env: p.env, host: 'claude-code' }).block, true);
   // A send-back answered with a good handoff is plainly ok.
   assert.equal(evaluateSubagentStop(p.dir, stop(GOOD, { agent_id: 'agent-2', stop_hook_active: true }), { env: p.env, host: 'claude-code' }).line.startsWith('handoff: ok'), true);
+  p.done();
+});
+
+test('only a role that carries a handoff contract is checked: an explorer, a planner or an unknown type is never refused', () => {
+  const p = project();
+  const answer = ['The retry loop is in src/a.mjs:40.', ...Array.from({ length: 20 }, (_, i) => `src/a.mjs:${i + 41} calls it`)].join('\n');
+  for (const agent_type of ['explorer', 'planner', 'general-purpose', 'Explore', undefined]) {
+    const d = evaluateSubagentStop(p.dir, stop(answer, { agent_id: `free-${agent_type}`, agent_type }), { env: p.env, host: 'claude-code' });
+    assert.deepEqual(d, { block: false, checked: false }, String(agent_type));
+  }
+  assert.equal(existsSync(path.join(p.dir, '.go-getter', 'state', 'handoffs')), false, 'nothing is saved for them');
+  assert.equal(activeRun(p.dir, { env: p.env }).counters?.handoffSentBack, undefined);
+  // The roles with a contract: writing roles as workers, the reviewer in its own format.
+  assert.equal(evaluateSubagentStop(p.dir, stop(answer, { agent_id: 't', agent_type: 'tester' }), { env: p.env, host: 'claude-code' }).block, true);
+  const rev = evaluateSubagentStop(p.dir, stop(answer, { agent_id: 'r', agent_type: 'reviewer' }), { env: p.env, host: 'claude-code' });
+  assert.equal(rev.block, true);
+  assert.equal(rev.verdict.kind, 'reviewer');
+  // A type the roster does not know is checked only when its reply is an attempt at the contract.
+  const long = [GOOD, ...filler(9)].join('\n');
+  const attempt = evaluateSubagentStop(p.dir, stop(long, { agent_id: 'g', agent_type: 'general-purpose' }), { env: p.env, host: 'claude-code' });
+  assert.equal(attempt.block, true);
+  assert.match(attempt.reason, /14 lines, limit 12/);
+  assert.equal(evaluateSubagentStop(p.dir, stop(reviewer(16), { agent_id: 'g2', agent_type: 'general-purpose' }), { env: p.env, host: 'claude-code' }).verdict.kind, 'reviewer');
+  p.done();
+  // No roster adopted: every type is unknown, so the same rule holds.
+  const bare = project({ roster: false });
+  assert.deepEqual(evaluateSubagentStop(bare.dir, stop(answer), { env: bare.env, host: 'claude-code' }), { block: false, checked: false });
+  assert.equal(evaluateSubagentStop(bare.dir, stop(long), { env: bare.env, host: 'claude-code' }).block, true);
+  bare.done();
+});
+
+test('the reply after a send-back does not overwrite the first text: each round is kept', () => {
+  const p = project();
+  const first = evaluateSubagentStop(p.dir, stop('I did the work, in full detail.'), { env: p.env, host: 'claude-code' });
+  assert.equal(first.block, true);
+  const second = evaluateSubagentStop(p.dir, stop(GOOD, { stop_hook_active: true }), { env: p.env, host: 'claude-code' });
+  const at = (name) => path.join(p.dir, '.go-getter', 'state', 'handoffs', name);
+  assert.equal(second.path, path.join('.go-getter', 'state', 'handoffs', 'agent-1.md'), 'the latest text keeps the plain name');
+  assert.equal(readFileSync(at('agent-1.md'), 'utf8'), `${GOOD}\n`);
+  assert.equal(readFileSync(at('agent-1.1.md'), 'utf8'), 'I did the work, in full detail.\n', 'the first round is still there');
+  assert.deepEqual(second.earlier, [path.join('.go-getter', 'state', 'handoffs', 'agent-1.1.md')]);
+  assert.equal(second.line, `handoff: ok, worker, 5/12 lines, ${second.path}`, 'the line still ends with the latest path');
+  p.done();
+});
+
+test('a stop with no final text is recorded as such and never refused', () => {
+  const p = project();
+  const payload = stop('x');
+  delete payload.last_assistant_message;
+  const d = evaluateSubagentStop(p.dir, payload, { env: p.env, host: 'claude-code' });
+  assert.equal(d.block, false);
+  assert.equal(d.line, 'handoff: bad (the host gave no final text), worker, 0/12 lines, none');
+  assert.equal(savedVerdict(p.dir, 'agent-1'), d.line);
+  assert.equal(respondSubagentStop('claude-code', d).code, 0);
+  assert.equal(activeRun(p.dir, { env: p.env }).counters?.handoffSentBack, undefined);
   p.done();
 });
 
@@ -168,9 +231,28 @@ test('go-getter hook subagent-stop refuses once through the host, then lets the 
   const good = run(stop(GOOD, { agent_id: 'agent-3' }));
   assert.equal(good.status, 0);
   assert.equal(good.stderr, '');
-  const check = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-3', '--project', p.dir], { input: GOOD, encoding: 'utf8', env: p.env });
+  // With --agent the saved verdict is the answer and stdin is not read (an open, silent pipe must not hang it).
+  const check = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-3', '--project', p.dir], { input: 'not a handoff', encoding: 'utf8', env: p.env });
   assert.equal(check.status, 0);
   assert.equal(check.stdout, `handoff: ok, worker, 5/12 lines, ${path.join('.go-getter', 'state', 'handoffs', 'agent-3.md')}\n`);
+  const piped = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-4', '--stdin', '--project', p.dir], { input: 'not a handoff', encoding: 'utf8', env: p.env });
+  assert.equal(piped.status, 1);
+  assert.match(piped.stdout, /^handoff: bad \(missing field result/);
+  const none = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-5', '--project', p.dir], { input: GOOD, encoding: 'utf8', env: p.env });
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no handoff is saved for agent-5.*--stdin/);
+  p.done();
+});
+
+test('a check that throws lets the subagent stop: the hook fails open', () => {
+  const p = project();
+  // The handoff directory cannot be made: a file is in its place.
+  mkdirSync(path.join(p.dir, '.go-getter', 'state'), { recursive: true });
+  writeFileSync(path.join(p.dir, '.go-getter', 'state', 'handoffs'), 'in the way');
+  assert.throws(() => evaluateSubagentStop(p.dir, stop('I did the work.'), { env: p.env, host: 'claude-code' }));
+  const r = spawnSync(process.execPath, [cli, 'hook', 'subagent-stop', '--host', 'claude-code', '--project', p.dir], { input: JSON.stringify(stop('I did the work.')), encoding: 'utf8', env: p.env });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
   p.done();
 });
 

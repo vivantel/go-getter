@@ -7,7 +7,8 @@
 // go-getter hook user-prompt --host <id>: saves a release the user asked for in the chat (decision 0187); prints and blocks nothing.
 // go-getter hook session-end --host <id>: deletes the session's pseudonym map (best effort; a 24-hour sweep backs it up).
 // go-getter hook subagent-stop --host <id>: inside a run, checks the subagent's handoff; a bad one is sent back once (handoff.mjs).
-// go-getter hook handoff-check [--agent <id>] [--reviewer|--worker]: the parent's side; checks the text on stdin, or prints the saved verdict.
+// go-getter hook handoff-check [--agent <id>] [--stdin] [--reviewer|--worker]: the parent's side; with --agent prints the saved verdict
+// and reads no stdin unless --stdin is given; without --agent, or with --stdin, checks the text on stdin.
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { evaluatePreTool, isReadOnlyTool, evaluateUserPrompt, respond, sessionNudges, hookRecord, evaluatePostTool, respondPostTool, evaluateSessionEnd } from '../hook.mjs';
@@ -54,9 +55,11 @@ export default async function hookCommand({ root, args }) {
   let explicitProject = false;
   let agent;
   let kind;
+  let fromStdin = false;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--host') host = rest[++i];
     else if (rest[i] === '--agent') agent = rest[++i];
+    else if (rest[i] === '--stdin') fromStdin = true;
     else if (rest[i] === '--reviewer' || rest[i] === '--worker') kind = rest[i].slice(2);
     else if (rest[i] === '--project') {
       project = path.resolve(rest[++i]);
@@ -87,13 +90,14 @@ export default async function hookCommand({ root, args }) {
     const dir = explicitProject ? project : projectRootFrom(project);
     let text = '';
     try {
-      if (!process.stdin.isTTY) text = readFileSync(0, 'utf8');
+      // With --agent the saved verdict is the answer: stdin is read only on --stdin, so an open, silent pipe cannot hang the call.
+      if ((fromStdin || !agent) && !process.stdin.isTTY) text = readFileSync(0, 'utf8');
     } catch {
       // no stdin: the saved verdict is the answer
     }
     const line = text.trim() ? parentCheck(dir, text, { agent, kind }).line : agent ? savedVerdict(dir, agent) : null;
     if (!line) {
-      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text on stdin to check it` : 'usage: go-getter hook handoff-check [--agent <id>] [--reviewer|--worker] < handoff text');
+      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text in with --stdin to check it` : 'usage: go-getter hook handoff-check [--agent <id> [--stdin]] [--reviewer|--worker] < handoff text');
       return 1;
     }
     process.stdout.write(`${line}\n`);

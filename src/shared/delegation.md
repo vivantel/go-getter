@@ -4,7 +4,7 @@ Rules for a run that uses other agents, read by `run-plan` when it runs a plan a
 
 ## Decide
 
-1. For a plan, `go-getter plan wave [plan]` decides: it prints each wave's groups (one agent each), `inline` or `delegate`, and `warm`. Other work is inline when the brief plus the handoff cost more than the work, or it needs context only you hold.
+1. For a plan, `go-getter plan wave [plan]` decides: it prints each wave's groups (one agent each), `inline` or `delegate`, and `warm`. A step under `held` is never spawned; `go-getter plan run` alone decides stops and the next step. Other work is inline when the brief plus the handoff cost more than the work, or it needs context only you hold.
 2. One agent per cluster (steps that share files or context). You do shared, lock and generated files first.
 3. Agents at once: 3 by default (the `max-concurrent` answer overrides), reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file. You acquire the slots and name them in the brief. Never start an agent that waits on another.
 4. A serial resource (push, CI run, merge) has one user: you. Agents prepare; they never push, never wait on CI and never spawn a writing agent: below an agent, only read-only explorers. Start watches with `go-getter watch --until done`.
@@ -24,7 +24,7 @@ No model reads the content of a `Data:` step (its files, its diff, output quotin
 
 `go-getter plan brief <step> [plan]` prints a step's brief: a head (Read, Budget, Stop-if, Return), a separator line, then the step's tail. The head is the same bytes for every step of a plan. The generated definitions of the agent roles that write hold the head, so send such an agent the tail only; any other worker gets the whole brief, and a reviewer gets the Review section instead. Paths, never pasted content.
 
-The head's budget is 40 tool calls; write `Budget: 60 tool calls` in the tail for a step that builds a compiled language. Add `Slot:` to the tail. For work that is no plan step, fill in this tail, `none` when empty:
+The head's budget is 40 tool calls; write `Budget: 60 tool calls` in the tail for a step that builds a compiled language. Add `Slot:` to the tail. A brief with a heavy task and no Limits is incomplete: add them. For work that is no plan step, fill in this tail, `none` when empty:
 
 ```
 Goal: <one sentence>
@@ -50,20 +50,24 @@ Limits: <for a heavy task, never `none`: minimum available memory, minimum free 
 
 ## Handoff
 
-At most 12 lines, `field: value`, `none` when empty, result first; no recap, narration, log or diff inline. Detail goes in a file named in `detail`.
+At most 12 lines, one field per line as `field: value`, `none` when empty, result first; no recap, narration, log or diff inline. Detail goes in a file named in `detail`.
 
 - result: DONE | PARTIAL (some Done-when met) | BLOCKED, the reason in at most 10 words; a fallback or changed approach as `wanted X, got Y`
 - proven: `command=exit` per check
 - failing: command, file:line, one-line error
 - ruled out: one clause each
-- files, commits, calls: used/budget, leftovers (shells, monitors, watches, jobs, slots as `path@HEAD sha`)
+- files: paths changed
+- commits: shas
+- calls: used/budget
+- leftovers: shells, monitors, watches, jobs, slots as `path@HEAD sha`
 - hand-resolved: files whose merge conflict was resolved by hand, or none
 - question: (BLOCKED only) id, options, recommendation, what proceeds meanwhile
-- detail: a path or none; next: the one thing to try
+- detail: a path or none
+- next: the one thing to try
 
 ## Parent
 
-- In a run the handoff is checked for you: one that lacks `result`, `proven` or `next`, or runs over 12 lines (15 for a reviewer), is sent back once where the host allows it, then accepted with a warning. `go-getter hook handoff-check --agent <id>` prints the verdict line and the path of the saved text; on a host that checks nothing, pipe the text into `go-getter hook handoff-check --worker` (or `--reviewer`).
+- In a run a host hook checks the handoff of a writing role or a reviewer (other roles answer freely), only when it runs in the checkout that opened the run: one that lacks `result`, `proven` or `next`, or runs over 12 lines (15 for a reviewer), is sent back once where the host allows it, then accepted with a warning. `go-getter hook handoff-check --agent <id>` prints the verdict line and the path of the saved text. From another checkout or slot, or on a host that checks nothing, nothing is checked or saved: pipe the text into `go-getter hook handoff-check --agent <id> --stdin --worker` (or `--reviewer`).
 - Accept `proven` lines. Read `detail` or the saved text only when a claim fails or is contradicted, never transcripts. Re-run one command only for a claim the next step rests on.
 - Respawn: a fresh agent, the original brief plus the last handoff, nothing else, in the handoff's slot only if its HEAD equals the handoff's sha. At most 2 respawns per task, then the task is BLOCKED (the brief or the design is wrong): continue the rest and queue it.
 - Owner questions go to the run's queue (`go-getter plan queue add`), never to the owner mid-run.
