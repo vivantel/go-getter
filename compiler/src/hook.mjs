@@ -19,7 +19,7 @@ import { recordApproval } from './telemetry/record.mjs';
 import { namedFix, addPendingBlock, settleBlocks } from './telemetry/block-outcome.mjs';
 import { cleanGitEnv, defaultBranch } from './git-env.mjs';
 import { goGetterCommand, goGetterCall } from './invocation.mjs';
-import { shellOperands, commandWords, unwrapWords } from './shell.mjs';
+import { shellOperands, commandWords, unwrapWords, shellScript, isShell } from './shell.mjs';
 import { parseRunArgs, sharedApproved } from './secrets/use.mjs';
 import { approved as personallyApproved, addPending, storeDir, relativeSecretPath, addPendingShape, takePendingShape, addShape, shapeApproved, addSessionGrant, revokeSessionGrant } from './secrets/approvals.mjs';
 import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
@@ -211,17 +211,38 @@ const hasGateFloor = (host) => Boolean((capabilities ??= packageCapabilities())[
 // Whether the host's pre-tool hook can ask the person to approve a call (facts 0003 to 0008): only where the capability says so.
 const canPrompt = (host) => Boolean((capabilities ??= packageCapabilities())[host]?.hooks?.askPreTool);
 
-// An argv-style command (no host adapter here sends one today; Codex-style payloads may) as the text the shell would run: for
-// `sh|bash|zsh|dash|ksh [options] -c <script> [args]` the script (the elements after it are only `$0` and the positional
-// parameters), for any other argv its words, each quoted when it holds anything a shell would read as more than a plain word.
+// An argv-style command (no host adapter here sends one today; Codex-style payloads may) as the texts to judge, the first being
+// the command itself. For a shell this reader models, `sh|bash|zsh|dash|ksh|ash [options] -c <script> [args]`, that is the script,
+// found the way the shell finds it (`shellScript`); what follows it is only `$0` and the positional parameters. For a program
+// that plainly runs none of its arguments it is the words, each quoted when it holds more than a plain word. Any other program
+// (`fish`, `su -c`, `sudo`, `ssh`, `docker exec`, `env`, ...) may run any of its arguments, in ways not modelled here: every
+// element is judged as a command text of its own, and so is every tail of the argv.
 const ARGV_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash']);
-function argvText(argv) {
+const INERT_PROGRAMS = new Set(['echo', 'printf', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'rg', 'go-getter']);
+const INERT_GIT = new Set(['add', 'branch', 'checkout', 'commit', 'diff', 'log', 'merge', 'restore', 'rev-parse', 'show', 'stash', 'status', 'switch', 'tag']);
+const GIT_RUNS_A_COMMAND = /^(?:-c|-x|--exec(?:=.*)?|--upload-pack(?:=.*)?|--receive-pack(?:=.*)?)$/;
+const quoteWord = (w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+const joinWords = (words) => words.map(quoteWord).join(' ');
+function argvTexts(argv) {
   const words = argv.map(String);
-  if (ARGV_SHELLS.has(path.basename(words[0] ?? ''))) {
-    const flag = words.findIndex((w, i) => i > 0 && /^-[A-Za-z]*c$/.test(w));
-    if (flag > 0 && words.slice(1, flag).every((w) => /^[-+]/.test(w)) && flag + 1 < words.length) return words[flag + 1];
+  const name = path.basename(words[0] ?? '');
+  if (ARGV_SHELLS.has(name)) return [shellScript(words.slice(1)) ?? joinWords(words)];
+  if (INERT_PROGRAMS.has(name) || (name === 'git' && INERT_GIT.has(words[1]) && !words.some((w) => GIT_RUNS_A_COMMAND.test(w)))) return [joinWords(words)];
+  const texts = [];
+  for (let k = 0; k < words.length; k++) {
+    texts.push(joinWords(words.slice(k)));
+    if (quoteWord(words[k]) !== words[k]) texts.push(words[k]);
   }
-  return words.map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
+  return texts;
+}
+const argvText = (argv) => argvTexts(argv)[0];
+
+// A command that cannot be read is judged on its raw text: its tokens with quotes and backslashes dropped, split where the shell
+// could start a word, and every tail of them as a command, so each denial of the readable path applies to it unchanged.
+const rawTokens = (command) => command.replace(/\\\n/g, '').replace(/[\\'"]/g, '').split(/[\s`$(){};|&<>]+/).filter(Boolean);
+function rawCommands(command) {
+  const tokens = rawTokens(command);
+  return tokens.map((_, k) => tokens.slice(k, k + 256));
 }
 
 // The command of a shell tool call as text; an argv is read by `argvText`.
@@ -302,7 +323,8 @@ function identityGate(project, entry, payload, host) {
   const parsed = commandWords(command, { substitutions: true });
   if (!parsed) {
     // unreadable: the conservative reading of the text
-    const sub = subs.find((x) => new RegExp(x.split(' ').join('\\s+')).test(command));
+    const flat = rawTokens(command).join(' ');
+    const sub = subs.find((x) => [command, flat].some((text) => new RegExp(x.split(' ').join('\\s+')).test(text)));
     return sub ? decide(command.length > 200 ? `${command.slice(0, 200)}…` : command, sub) : null;
   }
   for (const words of parsed) {
@@ -345,7 +367,6 @@ function agentStartRefusal(project, command, args) {
 // go-getter at a store the agent wrote, and one that uses the second submits a prompt into this very session.
 const STORE_LOCATION = /\b(?:GO_GETTER_HOME|XDG_STATE_HOME)\+?=/;
 const SESSION_REUSE = /^(?:-c|-r|--continue|--resume(?:=.*)?|--session-id(?:=.*)?|--fork-session)$/;
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 
 // The one shape in which an agent may run `go-getter hook`: the whole raw command text is `go-getter hook handoff-check --agent <id>`
 // plus `--reviewer` or `--worker` (a repeated flag is harmless, the last wins), on one line, alone. It only prints a verdict the host's hook saved. No input is piped in
@@ -355,25 +376,28 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const HANDOFF_CHECK_ONLY = /^[ \t]*go-getter[ \t]+hook[ \t]+handoff-check(?=(?:[ \t]+\S+)*[ \t]+--agent[ \t])(?:[ \t]+(?:--agent[ \t]+[A-Za-z0-9][A-Za-z0-9_-]{0,63}|--reviewer|--worker))+[ \t]*$/;
 
 // The simple commands of `command` with wrappers stripped, and those inside `sh -c '...'` and `eval ...` bodies (to a depth), or
-// null when a body that names go-getter cannot be read or lies deeper than that. With `substitutions`, also every command a
-// substitution or a re-evaluated word runs, so a denial of a simple command holds wherever the shell runs it.
-function effectiveCommands(command, depth = 0, substitutions = true) {
+// null when the command or a body cannot be read or lies deeper than that (`state.body` then says it was a body): the caller
+// judges the raw text instead (`rawCommands`). With `substitutions`, also every command a substitution or a re-evaluated word
+// runs, so a denial of a simple command holds wherever the shell runs it.
+function effectiveCommands(command, depth = 0, substitutions = true, state = {}) {
   const lists = commandWords(command, { substitutions });
-  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+start|plan\s+run)\b/.test(command)) ? null : [];
+  if (!lists) {
+    if (depth) state.body = true;
+    return null;
+  }
   const out = [];
   for (const words of lists) {
     const eff = unwrapWords(words);
     if (!eff.length) continue;
     out.push(eff);
     const name = path.basename(eff[0]);
-    const flag = SHELLS.has(name) ? eff.findIndex((x, i) => i > 0 && /^-[A-Za-z]*c$/.test(x)) : -1;
-    const body = flag > 0 ? eff[flag + 1] : name === 'eval' ? eff.slice(1).join(' ') : undefined;
+    const body = isShell(name) ? shellScript(eff.slice(1)) : name === 'eval' ? eff.slice(1).join(' ') : undefined;
     if (typeof body !== 'string') continue;
     if (depth >= 4) {
-      if (/go-getter/.test(body)) return null;
-      continue;
+      state.body = true;
+      return null;
     }
-    const inner = effectiveCommands(body, depth + 1, substitutions);
+    const inner = effectiveCommands(body, depth + 1, substitutions, state);
     if (inner === null) return null;
     out.push(...inner);
   }
@@ -386,10 +410,14 @@ function approvalsStoreRefusal(project, payload) {
   const command = shellCommand(payload);
   if (typeof command === 'string') {
     if (STORE_LOCATION.test(command)) return 'blocked: GO_GETTER_HOME and XDG_STATE_HOME decide where the approvals live, so a person sets them; ask the user to run the command themselves';
-    const commands = effectiveCommands(command);
-    if (commands === null) return 'blocked: this command runs go-getter through a script that cannot be read, so it cannot be told from a forged approval; run go-getter directly or ask the user to run it';
-    for (const words of commands) {
-      if (path.basename(words[0]) === 'claude' && words.slice(1).some((a) => SESSION_REUSE.test(a))) return 'blocked: resuming or naming a host session from a tool call would submit a prompt as the user in this session; ask the user to run it themselves';
+    // A command that cannot be read is judged on its raw text by the same denials as one that can (`rawCommands`): whatever it
+    // names that is denied anywhere is denied, and no exception that depends on the exact shape of the command applies.
+    const state = {};
+    const read = effectiveCommands(command, 0, true, state);
+    const unreadable = read === null;
+    const refuse = (why) => (unreadable ? `blocked: this command cannot be read for certain, so everything its text names is judged; ${why.replace(/^blocked: /, '')}` : why);
+    for (const words of read ?? rawCommands(command)) {
+      if (path.basename(words[0]) === 'claude' && words.slice(1).some((a) => SESSION_REUSE.test(a))) return refuse('blocked: resuming or naming a host session from a tool call would submit a prompt as the user in this session; ask the user to run it themselves');
       let call = goGetterCall(words, { cwd: project });
       let wrapped = false;
       // `go-getter watch [--until done] -- <command>` runs the command after `--`: look at that one too.
@@ -401,18 +429,18 @@ function approvalsStoreRefusal(project, payload) {
       // The one exception is `hook handoff-check`, the parent's own command (delegation.md, Parent): it takes no host payload and, in the
       // exempt shape, only prints a saved verdict. Only in its exact shape (HANDOFF_CHECK_ONLY), and never for a subagent, which could
       // check a text in another agent's name. Every other word after `hook`, and none, is a host event.
-      const handoffCheck = call?.args[1] === 'handoff-check' && !wrapped && !isSubagentCall(payload) && HANDOFF_CHECK_ONLY.test(command);
-      if (call?.args[0] === 'hook' && !handoffCheck) return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
-      if (call?.args[0] === 'approvals' && ['add', 'allow', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
+      const handoffCheck = call?.args[1] === 'handoff-check' && !wrapped && !unreadable && !isSubagentCall(payload) && HANDOFF_CHECK_ONLY.test(command);
+      if (call?.args[0] === 'hook' && !handoffCheck) return refuse('blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports');
+      if (call?.args[0] === 'approvals' && ['add', 'allow', 'revoke'].includes(call.args[1])) return refuse(`blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`);
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
-      if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';
+      if (call?.args[0] === 'plan' && call.args[1] === 'approve') return refuse('blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>');
       // A blocking queue item is the owner's question: an agent that answered it would unblock its own run (plan step S6).
       // The owner's answer given through the host's question tool is a person's answer: while such asks outnumber the answers recorded, the
       // agent records it (a person at the prompt chose the option; the agent only writes it down).
       if (call?.args[0] === 'plan' && call.args[1] === 'queue' && call.args[2] === 'answer') {
-        if (hostAnswerAvailable(activeRun(project))) {
+        if (!unreadable && hostAnswerAvailable(activeRun(project))) {
           try { useHostAnswer(project); } catch { /* counting never changes the decision */ }
-        } else return 'blocked: an owner-queue item is answered by the person at the question tool (the run then records it) or by them directly: ! go-getter plan queue answer <id> <choice>';
+        } else return refuse('blocked: an owner-queue item is answered by the person at the question tool (the run then records it) or by them directly: ! go-getter plan queue answer <id> <choice>');
       }
       // A run changes what an agent may do without asking (decision 0130): a person starts and ends it.
       // `plan start --auto` and `plan stop` are the same acts as `run start` and `run end` (draft decision plan-autonomy).
@@ -425,14 +453,16 @@ function approvalsStoreRefusal(project, payload) {
         const continuing = !!activeRun(project);
         const why = call.args.includes('--grant') ? 'blocked: go-getter plan run --grant widens what the run may do (the grants come from the project\'s run-grants answer), so a person runs it; ask the user to run it themselves'
           : wrapped ? 'blocked: go-getter plan run is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>'
-          : continuing ? null : agentStartRefusal(project, command, runArgs.filter((a) => a !== '--json'));
-        if (why) return why;
+          : continuing && !unreadable ? null : agentStartRefusal(project, command, runArgs.filter((a) => a !== '--json'));
+        if (why) return refuse(why);
       } else if (runStart) {
         const why = wrapped ? 'blocked: go-getter run start is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>' : agentStartRefusal(project, command, call.args.slice(2).filter((a) => a !== '--auto'));
-        if (why) return why;
+        if (why) return refuse(why);
       }
       // Ending a run only removes authority, so any actor may do it (plan step S7); starting and widening stay with the approval.
     }
+    // An unreadable command that runs go-getter in a body, or names one of its person-only words, is refused whatever the words are.
+    if (unreadable && /go-getter/.test(command) && (state.body || /\b(?:approvals|approve|hook|run\s+start|plan\s+run)\b/.test(command))) return 'blocked: this command runs go-getter through a script that cannot be read, so it cannot be told from a forged approval; run go-getter directly or ask the user to run it';
   }
   const store = storeDir();
   const inStore = (abs) => abs === store || abs.startsWith(`${store}${path.sep}`);
@@ -720,7 +750,7 @@ function rawEffectTool(project, payload) {
   if (!rows.length) return null;
   const command = shellCommand(payload);
   const name = toolName(payload);
-  const commands = typeof command === 'string' ? effectiveCommands(command) ?? [] : [];
+  const commands = typeof command === 'string' ? effectiveCommands(command) ?? rawCommands(command) : [];
   return rows.find((r) => (name && name === r.tool) || commands.some((w) => path.basename(w[0]) === r.tool.split(/\s+/)[0])) ?? null;
 }
 
@@ -756,13 +786,28 @@ function policyFile(project, abs) {
   }
 }
 
+function rawPolicyFile(project, command) {
+  const home = (w) => (w.startsWith('~/') ? path.join(os.homedir(), w.slice(2)) : w);
+  const tokens = rawTokens(command).flatMap((t) => t.split(/[=,:]/)).filter((t) => t && !t.startsWith('-'));
+  const cwds = [project, ...tokens.filter((_, k) => /^(?:cd|pushd)$/.test(tokens[k - 1] ?? '')).map((t) => path.resolve(project, home(t)))];
+  for (const t of tokens) {
+    for (const cwd of cwds) {
+      const hit = policyFile(project, path.resolve(cwd, home(t)));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 function policyWriteRefusal(project, payload, host) {
   const name = toolName(payload)?.toLowerCase();
   const command = shellCommand(payload);
   let hit = null;
   if (typeof command === 'string') {
-    const commands = effectiveCommands(command);
-    if (commands === null) return null; // approvalsStoreRefusal already stops a body that cannot be read
+    const read = effectiveCommands(command);
+    // unreadable: a policy file its text names, from the project root or from a directory it names after `cd`, counts as written
+    if (read === null) hit = rawPolicyFile(project, command);
+    const commands = read ?? [];
     // a redirect to /dev/null writes nothing (`2>/dev/null` on a read must not make its operands look written)
     const redirect = /(?:^|[^<>=&|-])>>?(?![&(])/.test(command.replace(/(?:\d|&)?>>?\s*\/dev\/null\b/g, ' '));
     const resolve = (w, cwd) => path.resolve(cwd, w.startsWith('~/') ? path.join(os.homedir(), w.slice(2)) : w);
@@ -794,7 +839,25 @@ function policyWriteRefusal(project, payload, host) {
     : { deny: true, stopClass: 'policy-write', reason: `blocked: ${why}; ask the user to make the change or to run it with "! <command>".` };
 }
 
+// An argv whose program is not modelled is judged once per text of `argvTexts` (the argv itself, each element, each tail), each as
+// its own tool call, and the strictest decision stands: a denial, else a question, else the decision on the argv itself.
 function decidePreTool(project, payload, host) {
+  const input = toolInput(payload);
+  const field = TOOLS[toolName(payload)?.toLowerCase()] === 'shell' && input && typeof input === 'object' ? ['command', 'cmd'].find((k) => Array.isArray(input[k])) : undefined;
+  const texts = field && (field === 'command' || input.command === undefined) ? argvTexts(input[field]) : [];
+  if (texts.length < 2) return decideCall(project, payload, host);
+  let first;
+  let asked;
+  for (const text of texts) {
+    const d = decideCall(project, { ...payload, tool_input: { ...input, [field]: text } }, host);
+    if (d?.deny) return d;
+    if (d?.ask) asked ??= d;
+    first ??= d;
+  }
+  return asked ?? first;
+}
+
+function decideCall(project, payload, host) {
   let exempt;
   const forged = approvalsStoreRefusal(project, payload);
   if (forged) return { deny: true, reason: forged };
