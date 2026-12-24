@@ -249,6 +249,8 @@ export function hostHookOutputs(project, hosts, enabled, session = false, stop =
   // Hosts whose stop event can keep the agent working (capability hooks.blockStop) get the gate; the rest stay advisory.
   const caps = packageCapabilities();
   const canStop = (host) => stop && caps[host]?.hooks.blockStop === true;
+  // The handoff check rides on the tool hooks, where the host can refuse a stop; it acts only inside an active run.
+  const canCheckHandoff = (host) => enabled && caps[host]?.hooks.blockStop === true;
   // Tool-output redaction rides on the restricted-path guardrails, where the host can replace output (hooks.rewriteOutput).
   const canRedact = (host) => (enabled || pii) && caps[host]?.hooks.rewriteOutput === true;
   // The pseudonym map is deleted when a session ends, on the hosts that document such an event (facts 0003-0008).
@@ -266,7 +268,7 @@ export function hostHookOutputs(project, hosts, enabled, session = false, stop =
   for (const host of hosts) {
     const hookFile = hostOp(host, 'describe').hookFile;
     if (hookFile && wanted(hookFile, host)) {
-      const events = { userPrompt: enabled && caps[host]?.hooks?.userPrompt ? plain(host, 'user-prompt') : null, preTool: enabled ? ccLike(host) : null, postTool: canRedact(host) ? ccLike(host, 'post-tool') : null, sessionStart: session ? plain(host, 'session-start') : null, sessionEnd: canEnd(host) ? plain(host, 'session-end') : null, stop: canStop(host) ? plain(host, 'stop') : null };
+      const events = { userPrompt: enabled && caps[host]?.hooks?.userPrompt ? plain(host, 'user-prompt') : null, preTool: enabled ? ccLike(host) : null, postTool: canRedact(host) ? ccLike(host, 'post-tool') : null, sessionStart: session ? plain(host, 'session-start') : null, sessionEnd: canEnd(host) ? plain(host, 'session-end') : null, stop: canStop(host) ? plain(host, 'stop') : null, subagentStop: canCheckHandoff(host) ? plain(host, 'subagent-stop') : null };
       const settings = hostOp(host, 'hookSettings', { current: read(hookFile), plugin, events });
       out[settings.file] = json(settings.config);
     }

@@ -182,3 +182,14 @@ test('the Claude Code adapter installs SubagentStop from the subagentStop event 
   const off = hostOp('claude-code', 'hookSettings', { current: on.config, plugin: null, events: base });
   assert.equal(off.config.hooks?.SubagentStop, undefined);
 });
+
+test('apply installs the SubagentStop hook where hooks are on and the host can refuse a stop', async () => {
+  const { hostHookOutputs } = await import('../src/apply.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'gg-handoff-apply-'));
+  try {
+    const on = JSON.parse(hostHookOutputs(dir, ['claude-code'], true, false, false, false, false, () => ({}))['.claude/settings.json'].content);
+    assert.match(on.hooks.SubagentStop[0].hooks[0].command, /hook subagent-stop/);
+    const off = hostHookOutputs(dir, ['claude-code'], false, true, false, false, false, () => ({}))['.claude/settings.json'];
+    assert.equal(JSON.parse(off.content).hooks?.SubagentStop, undefined, 'no entry when the tool hooks are off');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
