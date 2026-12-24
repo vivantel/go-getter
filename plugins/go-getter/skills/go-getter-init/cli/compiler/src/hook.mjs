@@ -211,25 +211,30 @@ const hasGateFloor = (host) => Boolean((capabilities ??= packageCapabilities())[
 // Whether the host's pre-tool hook can ask the person to approve a call (facts 0003 to 0008): only where the capability says so.
 const canPrompt = (host) => Boolean((capabilities ??= packageCapabilities())[host]?.hooks?.askPreTool);
 
-// The command of a shell tool call as text: a Codex-style argv of `sh -c <script>` is its script.
+// An argv-style command (no host adapter here sends one today; Codex-style payloads may) as the text the shell would run: for
+// `sh|bash|zsh|dash|ksh [options] -c <script> [args]` the script (the elements after it are only `$0` and the positional
+// parameters), for any other argv its words, each quoted when it holds anything a shell would read as more than a plain word.
+const ARGV_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash']);
+function argvText(argv) {
+  const words = argv.map(String);
+  if (ARGV_SHELLS.has(path.basename(words[0] ?? ''))) {
+    const flag = words.findIndex((w, i) => i > 0 && /^-[A-Za-z]*c$/.test(w));
+    if (flag > 0 && words.slice(1, flag).every((w) => /^[-+]/.test(w)) && flag + 1 < words.length) return words[flag + 1];
+  }
+  return words.map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
+}
+
+// The command of a shell tool call as text; an argv is read by `argvText`.
 function shellCommand(payload) {
   if (TOOLS[toolName(payload)?.toLowerCase()] !== 'shell') return undefined;
   const input = toolInput(payload);
   const command = typeof input === 'string' ? input : input?.command ?? input?.cmd;
-  if (Array.isArray(command)) return /^-\w*c$/.test(command[1] ?? '') ? String(command.at(-1)) : command.join(' ');
+  if (Array.isArray(command)) return argvText(command);
   return typeof command === 'string' ? command : undefined;
 }
 
-// A shell call's command as text for reading it word by word: a Codex-style argv keeps its words (each quoted), except
-// `sh -c <script>`, which is its script.
-function shellText(payload) {
-  if (TOOLS[toolName(payload)?.toLowerCase()] !== 'shell') return undefined;
-  const input = toolInput(payload);
-  const command = typeof input === 'string' ? input : input?.command ?? input?.cmd;
-  if (!Array.isArray(command)) return typeof command === 'string' ? command : undefined;
-  if (/^-\w*c$/.test(command[1] ?? '')) return String(command.at(-1));
-  return command.map((w) => `'${String(w).replace(/'/g, `'\\''`)}'`).join(' ');
-}
+// A shell call's command as text for reading it word by word: the same text.
+const shellText = shellCommand;
 
 // The worktree a command moves into first (`cd <dir> && ...`) when it is a worktree of this repository and the command
 // changes directory nowhere else, so the state of the commands after it can be read there; null otherwise.
@@ -294,7 +299,7 @@ function identityGate(project, entry, payload, host) {
     if (hasNativeAsk(host)) return null;
     return { deny: true, guardrail: entry.guardrail, reason: `blocked by guardrail ${entry.guardrail}: "${text}" is an outward command and needs a human; ask the user to run it themselves` };
   };
-  const parsed = commandWords(command);
+  const parsed = commandWords(command, { substitutions: true });
   if (!parsed) {
     // unreadable: the conservative reading of the text
     const sub = subs.find((x) => new RegExp(x.split(' ').join('\\s+')).test(command));
@@ -350,9 +355,10 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const HANDOFF_CHECK_ONLY = /^[ \t]*go-getter[ \t]+hook[ \t]+handoff-check(?=(?:[ \t]+\S+)*[ \t]+--agent[ \t])(?:[ \t]+(?:--agent[ \t]+[A-Za-z0-9][A-Za-z0-9_-]{0,63}|--reviewer|--worker))+[ \t]*$/;
 
 // The simple commands of `command` with wrappers stripped, and those inside `sh -c '...'` and `eval ...` bodies (to a depth), or
-// null when a body that names go-getter cannot be read.
-function effectiveCommands(command, depth = 0) {
-  const lists = commandWords(command);
+// null when a body that names go-getter cannot be read or lies deeper than that. With `substitutions`, also every command a
+// substitution or a re-evaluated word runs, so a denial of a simple command holds wherever the shell runs it.
+function effectiveCommands(command, depth = 0, substitutions = true) {
+  const lists = commandWords(command, { substitutions });
   if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+start|plan\s+run)\b/.test(command)) ? null : [];
   const out = [];
   for (const words of lists) {
@@ -362,11 +368,14 @@ function effectiveCommands(command, depth = 0) {
     const name = path.basename(eff[0]);
     const flag = SHELLS.has(name) ? eff.findIndex((x, i) => i > 0 && /^-[A-Za-z]*c$/.test(x)) : -1;
     const body = flag > 0 ? eff[flag + 1] : name === 'eval' ? eff.slice(1).join(' ') : undefined;
-    if (typeof body === 'string' && depth < 4) {
-      const inner = effectiveCommands(body, depth + 1);
-      if (inner === null) return null;
-      out.push(...inner);
+    if (typeof body !== 'string') continue;
+    if (depth >= 4) {
+      if (/go-getter/.test(body)) return null;
+      continue;
     }
+    const inner = effectiveCommands(body, depth + 1, substitutions);
+    if (inner === null) return null;
+    out.push(...inner);
   }
   return out;
 }
@@ -434,7 +443,8 @@ function approvalsStoreRefusal(project, payload) {
   // Operands resolve against the directory the shell is in at that point, so `cd <dir> && cp x approvals.json` is read as the file it is.
   const command2 = shellCommand(payload);
   if (typeof command2 === 'string') {
-    const commands = effectiveCommands(command2) ?? [];
+    // (a substitution runs in a subshell, so its `cd` moves nothing: this walk reads the top-level commands, and `shellOperands` below reads inside)
+    const commands = effectiveCommands(command2, 0, false) ?? [];
     const walked = walkCwd(commands, project);
     for (const { words, cwd } of walked) {
       if (INTERPRETERS.has(path.basename(words[0])) && STORE_FILES.test(words.slice(1).join(' '))) return refusal;
