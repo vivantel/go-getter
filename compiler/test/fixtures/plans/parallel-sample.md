@@ -49,12 +49,12 @@ Do: write the failing test, then export `parseFilter(text)` from `src/filter.mjs
 Done-when: the Check passes for one filter, two filters and a malformed one.
 
 ### 1.3 Run the export tests in CI — [ ]‖
-Class: implement · Effort: low · Tier: small · Needs: none · Check: `grep -q 'node --test test/' .github/workflows/ci.yml`
+Class: implement · Effort: low · Tier: small · Needs: none · Check: `grep -q 'node --test' .github/workflows/ci.yml`
 Owner: agent
 Scope: .github/workflows/ci.yml
 Run: Wave A1 · Cluster: CI · Owns: .github/workflows/ci.yml · Executor: implementer · Review: in 2.2
 Context: CI runs only the lint job.
-Do: add a job to `.github/workflows/ci.yml` that runs `node --test test/`.
+Do: add a job to `.github/workflows/ci.yml` that runs `node --test`.
 Done-when: the Check passes and the workflow file parses.
 
 ### 1.4 Write the manual page — [ ]
@@ -78,10 +78,10 @@ Done-when: the Check passes on a filtered and an unfiltered report.
 ### 2.2 Review the change — [ ]
 Class: review · Effort: high · Needs: 1.3, 1.4, 2.1 · Check: `grep -Eq '^(PASS|NOTES)' docs/plans/evidence/export-review.md`
 Owner: agent
-Scope: none
-Run: Wave B · Cluster: Review · Owns: nothing, read-only · Executor: reviewer · Review: is the review, by a fresh read-only agent
+Scope: docs/plans/evidence/export-review.md
+Run: Wave B · Cluster: Review · Owns: docs/plans/evidence/export-review.md · Executor: reviewer · Review: is the review, by a fresh read-only agent
 Context: a small diff, so one reviewer reads it whole.
-Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict to `docs/plans/evidence/export-review.md`, and copy it into the pull request body when that opens.
+Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict to `docs/plans/evidence/export-review.md`, and pass the verdict line in the `--why` of the command that opens the pull request.
 Done-when: the Check passes.
 
 ## Phase 2: land

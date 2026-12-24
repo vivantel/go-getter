@@ -103,12 +103,15 @@ The rules for clusters, slots, briefs and review are in `../../shared/delegation
 2. Steps whose owned paths overlap never share a wave: merge them into one cluster (one agent, one step or a chain of steps) or order them with `Needs`. Shared, lock and generated files belong to one step.
 3. Plan at most 3 agents at once by default (the project's `max-concurrent` answer overrides), reviewers included, each cluster in its own slot. A wider wave splits into sub-waves, longest chain first: a step of the later sub-wave names in `Needs` the step whose slot it takes, and its `Context` says the need is for the slot only. Leave these slot needs out of the critical path.
 4. Put a "Run order" block near the top: the waves side by side, each step with its cluster, then the critical path. A wave is not a `## Phase` heading: a run stops at the end of a phase, so use phases for units of delivery.
+5. Write steps in run order: no step before one it needs, and an `Owner: human` or `Class: plan` step after every step that does not wait for it, because a run stops at the first unfinished step in the file.
 
 State the build venue once near the top (runner or local), from the project's rules; look it up, do not ask when a rule answers it. No step assumes a build that those rules forbid: its `Check` then reads the runner's result.
 
 ### Name the executor
 
 A plan names no model, in `Run:` or anywhere else. `Executor:` is the agent role that does the step, taken from its `Class` in the project's roster: `planner` (plan), `explorer` (explore, research included), `implementer` (implement), `reviewer` (review), `tester` (debug); `human` for an `Owner: human` step. A project whose roster has other ids uses those; with no roster, or no role for the class, write `general`. The run delegates to that role and routing picks the model then. State once in the plan that a hook's routing wins, and that a step run by another executor than its `Run:` line says so in the handoff.
+
+A step that changes production code is `implement`, not `debug`: a tester does not change it. A read-only role returns its findings or draft, and the run's parent writes the file.
 
 The role follows from the class, not from the kind of work. `Effort:` and `Tier:` say what the work needs; they are advisory, since routing goes by class and reads neither. Defaults:
 
@@ -136,9 +139,10 @@ The interview settles how to split the outcome. For every question a step would 
 ### Plan the reviews
 
 - Every change outside docs gets a review step, which names the steps it covers in `Needs`; one review step may cover a wave. Reviewers are always fresh and read-only, never the author.
+- A review step carries the highest `Data:` of the steps it covers.
 - A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, its paths in `Scope`), then by one cross-slice pass that needs all three.
 - A hand-resolved merge is reviewed with two diffs: the squash diff and `git show --cc`.
-- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase. A review shares the phase of every step it covers, or the pull request can open unreviewed. An owner-only merge also needs `landing: pr-only`, stated in the plan: `ship` would merge on green.
+- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase. A review shares the phase of every step it covers, or the pull request can open unreviewed. An owner-only merge also needs `pr-only` landing: state `landing: pr-only` in the plan, and read the project's `landing` answer. If that is not `pr-only`, write that the plan's `pr-only` binds the run, and put it in the Owner queue.
 
 ### End with State
 

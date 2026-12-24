@@ -89,8 +89,12 @@ const DELEGATION = {
   'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
   'escalation is bounded by the router and ends at a human': /escalate only up to the router's maximum, then queue it/i,
   'an escalation keeps the data class': /--escalate [^`]*\[--data-class <class>\]/,
-  'no model from the router means nothing is spawned': /no `delegateModel`[^\n]*spawn nothing[^\n]*owner/i,
+  'a router that answers human means nothing is spawned': /`action: human`, spawn nothing[^\n]*owner/i,
   'a Data step is inline only on an eligible model': /`Data:` step inline only[^\n]*`options`/,
+  'a plan that leaves the merge to a person is never shipped': /leaves the merge to a person[^\n]*`go-getter pr`[^\n]*never[^\n]*`ship`/i,
+  'without cost-routing a delegation still happens': /not adopted[^\n]*without a model[^\n]*`Data:`[^\n]*queue/i,
+  'the review of a Data step is routed with its class': /review[^\n]*`Data:`[^\n]*--class review --data-class/i,
+  'the verdict is passed to pr or ship, not edited in': /`--why`[^\n]*`gh pr edit`/,
   'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
   'a step with Data is routed with its data class, not by the hook': /`Data:`[^\n]*always[^\n]*--data-class/i,
 };

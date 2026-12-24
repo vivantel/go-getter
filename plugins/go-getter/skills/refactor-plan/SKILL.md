@@ -30,7 +30,7 @@ List facts or decisions that will be stale once the refactor lands, and recommen
 
 ## End of session
 
-If the project has a plan in `docs/plans/`, run `go-getter plan next --json` and end with its numbered options (at most 4), noting where the refactor's phases would fit among them.
+If the project has a plan in `docs/plans/`, run `go-getter plan next --json <plan>` and end with its numbered options (at most 4), noting where the refactor's phases would fit among them.
 
 ## Out of scope
 

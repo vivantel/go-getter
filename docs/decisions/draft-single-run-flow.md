@@ -13,7 +13,7 @@ supersedes: [draft-plan-autonomy]
 Accepted 2026-12-02 by the owner. Design: `docs/plans/assets/single-run-flow-design.md`. Plan: `docs/plans/single-run-flow.md`.
 
 1. **One loop.** `go-getter plan next` is the only entry point. A run record present adds caps, grants and the counted stop codes; none present is the manual loop. `plan next --auto`, `plan start --auto` and `go-getter run` stay as deprecated spellings for one release, then are deleted.
-2. **One skill.** `run-plan` replaces `autonomous-run`; delegation is its `delegation.md`. `ship` is the per-step finish the loop calls.
+2. **One skill.** `run-plan` replaces `autonomous-run`; delegation is its `delegation.md`. `ship` is the per-step finish the loop calls. (The file has since moved: see `draft-delegation-rules-are-shared`.)
 3. **Stops by what unblocks the run.** Five classes: `owner`, `time`, `blocked`, `external`, `continue`; every code (the five of 0130, `plan-unapproved`, and the new `window`, `external-red`, `context`) belongs to exactly one. A run ends at a stop and reports; a new session resumes from the State section, generated from the markers, the run record and the issue state.
 4. **Human decisions in advance, in batch.** One start sheet (plan hash, command shapes, long-lead owner actions, `default` decisions, caps, `delivery`, `empty-run`) is approved in one act. A shape nobody foresaw is denied, queued and its steps skipped; it never interrupts. Questions are asked once, at a stop, from a queue of `blocking`, `default` and `fyi` items (extends 0168 from units to runs).
 5. **A run reads the branch it is on**, after merging the default branch; it refuses on a conflict, a dirty tree or a failed fetch.

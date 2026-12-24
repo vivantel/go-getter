@@ -103,3 +103,18 @@ test('the sample plan does not wait on a pull request that its own phase holds b
 });
 
 test('the sample plan names no model', () => assert.doesNotMatch(sample, /\b(claude|opus|sonnet|haiku|fable|gpt|gemini)\b|Model:/i));
+
+// A run stops at the first unfinished step in file order, so a step may not stand before one it needs.
+test('the sample plan is written in run order', () => {
+  const seen = new Set();
+  for (const step of plan.steps) {
+    for (const need of step.needs) assert.ok(seen.has(need), `${step.id} stands before ${need}, which it needs`);
+    seen.add(step.id);
+  }
+});
+
+test('the skill states the run order, the landing conflict and the Data class of a review', () => {
+  assert.match(skill, /Write steps in run order[^\n]*first unfinished step/);
+  assert.match(skill, /plan's `pr-only` binds[^\n]*Owner queue/);
+  assert.match(skill, /highest `Data:` of the steps it covers/);
+});
