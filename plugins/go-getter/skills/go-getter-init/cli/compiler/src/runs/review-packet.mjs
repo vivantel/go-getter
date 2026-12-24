@@ -5,7 +5,8 @@
 // What a rule declares, in the frontmatter this knowledge-base format has (there is no `paths:` or `globs:` key):
 //   paths  the path arguments of its builtin checks (`go-getter.enforcement[].run: builtin:<id> path=… paths=… file=… files=… patterns=…`)
 //          and `go-getter.restricted-paths`. A check that is a shell command names the tool that runs, not what the rule governs, so it
-//          declares no path.
+//          declares no path. `builtin:gitignore-includes` reads `.gitignore`, so it declares that file (its `patterns` are the lines
+//          the file must hold; they stay declared too, since a changed path they name is what the rule keeps out of the repository).
 //   tags   the `tags` list.
 // A rule is left out only when what it declares rules it out:
 //   - it declares paths and none matches a changed path (and none of its tags is a tag or Class of the steps), or
@@ -13,6 +14,9 @@
 // Everything else is listed: under Matched with the reason, or under Unscoped when nothing it declares can be compared with this change
 // (no paths and no tags, tags only while a step names no `Tags:`, or frontmatter that does not parse). A decision that is superseded or
 // expired is not a rule in force and is counted apart.
+// Generated paths (see `generatedRoots`) are left out of diff.patch and of the line count that names the depth: the reviewer reads the
+// source they are built from. They stay in `changed`, so no rule is left out because of that, and packet.json lists them.
+// Limits: a field of spec.md is the first line the plan's parser keeps of it (a continuation line of Do or Context is not carried).
 // Deterministic: plan order for steps, path order for rules, no time and no absolute path in any file.
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -24,8 +28,11 @@ import { matchesAny } from '../glob.mjs';
 import { loadArtifacts } from '../refs.mjs';
 import { parseRun } from '../packs.mjs';
 import { checkDir } from './finish.mjs';
+import { GENERATED_ROOTS } from '../build.mjs';
+import { PLUGIN_DIR } from '../emit.mjs';
+import { readManifest } from '../manifest.mjs';
 
-// The review depth, from the size of the diff in the packet (added plus removed lines) and from `Data:` on a step:
+// The review depth, from the size of the diff in the packet (added plus removed lines, generated paths not counted) and from `Data:` on a step:
 //   light     fewer than LIGHT_BELOW_LINES changed lines and no step carries Data
 //   deep      a step carries Data (the change handles classed data), or more than DEEP_ABOVE_LINES changed lines
 //   standard  everything between
@@ -39,7 +46,7 @@ export function reviewDepth(changedLines, hasData) {
 export const UNRESTRICTED = 'The reviewer\'s reading of code is unrestricted: this packet narrows the rule files, not the code.';
 const PATH_ARGS = ['path', 'paths', 'file', 'files', 'patterns'];
 const NOT_IN_FORCE = ['superseded', 'expired'];
-const SPEC_FIELDS = ['Do', 'Done-when', 'Scope', 'Context'];
+const SPEC_FIELDS = ['Do', 'Done-when', 'Check', 'Scope', 'Context'];
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 const quiet = (cwd, ...args) => {
@@ -65,7 +72,9 @@ export function declaredPaths(data) {
     } catch {
       continue;
     }
-    if (parsed.kind === 'builtin') for (const k of PATH_ARGS) named.push(...csv(parsed.args[k]));
+    if (parsed.kind !== 'builtin') continue;
+    for (const k of PATH_ARGS) named.push(...csv(parsed.args[k]));
+    if (parsed.id === 'gitignore-includes') named.push('.gitignore');
   }
   const restricted = gg?.['restricted-paths'];
   for (const r of Array.isArray(restricted) ? restricted : [restricted]) named.push(...csv(typeof r === 'object' && r ? r.path : r));
@@ -126,21 +135,50 @@ function defaultBase(dir) {
 
 const DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--src-prefix=a/', '--dst-prefix=b/'];
 
-function readDiff(dir, range) {
-  const patch = git(dir, ...DIFF, ...range);
-  let added = 0;
-  let removed = 0;
-  for (const line of git(dir, ...DIFF, '--numstat', ...range).split('\n').filter(Boolean)) {
-    const [a, r] = line.split('\t');
-    added += Number(a) || 0; // a binary file counts `-`
-    removed += Number(r) || 0;
+// The paths of a checkout that a tool writes and nobody edits by hand, as roots (a file, or a directory with all under it): the files
+// `go-getter apply` owns whole (the `files` of its manifest; a file it owns in part, such as AGENTS.md, is source) and, in a go-getter
+// source checkout (the plugin directory beside `src/`: what `check generated` rebuilds), the build's GENERATED_ROOTS.
+export function generatedRoots(dir) {
+  let owned = [];
+  try {
+    owned = Object.keys(readManifest(dir)?.files ?? {});
+  } catch {
+    // an unreadable manifest names nothing
   }
-  const changed = new Set();
-  for (const line of git(dir, ...DIFF, '--name-status', ...range).split('\n').filter(Boolean)) for (const p of line.split('\t').slice(1)) changed.add(p);
-  return { patch, added, removed, changed: [...changed].sort() };
+  const built = existsSync(path.join(dir, 'src')) && existsSync(path.join(dir, PLUGIN_DIR)) ? GENERATED_ROOTS : [];
+  return [...new Set([...owned, ...built])].sort();
 }
 
-function specText({ rel, steps, repo, depth, lines, range, files }) {
+const total = (files) => {
+  const added = files.reduce((n, f) => n + f.added, 0);
+  const removed = files.reduce((n, f) => n + f.removed, 0);
+  return { added, removed, changed: added + removed };
+};
+
+// The change of a range: { patch, lines, changed, generated: { paths, lines } }. Paths are read with `-z`, as they are named: without
+// it git C-quotes a name with non-ASCII characters, quotes or tabs, and no declared path would match it. A renamed file names both
+// its paths. A file is generated when every path of it is under a root; the patch leaves those roots out.
+function readDiff(dir, range, roots) {
+  const under = (p) => roots.some((r) => p === r || p.startsWith(`${r}/`));
+  const files = [];
+  const fields = git(dir, ...DIFF, '--numstat', '-z', ...range).split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const m = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(fields[i]);
+    if (!m) continue;
+    const paths = m[3] ? [m[3]] : [fields[++i], fields[++i]]; // a rename: an empty name, then the old and the new path
+    files.push({ added: Number(m[1]) || 0, removed: Number(m[2]) || 0, paths, generated: paths.every(under) }); // a binary file counts `-`
+  }
+  const patch = git(dir, ...DIFF, ...range, '--', '.', ...roots.map((r) => `:(exclude,literal)${r}`));
+  const made = files.filter((f) => f.generated);
+  return {
+    patch,
+    lines: total(files.filter((f) => !f.generated)),
+    changed: [...new Set(files.flatMap((f) => f.paths))].sort(),
+    generated: { paths: [...new Set(made.flatMap((f) => f.paths))].sort(), lines: total(made) },
+  };
+}
+
+function specText({ rel, steps, repo, depth, lines, range, files, generated, warnings }) {
   const head = [
     `# Review packet: step${steps.length > 1 ? 's' : ''} ${steps.map((s) => s.id).join(', ')} of ${rel}`,
     '',
@@ -148,9 +186,12 @@ function specText({ rel, steps, repo, depth, lines, range, files }) {
     `Depth: ${depth} (${lines.changed} changed lines, ${lines.added} added and ${lines.removed} removed; ${steps.some((s) => s.data) ? 'a step carries Data' : 'no step carries Data'}; light is under ${LIGHT_BELOW_LINES} lines with no Data, deep is over ${DEEP_ABOVE_LINES} lines or with Data, standard is the rest).`,
     `Change: ${range.since ? `since ${range.since}` : `${range.base}...HEAD`} at ${range.head}${repo ? `, in the checkout of ${repo}` : ''}.`,
     `Files of this packet: ${files.join(', ')}.${files.includes('findings.md') ? ' diff.patch holds only the change made after the findings in findings.md.' : ''}`,
+    ...(generated.paths.length ? [`Generated: ${generated.paths.length} generated path${generated.paths.length > 1 ? 's' : ''} (${generated.lines.changed} changed lines) ${generated.paths.length > 1 ? 'are' : 'is'} left out of diff.patch and of the depth; review the source they are built from (packet.json lists them).`] : []),
+    ...warnings.map((w) => `Warning: ${w}`),
+    'Each field below is the first line of the field in the plan; the plan has the rest.',
   ];
   const body = steps.flatMap((s) => {
-    const value = (k) => (k === 'Scope' ? (s.scope?.length ? s.scope.join(', ') : s.fields.Scope) : s.fields[k]);
+    const value = (k) => (k === 'Scope' ? (s.scope?.length ? s.scope.join(', ') : s.fields.Scope) : k === 'Check' ? s.check : s.fields[k]);
     return ['', `## Step ${s.id}: ${s.title}`, ...SPEC_FIELDS.filter((k) => value(k)).map((k) => `${k}: ${value(k)}`)];
   });
   return `${[...head, ...body].join('\n')}\n`;
@@ -184,7 +225,9 @@ export function reviewPacket({ project, file, ids, base, since, findings, repoDi
   const repos = [...new Set(steps.map((s) => s.fields?.Repo?.trim() ?? ''))];
   if (repos.length > 1) throw new Error(`steps ${ids.join(', ')} name different repositories (${repos.map((r) => r || 'this project').join(', ')}); one packet reviews one checkout`);
   const repo = repos[0] || null;
-  const dir = checkDir(project, repo, repoDir, cwd);
+  // `--repo-dir` may name a directory inside the checkout: git diffs the whole checkout, so the rules are read from its root too.
+  const given = checkDir(project, repo, repoDir, cwd);
+  const dir = quiet(given, 'rev-parse', '--show-toplevel') || given;
 
   if (since && !findings) throw new Error('--since needs --findings <file>: a second-round packet carries the earlier findings');
   if (findings && !since) throw new Error('--findings goes with --since <sha>');
@@ -209,8 +252,10 @@ export function reviewPacket({ project, file, ids, base, since, findings, repoDi
     range = { base: ref, head };
     gitRange = [`${ref}...HEAD`];
   }
-  const diff = readDiff(dir, gitRange);
-  const lines = { added: diff.added, removed: diff.removed, changed: diff.added + diff.removed };
+  const diff = readDiff(dir, gitRange, generatedRoots(dir));
+  const { lines, generated } = diff;
+  // An empty diff is a wrong base or work that is not committed far more often than a change of nothing: say so, in every output.
+  const warnings = diff.changed.length ? [] : [`the diff is empty (${since ? `since ${range.since.slice(0, 7)}` : `${range.base}...HEAD`}): check the base, and that the work is committed`];
   const data = steps.filter((s) => s.data).map((s) => s.id);
   const depth = reviewDepth(lines.changed, data.length > 0);
   const stepTags = steps.map((s) => csv(s.fields?.Tags));
@@ -229,18 +274,20 @@ export function reviewPacket({ project, file, ids, base, since, findings, repoDi
     data,
     tags,
     changed: diff.changed,
+    generated: { ...generated, inDiff: false },
+    warnings,
     files,
     rules: { matched: rules.matched.map(({ file: f, reason }) => ({ file: f, reason })), unscoped: rules.unscoped.map(({ file: f, reason }) => ({ file: f, reason })), leftOut: rules.leftOut, inactive: rules.inactive },
   };
   const name = `${stemOf(file)}-${packet.steps.join('+')}${since ? `-since-${range.since.slice(0, 7)}` : ''}`;
   const target = out ? path.resolve(cwd, out) : path.join(project, '.go-getter', 'state', 'review-packets', name);
   mkdirSync(target, { recursive: true });
-  writeFileSync(path.join(target, 'spec.md'), specText({ rel, steps, repo, depth, lines, range, files }));
+  writeFileSync(path.join(target, 'spec.md'), specText({ rel, steps, repo, depth, lines, range, files, generated, warnings }));
   writeFileSync(path.join(target, 'diff.patch'), diff.patch);
   writeFileSync(path.join(target, 'rules.md'), rulesText(rules));
   if (findingsText === null) rmSync(path.join(target, 'findings.md'), { force: true });
   else writeFileSync(path.join(target, 'findings.md'), findingsText);
   writeFileSync(path.join(target, 'packet.json'), `${JSON.stringify(packet, null, 2)}\n`);
   const shown = posix(path.relative(cwd, target)) || '.';
-  return { dir: target, packet, line: `${shown}: depth ${depth}; ${lines.changed} changed lines; rules: ${rules.matched.length} matched, ${rules.unscoped.length} unscoped` };
+  return { dir: target, packet, line: `${shown}: depth ${depth}; ${lines.changed} changed lines; rules: ${rules.matched.length} matched, ${rules.unscoped.length} unscoped${generated.paths.length ? `; ${generated.lines.changed} lines of ${generated.paths.length} generated paths left out` : ''}${warnings.map((w) => `; warning: ${w}`).join('')}` };
 }

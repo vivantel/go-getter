@@ -65,6 +65,22 @@ function freeSlots(project) {
   }
 }
 
+// Why a step may not be handed out now, apart from its Needs: { code, reason } or null. The one gate of a run's next step
+// (`nextInRun`) and of `plan wave` (runs/wave.mjs), so a step a run stops on is never offered as a wave either.
+export function runGate(step, run = null, now = new Date()) {
+  const id = step.id;
+  // A plan-class step drafts a design for the owner's sign-off, so a run stops on it by default (the same as `Human:`).
+  if (step.class === 'plan' && !step.human) return { code: 'human-needed', reason: `step ${id} is a plan-class step: its design needs the owner's sign-off` };
+  const gate = stepGate(step, now);
+  if (gate) return { code: gate.code, reason: gate.reason };
+  if (step.state === 'blocked') return { code: 'human-needed', reason: `step ${id} is blocked` };
+  const outside = run?.counters?.external?.[id];
+  if (outside) return { code: 'external-red', reason: `step ${id} is red for a cause outside the diff: ${outside}; record it in the report, do not fix it here, do not land` };
+  const attempts = run?.counters?.attempts?.[id] ?? 0;
+  if (attempts >= MAX_ATTEMPTS) return { code: 'red-attempts', reason: `step ${id} failed ${attempts} fix attempts` };
+  return null;
+}
+
 // Read-only: spend is settled (`settleSpend`) by the caller, never here.
 // { step } for the next step to do, { done: true } when the range is finished, { stop: { code, step?, reason } } otherwise.
 export function nextInRun(project, { env = process.env, record = true } = {}) {
@@ -132,15 +148,9 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     if (!step || ['done', 'moved'].includes(step.state)) continue;
     if (run.counters?.skipped?.[id]) continue; // a shape it needs is not on the start sheet; the item is queued (plan step S7)
     if (unapproved) return stop('plan-unapproved', unapproved, id);
-    // A plan-class step drafts a design for the owner's sign-off, so a run stops on it by default (the same as `Human:`).
-    if (step.class === 'plan' && !step.human) return stop('human-needed', `step ${id} is a plan-class step: its design needs the owner's sign-off`, id);
-    const gate = stepGate(step);
-    if (gate) return stop(gate.code, gate.reason, id);
-    if (step.state === 'blocked') return stop('human-needed', `step ${id} is blocked`, id);
-    const outside = run.counters?.external?.[id];
-    if (outside) return stop('external-red', `step ${id} is red for a cause outside the diff: ${outside}; record it in the report, do not fix it here, do not land`, id);
+    const held = runGate(step, run);
+    if (held) return stop(held.code, held.reason, id);
     const attempts = run.counters?.attempts?.[id] ?? 0;
-    if (attempts >= MAX_ATTEMPTS) return stop('red-attempts', `step ${id} failed ${attempts} fix attempts`, id);
     const open = openNeeds(plan, step, external);
     if (open.length) return stop('needs-open', `step ${id} needs ${open.join(', ')}, which is not done`, id);
     const brief = (st, n) => ({ id: st.id, title: st.title, state: st.state, check: st.check ?? null, doneWhen: st.doneWhen ?? null, brief: stepBrief(path.join(project, run.plan), st, planText), ...(st.fields.Issue ? { issue: st.fields.Issue } : {}), attempts: n });
