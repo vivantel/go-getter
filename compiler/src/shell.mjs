@@ -309,10 +309,41 @@ export function shellOperands(command) {
   }
 }
 
-// The words of each top-level command of `text` (a script line, an npm script), or null when it cannot be read.
-export function commandWords(text) {
+// Commands whose arguments bash evaluates a second time, as an array subscript or as arithmetic, even when they were written inside
+// single quotes: `printf -v 'x[$(cmd)]'`, `read`, `declare`/`typeset`/`local` assignments, `unset`, `[[ -v ]]`, `test -v`, `let`.
+const REEVALUATING = new Set(['printf', 'read', 'readarray', 'mapfile', 'declare', 'typeset', 'local', 'export', 'readonly', 'unset', 'let', 'test', '[', '[[']);
+// Arithmetic (`$(( ))`, `(( ))`, `$[ ]`) evaluates the value of a variable it names again, so a word of the same text may be run.
+const ARITHMETIC = /\(\(|\$\[/;
+const HOLDS_SUBSTITUTION = /\$\(|`/;
+
+// Adds to `out` the words of every command of `commands` that the shell runs: those inside its command and process substitutions
+// (to any depth, each before the command that holds it), inside an unquoted heredoc body, and inside a word bash evaluates again.
+function runWords(commands, out, depth, arithmetic) {
+  if (depth > MAX_DEPTH) throw new Unreadable('nested too deeply');
+  for (const cmd of commands) {
+    for (const subs of cmd.subs) runWords(subs, out, depth + 1, arithmetic);
+    for (const h of cmd.heredocs) {
+      if (!h.quoted) for (const subs of bodySubstitutions(h.body)) runWords(subs, out, depth + 1, arithmetic);
+    }
+    if (arithmetic || REEVALUATING.has(commandOf(cmd.words).name)) {
+      for (const w of cmd.words) {
+        if (HOLDS_SUBSTITUTION.test(w)) for (const subs of bodySubstitutions(w)) runWords(subs, out, depth + 1, arithmetic);
+      }
+    }
+    if (cmd.words.length) out.push(cmd.words);
+  }
+}
+
+// The words of each top-level command of `text` (a script line, an npm script), or null when it cannot be read. With
+// `substitutions`, also the words of every command its substitutions and re-evaluated words run (see `runWords`); nesting past
+// the reader's depth is unreadable.
+export function commandWords(text, { substitutions = false } = {}) {
   try {
-    return lex(String(text)).commands.map((c) => c.words).filter((w) => w.length);
+    const commands = lex(String(text)).commands;
+    if (!substitutions) return commands.map((c) => c.words).filter((w) => w.length);
+    const out = [];
+    runWords(commands, out, 0, ARITHMETIC.test(String(text)));
+    return out;
   } catch (err) {
     if (err instanceof Unreadable) return null;
     throw err;

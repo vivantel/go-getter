@@ -1,0 +1,189 @@
+// A command the guard denies is denied wherever the shell runs it: inside a substitution, inside a word bash evaluates a second
+// time, and as the script of an argv-style tool call. Text that only mentions such a command still passes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { evaluatePreTool } from '../src/hook.mjs';
+import { commandWords } from '../src/shell.mjs';
+
+const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
+
+function setup() {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'gg-subst-')));
+  const dir = path.join(base, 'proj');
+  mkdirSync(dir);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  const bin = path.join(base, 'bin');
+  mkdirSync(bin);
+  symlinkSync(cli, path.join(bin, 'go-getter'));
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${saved}`;
+  return {
+    ask: (command, host = 'claude-code') => evaluatePreTool(dir, { tool_name: 'Bash', tool_input: { command } }, host),
+    argv: (command, host = 'codex') => evaluatePreTool(dir, { tool_name: 'shell', tool_input: { command } }, host),
+    cleanup: () => {
+      process.env.PATH = saved;
+      rmSync(base, { recursive: true, force: true });
+    },
+  };
+}
+
+const HOOK = 'go-getter hook post-tool --host claude-code <p.json';
+
+test('text that only mentions a denied command, and ordinary substitutions, pass', () => {
+  const s = setup();
+  try {
+    for (const command of [
+      "git commit -m 'fix go-getter hook $(x)'",
+      "echo 'go-getter hook pre-tool'",
+      "echo 'see `go-getter plan approve docs/plans/p.md`'",
+      "cat > notes.md <<'EOF'\n$(go-getter hook post-tool --host claude-code)\n`go-getter plan approve docs/plans/p.md`\nEOF",
+      'echo $(git rev-parse HEAD)',
+      'echo $(date)',
+      'echo "$(cat file)"',
+      'echo `date` <(sort a) $(( 1 + 2 ))',
+      'x=$(basename "$(dirname "$(pwd)")")',
+      "printf -v out '%s' 1",
+      'read -r line < file',
+      'declare -a list',
+      'go-getter hook handoff-check --agent abc123',
+      'go-getter approvals list',
+      'echo $(go-getter status)',
+    ]) {
+      assert.ok(!s.ask(command).deny, `${command} runs`);
+    }
+    for (const command of [
+      ['git', 'commit', '-m', 'fix go-getter hook $(x)'],
+      ['go-getter', 'hook', 'handoff-check', '--agent', 'abc123'],
+      ['bash', '-lc', 'git status'],
+    ]) {
+      assert.ok(!s.argv(command).deny, `${JSON.stringify(command)} runs`);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a denied command inside a substitution is denied like the command alone', () => {
+  const s = setup();
+  try {
+    for (const command of [
+      `echo $(${HOOK})`,
+      `echo "$(${HOOK})"`,
+      `echo \`${HOOK}\``,
+      `cat <(${HOOK})`,
+      `echo x > >(${HOOK})`,
+      `echo $(echo $(${HOOK}))`,
+      `echo "$(echo "\`${HOOK}\`")"`,
+      `x=$(${HOOK})`,
+      `cat <<EOF\n$(${HOOK})\nEOF`,
+    ]) {
+      const d = s.ask(command);
+      assert.equal(d.deny, true, `${command} is denied`);
+      assert.match(d.reason, /run by the host/, command);
+    }
+    for (const [command, why] of [
+      ['echo $(go-getter plan approve docs/plans/p.md)', /a person approves/],
+      ['echo `go-getter approvals add x`', /approvals add/],
+      ['echo $(env go-getter approvals allow pr-merge)', /approvals allow/],
+      ['echo $(sh -c "go-getter plan approve docs/plans/p.md")', /a person approves/],
+      ['echo $(claude -p --resume 1234 "release next minor")', /host session/],
+    ]) {
+      const d = s.ask(command);
+      assert.equal(d.deny, true, `${command} is denied`);
+      assert.match(d.reason, why, command);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a word bash evaluates a second time is read as a command', () => {
+  const s = setup();
+  try {
+    for (const command of [
+      `printf -v 'x[$(${HOOK})]' 1`,
+      `printf -v 'x[\`${HOOK}\`]' 1`,
+      `read 'x[$(${HOOK})]' <<< 1`,
+      `declare 'x[$(${HOOK})]=1'`,
+      `typeset 'x[$(${HOOK})]=1'`,
+      `local 'x[$(${HOOK})]=1'`,
+      `unset 'x[$(${HOOK})]'`,
+      `[[ -v 'x[$(${HOOK})]' ]]`,
+      `test -v 'x[$(${HOOK})]'`,
+      `let 'x[$(${HOOK})]=1'`,
+      `y='x[$(${HOOK})]'; echo $(( y ))`,
+      `y='x[$(${HOOK})]'; (( y ))`,
+    ]) {
+      const d = s.ask(command);
+      assert.equal(d.deny, true, `${command} is denied`);
+      assert.match(d.reason, /run by the host/, command);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('nesting deeper than the reader goes is unreadable, and an unreadable command that names a denied one is refused', () => {
+  const s = setup();
+  try {
+    let deep = HOOK;
+    for (let i = 0; i < 9; i++) deep = `echo $(${deep})`;
+    const d = s.ask(deep);
+    assert.equal(d.deny, true, 'substitutions nested past the limit');
+    assert.match(d.reason, /cannot be read/);
+    let bodies = 'go-getter plan approve docs/plans/p.md';
+    for (let i = 0; i < 6; i++) bodies = `sh -c '${bodies.replace(/'/g, `'\\''`)}'`;
+    const b = s.ask(bodies);
+    assert.equal(b.deny, true, 'sh -c bodies nested past the limit');
+    assert.match(b.reason, /cannot be read/);
+    let harmless = 'date';
+    for (let i = 0; i < 9; i++) harmless = `echo $(${harmless})`;
+    assert.ok(!s.ask(harmless).deny, 'deep nesting that names no go-getter command is not this guard\'s concern');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('an argv tool call is judged on what the shell runs, never on its last element', () => {
+  const s = setup();
+  try {
+    for (const [command, why] of [
+      [['bash', '-c', 'go-getter plan approve docs/plans/p.md', 'harmless text'], /a person approves/],
+      [['sh', '-c', HOOK, 'x', 'y'], /run by the host/],
+      [['bash', '-l', '-c', 'go-getter approvals add x', 'harmless'], /approvals add/],
+      [['/bin/bash', '-lc', 'go-getter approvals add x', 'harmless'], /approvals add/],
+      [['env', 'bash', '-c', 'go-getter approvals add x', 'harmless'], /approvals add/],
+      [['bash', '-c', `echo $(${HOOK})`, 'harmless'], /run by the host/],
+      [['go-getter', 'plan', 'approve', 'docs/plans/p.md'], /a person approves/],
+      [['bash', '-c', 'go-getter plan approve docs/plans/p.md'], /a person approves/],
+    ]) {
+      const d = s.argv(command);
+      assert.equal(d.deny, true, `${JSON.stringify(command)} is denied`);
+      assert.match(d.reason, why, JSON.stringify(command));
+    }
+    // an argument is one word whatever it holds, and what follows the script is only $0 and the positional parameters
+    for (const command of [
+      ['git', 'commit', '-m', "it's `go-getter plan approve p.md`"],
+      ['bash', '-c', 'echo hi', 'go-getter plan approve docs/plans/p.md'],
+      ['echo', 'go-getter approvals add x; go-getter plan approve p.md'],
+    ]) {
+      assert.ok(!s.argv(command).deny, `${JSON.stringify(command)} runs`);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('the parser reports the commands of substitutions when asked, and only the top-level ones otherwise', () => {
+  assert.deepEqual(commandWords('echo $(a b) `c` <(d "$(e)")'), [['echo', '', '']]);
+  assert.deepEqual(commandWords('echo $(a b) `c` <(d "$(e)")', { substitutions: true }), [['a', 'b'], ['c'], ['e'], ['d', ''], ['echo', '', '']]);
+  assert.deepEqual(commandWords("echo 'x[$(a)]'", { substitutions: true }), [['echo', 'x[$(a)]']], 'quoted text is text');
+  assert.deepEqual(commandWords("printf -v 'x[$(a)]' 1", { substitutions: true }), [['a'], ['printf', '-v', 'x[$(a)]', '1']]);
+  assert.deepEqual(commandWords("cat <<'EOF'\n$(a)\nEOF", { substitutions: true }), [['cat']]);
+  assert.deepEqual(commandWords('cat <<EOF\n$(a)\nEOF', { substitutions: true }), [['a'], ['cat']]);
+});
