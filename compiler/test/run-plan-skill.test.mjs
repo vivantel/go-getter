@@ -88,6 +88,9 @@ const DELEGATION = {
   'compact between clusters, not inside one': /between clusters, not inside one/,
   'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
   'escalation is bounded by the router and ends at a human': /escalate only up to the router's maximum, then queue it/i,
+  'an escalation keeps the data class': /--escalate [^`]*\[--data-class <class>\]/,
+  'no model from the router means nothing is spawned': /no `delegateModel`[^\n]*spawn nothing[^\n]*owner/i,
+  'a Data step is inline only on an eligible model': /`Data:` step inline only[^\n]*`options`/,
   'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
   'a step with Data is routed with its data class, not by the hook': /`Data:`[^\n]*always[^\n]*--data-class/i,
 };
