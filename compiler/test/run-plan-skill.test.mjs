@@ -53,6 +53,17 @@ const RULES = {
   'delivery and an empty run': /delivery[\s\S]*empty-run|empty-run[\s\S]*delivery/,
   'a denied shape is queued and its step skipped': /not on the start sheet|queued and (its|the) step is skipped/i,
   'any actor may end a run': /go-getter plan stop/,
+  'the wave is planned before anything is spawned': /Before spawning[\s\S]*go-getter plan next --json[\s\S]*inline or delegated/i,
+  'push, CI, dispatch and merge stay with the parent': /push, CI watches, dispatch and merge are always yours/i,
+  'long-lead items first, a text before each question': /long-lead[\s\S]*at the start[\s\S]*text first/i,
+  'a wave runs in one turn and the Run: line routes it': /whole wave in one turn[\s\S]*`Run:` line/i,
+  'a brief is a shared head and a tail, paths only': /head[\s\S]*tail[\s\S]*paths, never pasted content/i,
+  'warm then spawn for three or more': /three or more[\s\S]*warmer/i,
+  'no poll loop and no pgrep on its own text': /no poll loop[\s\S]*pgrep -f/i,
+  'a blocked handoff is respawned at most twice': /BLOCKED handoff[\s\S]*at most 2/,
+  'a fresh reviewer for any change outside docs, verdict in the PR body': /fresh read-only reviewer[\s\S]*withholding[\s\S]*pull request body/i,
+  'the project ledger line': /ledger line/i,
+  'nothing left running after cleanup': /no process or open port/i,
 };
 test('the skill carries each rule of the synthesis table', () => {
   const text = read('SKILL.md');

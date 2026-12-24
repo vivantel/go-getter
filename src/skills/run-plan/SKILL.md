@@ -14,13 +14,23 @@ A run has one entry point, `go-getter plan run [plan]`, and one act of authority
 3. In the directory read the project instructions, the plan and its State section, the only resume point. If State is absent, `go-getter plan state` writes it. A plan with no `branch:` header gets one in the first commit.
 4. Check free disk against `disk-floor-mb` before a build; below it, queue a `blocking` item and stop that work.
 
+## Before spawning
+
+Read the plan once, take the ready steps from `go-getter plan next --json` and build the wave. Decide for each step whether it is inline or delegated: inline when the brief plus the handoff cost more than the work, or when it needs context only you hold. Push, CI watches, dispatch and merge are always yours.
+
+- Run a whole wave in one turn, up to the cap (3 agents by default). Merge clusters smaller than their own brief plus handoff. A step's `Run:` line (cluster, owned paths, model, effort, review) is its routing; a hook's routing wins over it, and the difference goes in the handoff and the report.
+- Each brief is a head, identical across a cluster, and a tail that differs per agent: paths, never pasted content.
+- For three or more workers with one head, spawn one warmer first, then the rest once it has made a tool call (`../../shared/delegation.md`, Fork or fresh, which also sets the cache lifetime).
+- Order clusters from most shared context to least and compact between them, not inside one. Accept the handoff as given; open its detail or an agent's output only when a claim fails or is contradicted, never a transcript.
+- A BLOCKED handoff gets a fresh agent with the original brief plus that handoff, at most 2 per task; then the task is queued and the rest goes on. Escalate the model only up to the router's maximum, then to a person.
+
 ## Loop
 
 1. `go-getter plan run`. It opens the run on the first call of an approved plan (an unapproved plan stops as `owner`, `plan-unapproved`), and every later call returns the next step or `stop (<code>)` with its class and reason, exit 1. `go-getter plan status` and `plan next --json` only read.
 2. On a step: follow the project's change workflow (`docs/skills/working-a-change.md` when the project has it; otherwise a `type/slug` branch, Conventional Commit subjects, one pull request per change). Write the failing check first and see it fail for the stated reason; make the smallest change; run the step's Check. Commit with the project's `commit-subject` format and, when `attribution` is `trailers`, a body that says why and `Refs:` trailers (step 4 writes them). Mark the step done, run `go-getter plan state`, include both in the commit, and push after every step: only pushed commits survive a reset or a cleared context.
 3. A red check: fix the cause and record each failed fix with `go-getter plan attempt <step>`; two stop the step. A red whose cause is outside your diff (a flaky test, a broken dependency, another change): `go-getter plan attempt <step> --external "<cause>"`; do not fix it here and do not land. Never merge a red pull request.
-4. Before the pull request run the prep yourself, in this order: `go-getter:capture`, `go-getter:conform`, `go-getter:lint` (at a phase boundary), `go-getter:attribute` for the message and description. Fix what they find. These are never handed to a person.
-5. Open the pull request at the unit the `delivery` answer names (`per-step`, `per-phase` default, `per-run`) with `go-getter ship`; before that unit it holds and says why. Land per the `landing` answer (`ship`, `pr-only`, `manual`). Read CI with `ci-log`: `go-getter watch --until done -- <command>` for one final result, never a polling loop of your own.
+4. Any change outside docs gets a fresh read-only reviewer that works from files only, withholding the author's account of the cause; its verdict goes in the pull request body. Then run the prep yourself, in this order: `go-getter:capture`, `go-getter:conform`, `go-getter:lint` (at a phase boundary), `go-getter:attribute` for the message and description. Fix what they find. These are never handed to a person.
+5. Open the pull request at the unit the `delivery` answer names (`per-step`, `per-phase` default, `per-run`) with `go-getter ship`; before that unit it holds and says why. Land per the `landing` answer (`ship`, `pr-only`, `manual`). Read CI with `ci-log`: `go-getter watch --until done -- <command>` for one final result, never a polling loop of your own. The same holds for any long command: no poll loop, and no `pgrep -f` on text your own command line holds.
 6. A command shape the start sheet did not list is denied, never asked: it is queued and its step is skipped; carry on with `go-getter plan run`. Take another permitted route to the same end after a denial; never retry the same call or rephrase it to pass a pattern.
 7. Then back to 1.
 
@@ -38,18 +48,18 @@ A ready step is never skipped by judgment: do it, or classify it with its cause.
 
 ## Never ask mid-run
 
-Never ask a question in the middle of a run and never end a progress message with one. A question for the owner joins the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops the run as `owner`; `default` proceeds on the recommendation and records the alternative so the owner can reverse it; `fyi` informs. A question with a recommendation and a safe way to go on is `default`, never `blocking` (the CLI files it as `default` when both are given). Owner questions are only: a product call, a reopened decision, a device check, a missing secret, an owner-only merge, low disk.
+Never ask a question in the middle of a run and never end a progress message with one. Long-lead owner actions (an owner-only merge, a secret, a device) are asked once at the start; everything else waits for the next stop, deduplicated, blocking first. A question for the owner joins the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops the run as `owner`; `default` proceeds on the recommendation and records the alternative so the owner can reverse it; `fyi` informs. A question with a recommendation and a safe way to go on is `default`, never `blocking` (the CLI files it as `default` when both are given). Owner questions are only: a product call, a reopened decision, a device check, a missing secret, an owner-only merge, low disk.
 
 ## At a stop
 
-The queue is asked once at a stop, with the host's question tool, shaped as `../../shared/ask-protocol.md` says: blocking items first, each with its recommendation first and the effect of each option, at most four per call, looped until the queue is empty; `default` items last in one round with a keep-all-defaults option. Ask every open blocking item in one pass (`go-getter plan queue list` shows them all). An answer the person gives at the question tool you record yourself with `go-getter plan queue answer <id> <choice>` (the hook allows it once per question asked); never hand the person that command for an answer they already gave. Answered, continue the loop if it unblocks a step. No owner present: leave the queue in State and name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
+The queue is asked once at a stop, each item as text first (question, recommendation, options, effect, what proceeds meanwhile) and then with the host's question tool, shaped as `../../shared/ask-protocol.md` says: blocking items first, each with its recommendation first and the effect of each option, at most four per call, looped until the queue is empty; `default` items last in one round with a keep-all-defaults option. Ask every open blocking item in one pass (`go-getter plan queue list` shows them all). An answer the person gives at the question tool you record yourself with `go-getter plan queue answer <id> <choice>` (the hook allows it once per question asked); never hand the person that command for an answer they already gave. Answered, continue the loop if it unblocks a step. No owner present: leave the queue in State and name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
 
 ## Finish
 
 1. Run the project's `finish-checks` (`step-check`: the changed steps' Checks; `step-and-suite`: also the full test command), then the docs and plan checks the project names.
 2. Merge the default branch, push, open or update the one pull request, then `go-getter plan state` with: done, proven, open, owner, and the exact first step of the next session; commit and push.
 3. Watch CI as in the Loop; fix. Land only a green pull request, per `landing`.
-4. Clean up what the run created (see `../../shared/delegation.md`). Read `go-getter pool status --mine` and release each listed slot under its lease name (`go-getter pool release <slot> --expect <branch>`) once its work is pushed; a slot with unsaved or unpushed work stays and is named in the report. A slot taken after the report belongs to the session: close it with the same check before the session answers "done". Then `go-getter plan stop` if the range is finished.
+4. Clean up what the run created (see `../../shared/delegation.md`). Read `go-getter pool status --mine` and release each listed slot under its lease name (`go-getter pool release <slot> --expect <branch>`) once its work is pushed; a slot with unsaved or unpushed work stays and is named in the report. A slot taken after the report belongs to the session: close it with the same check before the session answers "done". Then `go-getter plan stop` if the range is finished. No process or open port of the run remains.
 
 ## Report (at most 20 lines)
 
@@ -61,6 +71,6 @@ The queue is asked once at a stop, with the host's question tool, shaped as `../
 - `agents:` which spawns were warmers and which siblings, cache tokens read against written (or `not visible`), review verdicts and what was done about each.
 - `slots:` each slot of `pool status --mine` released, or kept with the reason.
 - `owner:` the queue's section, removed items, free disk.
-- Meter: `asks: <n> (<avoidable>/<necessary>), interruptions: <n>, queued: <n>, steps: <n>, proven: <n named scenarios>`.
+- Meter: `asks: <n> (<avoidable>/<necessary>), interruptions: <n>, queued: <n>, steps: <n>, proven: <n named scenarios>`. After it, the project's ledger line, if the project defines one.
 
 Parameters the project answers rather than you: `slot-tool`, `landing`, `ci-log`, `finish-checks`, `commit-subject`, `attribution`, `ci-repo-ask` (`detect` reads the repository from the git remote; `ask` queues the question once), `disk-floor-mb`, `context-calls`, `delivery`, `empty-run`.
