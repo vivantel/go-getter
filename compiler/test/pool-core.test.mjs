@@ -135,3 +135,38 @@ test('a lock whose owner died is taken over at once, and a live holder is waited
   writeFileSync(path.join(lock, 'owner'), JSON.stringify({ pid: process.pid, start: startStamp(process.pid) }));
   assert.throws(() => withLock(fx.main, () => 'no', { waitMs: 200 }), /holds the lock/);
 });
+
+// A work claim's record (`<git-common-dir>/go-getter-claims.json`) as `work claim` writes it, staged without the network.
+const claimsFile = () => path.join(fx.main, '.git', 'go-getter-claims.json');
+const claim = (worktree, hoursLeft, scope = ['src/']) => ({ stem: 'plan', worker: { id: 'w-1', kind: 'agent' }, leaseMs: 3600e3, expires: new Date(Date.now() + hoursLeft * 3600e3).toISOString(), scope, worktree });
+
+test('releasing a slot reports the claims made from it and releases those whose lease has expired', () => {
+  fx = poolFixture();
+  const got = ok(fx.pool('acquire', '--branch', 'feat/claims', '--json')).json();
+  const other = path.join(fx.slots, 'pool-02');
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(got.path, -24), 'plan#2': claim(got.path, 1), 'plan#3': claim(other, -24) } }));
+  const done = ok(fx.pool('release', got.slot, '--json')).json();
+  assert.deepEqual(done.claims.map((c) => [c.unit, c.released]), [['plan#1', true], ['plan#2', false]], 'both claims of the slot are reported; only the expired one is released');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(claimsFile(), 'utf8')).claims), ['plan#2', 'plan#3'], 'a live claim and another worktree\'s claim are kept');
+});
+
+test('the scope gate reports an expired claim without applying its scope', () => {
+  fx = poolFixture();
+  const got = ok(fx.pool('acquire', '--branch', 'feat/reused', '--json')).json();
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(got.path, -24) } }));
+  fx.write(got.path, 'docs/unrelated.md');
+  const r = fx.run(['work', 'scope-check'], { cwd: got.path });
+  assert.equal(r.code, 0, `an expired claim must not block: ${r.out}${r.err}`);
+  assert.match(r.out, /plan#1.*expired/, 'the expired claim is named');
+});
+
+test('a live claim still gates a change outside its scope', () => {
+  fx = poolFixture();
+  const got = ok(fx.pool('acquire', '--branch', 'feat/live', '--json')).json();
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(got.path, 1), 'plan#9': claim(got.path, -24, ['docs/']) } }));
+  fx.write(got.path, 'docs/unrelated.md');
+  const r = fx.run(['work', 'scope-check'], { cwd: got.path });
+  assert.equal(r.code, 1, 'the live claim gates, and the expired claim\'s scope (docs/) does not widen it');
+  assert.match(r.out, /plan#1: outside the claimed scope: docs\/unrelated\.md/);
+  assert.match(r.out, /plan#9.*expired/);
+});
