@@ -1,5 +1,5 @@
 // Handoff check when a subagent stops (plan run-plan-efficiency step 4): validates the handoff a worker or reviewer returns
-// (skills/run-plan/delegation.md, "Handoff" and "Review"), saves the redacted text to a file, and leaves the parent a verdict
+// (src/shared/delegation.md, "Handoff" and "Review"), saves the redacted text to a file, and leaves the parent a verdict
 // line and the path.
 //
 // Host finding, read on 2026-12-24 from the Claude Code hooks reference, https://code.claude.com/docs/en/hooks, section
@@ -15,16 +15,22 @@
 //   `go-getter hook handoff-check --agent <id>`, which also checks a text the parent pipes in.
 // - The matcher is the agent type. Only Claude Code is confirmed; on any other host the check never refuses a stop.
 //
+// Who is checked: `agent_type` is matched against the adopted roster (agents.mjs). A role that writes owes the worker handoff and
+// the review role owes the review reply; any other role (an explorer, a planner) answers its brief in its own words and is never
+// checked. A type the roster does not know (a host's general agent, or no roster) is checked only when its reply is an attempt at
+// one of the two formats: its first line starts with `result:` or with a review verdict word.
+//
 // `Data:` (a plan step's data class, plan.mjs FIELDS): the post-tool hook has no branch on a data class. It redacts secrets in
 // every text and masks PII where the project adopted `builtin:redact-pii`, whatever the class. A handoff with a `Data:` line gets
 // exactly that: the line is an ordinary field line, and the text is redacted and masked by the functions the post-tool hook calls.
 import path from 'node:path';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { restrictedValues, redactText } from './hook.mjs';
 import { piiConfig, sessionKeyOf, maskPii } from './secrets/mask.mjs';
 import { createPseudonymizer, sweepPseudonyms } from './secrets/pseudonyms.mjs';
 import { activeRun, updateActive } from './runs/record.mjs';
 import { STATE_DIR } from './telemetry/record.mjs';
+import { readRoster } from './agents.mjs';
 
 export const WORKER_LINES = 12;
 export const REVIEWER_LINES = 15;
@@ -80,6 +86,26 @@ export function redactHandoff(project, text, payload = {}) {
   }
 }
 
+// The contract an agent type carries: 'worker' | 'reviewer' | 'none' (a roster role without one) | 'unknown' (not a roster role).
+export function contractOf(project, agentType) {
+  let role;
+  try {
+    role = readRoster(project)?.roles.find((r) => r.id === agentType);
+  } catch {
+    role = null; // an unreadable roster names no role
+  }
+  if (!role) return 'unknown';
+  if (role.access === 'write') return 'worker';
+  return role['task-class'] === 'review' ? 'reviewer' : 'none';
+}
+
+// Whether a reply from an agent of unknown type is an attempt at the worker or the review format.
+const ATTEMPT = /^[\s*_`>#-]*result\s*:/i;
+const attemptKind = (text) => {
+  const first = String(text ?? '').split(/\r?\n/).find((l) => l.trim()) ?? '';
+  return REVIEW_WORDS.test(first) ? 'reviewer' : ATTEMPT.test(first) ? 'worker' : null;
+};
+
 // A file name from a host's id: nothing that can leave the handoff directory.
 const keyOf = (id) => String(id ?? 'default').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64) || 'default';
 
@@ -89,16 +115,25 @@ const verdictLine = (verdict, rel, state) => {
   return `handoff: ${head}, ${verdict.kind}, ${verdict.lines}/${verdict.limit} lines, ${rel}`;
 };
 
-// Redacts, checks and saves: the text in `<key>.md`, the verdict line beside it in `<key>.verdict` (what the parent reads).
+// Redacts, checks and saves: the text in `<key>.md`, the verdict line beside it in `<key>.verdict` (what the parent reads). An
+// earlier text of the same key (the reply before a send-back) is kept as `<key>.<round>.md`, listed in `earlier`; the line still ends with the latest path.
 function record(project, key, text, payload, options, state) {
   const safe = redactHandoff(project, text, payload);
   const verdict = checkHandoff(safe.text, options);
   const rel = path.join(HANDOFF_DIR, `${key}.md`);
-  const line = verdictLine(verdict, rel, state?.(verdict));
   mkdirSync(path.join(project, HANDOFF_DIR), { recursive: true });
+  const earlier = [];
+  const round = (n) => path.join(HANDOFF_DIR, `${key}.${n}.md`);
+  let n = 1;
+  while (existsSync(path.join(project, round(n)))) earlier.push(round(n++));
+  if (existsSync(path.join(project, rel))) {
+    renameSync(path.join(project, rel), path.join(project, round(n)));
+    earlier.push(round(n));
+  }
+  const line = verdictLine(verdict, rel, state?.(verdict));
   writeFileSync(path.join(project, rel), safe.text.endsWith('\n') ? safe.text : `${safe.text}\n`);
   writeFileSync(path.join(project, HANDOFF_DIR, `${key}.verdict`), `${line}\n`);
-  return { verdict, path: rel, line, redactions: safe.redactions };
+  return { verdict, path: rel, earlier, line, redactions: safe.redactions };
 }
 
 // The saved verdict line of a subagent the hook checked, or null.
@@ -115,19 +150,32 @@ export function parentCheck(project, text, { agent, kind } = {}) {
   return record(project, keyOf(agent), text, {}, { kind });
 }
 
-// Decision for a host's subagent-stop event. Only inside an active run: outside one, a subagent owes nobody this format.
+// Decision for a host's subagent-stop event. Only inside an active run, and only for an agent that owes a format (see the header):
+// anyone else is not checked, saved or refused. A stop with no final text is recorded for the parent and never refused.
 // A bad handoff is sent back once per subagent (the count lives in the run record, with the run's other counters), then accepted
-// with a warning. { block: false, checked: false } | { block, checked: true, verdict, path, line, redactions, reason?, warned? }.
+// with a warning. { block: false, checked: false } | { block, checked: true, verdict, path, earlier, line, redactions, reason?, warned? }.
 export function evaluateSubagentStop(project, payload, { host, env = process.env } = {}) {
   const text = payload?.last_assistant_message;
   const run = activeRun(project, { env });
-  if (!run || typeof text !== 'string') return { block: false, checked: false };
+  if (!run) return { block: false, checked: false };
+  const contract = contractOf(project, payload.agent_type);
+  const kind = contract === 'unknown' ? attemptKind(text) : contract === 'none' ? null : contract;
+  if (!kind) return { block: false, checked: false };
   const key = keyOf(payload.agent_id ?? payload.session_id);
+  if (typeof text !== 'string') {
+    // Nothing to check or save, and nothing a second reply would mend: the parent is told, the subagent stops.
+    const limit = kind === 'reviewer' ? REVIEWER_LINES : WORKER_LINES;
+    const verdict = { ok: false, kind, lines: 0, limit, reasons: ['the host gave no final text'] };
+    const line = verdictLine(verdict, 'none');
+    mkdirSync(path.join(project, HANDOFF_DIR), { recursive: true });
+    writeFileSync(path.join(project, HANDOFF_DIR, `${key}.verdict`), `${line}\n`);
+    return { block: false, checked: true, warned: true, verdict, path: null, earlier: [], line, redactions: 0 };
+  }
   const sent = run.counters?.handoffSentBack?.[key] ?? 0;
   // `stop_hook_active` is the host saying it already continued this subagent on a stop hook: never a second refusal, even if the count was lost.
   const again = sent >= 1 || payload.stop_hook_active === true;
   const refuse = CAN_REFUSE.has(host) && !again;
-  const saved = record(project, key, text, payload, { agentType: payload.agent_type }, (v) => (!v.ok && again ? 'accepted' : null));
+  const saved = record(project, key, text, payload, { kind }, (v) => (!v.ok && again ? 'accepted' : null));
   if (saved.verdict.ok) return { block: false, checked: true, ...saved };
   if (!refuse) return { block: false, checked: true, warned: true, ...saved };
   const counted = updateActive(project, (r) => {
