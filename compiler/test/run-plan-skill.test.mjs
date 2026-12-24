@@ -64,6 +64,9 @@ const RULES = {
   'a fresh reviewer for any change outside docs, verdict in the PR body': /fresh read-only reviewer[\s\S]*withholding[\s\S]*pull request body/i,
   'a landing that must not merge opens the pull request with pr': /`pr-only`[^\n]*`go-getter pr`/,
   'a plan that leaves the merge to a person is never shipped': /leaves the merge to a person[^\n]*`go-getter pr`[^\n]*never[^\n]*`ship`/i,
+  'a branch with a Data step is shipped without the model gates': /`Data:` step[^\n]*`--no-conform --no-review`/,
+  'a change is reviewed before its pull request opens': /review step is not done when its pull request opens/i,
+  'under per-run the owner merge does not hold the pull request': /`per-run`[^\n]*`go-getter plan stop`, then `go-getter pr`/,
   'the project ledger line': /ledger line/i,
   'delegate to the role the Run: line names, without a model': /`Executor:`[\s\S]*without naming a model/i,
   'nothing left running after cleanup': /no process or open port/i,
@@ -95,6 +98,7 @@ const DELEGATION = {
   'without cost-routing a delegation still happens': /not adopted[^\n]*without a model[^\n]*`Data:`[^\n]*queue/i,
   'the review of a Data step is routed with its class': /review[^\n]*`Data:`[^\n]*--class review --data-class/i,
   'the verdict is passed to pr or ship, not edited in': /`--why`[^\n]*`gh pr edit`/,
+  'the model gates are skipped for Data': /`--no-conform --no-review`[^\n]*review[^\n]*stands in/i,
   'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
   'a step with Data is routed with its data class, not by the hook': /`Data:`[^\n]*always[^\n]*--data-class/i,
 };

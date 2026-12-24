@@ -139,8 +139,10 @@ The interview settles how to split the outcome. For every question a step would 
 ### Plan the reviews
 
 - Every change outside docs gets a review step, which names the steps it covers in `Needs`; one review step may cover a wave. Reviewers are always fresh and read-only, never the author.
+- Under `per-run` delivery the pull request waits for every step, so write no `Owner: human` merge step: put the merge in the Owner queue and state `landing: pr-only`.
+- Under `per-step` a later review step comes too late: each step is reviewed before its own pull request.
 - A review step carries the highest `Data:` of the steps it covers.
-- A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, its paths in `Scope`), then by one cross-slice pass that needs all three.
+- A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, the slice's paths in `Context`, its verdict file in `Scope` and `Owns`), then by one cross-slice pass that needs all three.
 - A hand-resolved merge is reviewed with two diffs: the squash diff and `git show --cc`.
 - Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase. A review shares the phase of every step it covers, or the pull request can open unreviewed. An owner-only merge also needs `pr-only` landing: state `landing: pr-only` in the plan, and read the project's `landing` answer. If that is not `pr-only`, write that the plan's `pr-only` binds the run, and put it in the Owner queue.
 

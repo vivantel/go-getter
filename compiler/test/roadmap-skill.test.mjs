@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { HOST_TERMS } from '../src/checks/neutral.mjs';
 import { effectiveScope, nextSteps, parsePlan } from '../src/plan.mjs';
 import { buildSheet } from '../src/runs/sheet.mjs';
-import { phaseOf } from '../src/runs/delivery.mjs';
+import { deliveryHold, phaseOf } from '../src/runs/delivery.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const skillDir = path.join(root, 'src/skills/roadmap');
@@ -117,4 +117,20 @@ test('the skill states the run order, the landing conflict and the Data class of
   assert.match(skill, /Write steps in run order[^\n]*first unfinished step/);
   assert.match(skill, /plan's `pr-only` binds[^\n]*Owner queue/);
   assert.match(skill, /highest `Data:` of the steps it covers/);
+});
+
+test('with only the owner merge left, the pull request opens under the delivery the sample is written for', () => {
+  const land = plan.steps.find((s) => s.owner === 'human');
+  const done = sample.replace(/^(### (?!2\.3 ).*— )\[ \]/gm, '$1[x]');
+  const run = { steps: plan.steps.map((s) => s.id), counters: {} };
+  assert.equal(deliveryHold(done, run, 'per-phase').hold, false);
+  assert.equal(deliveryHold(done, run, 'per-step').hold, false);
+  assert.ok(land && deliveryHold(done, run, 'per-run').hold, 'per-run would hold it, so the skill writes no merge step there');
+  assert.match(sample, /^`landing: pr-only`/m);
+});
+
+test('the skill states how delivery and review fit', () => {
+  assert.match(skill, /`per-run`[^\n]*no `Owner: human` merge step/);
+  assert.match(skill, /`per-step`[^\n]*reviewed before its own pull request/);
+  assert.match(skill, /slice's paths in `Context`/);
 });

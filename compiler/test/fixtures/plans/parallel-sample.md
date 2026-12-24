@@ -6,6 +6,9 @@ Build venue: local. The project's rules allow `node --test` on the working machi
 
 Routing: each `Run:` line names the agent role that does the step; a hook's routing wins and picks the model at delegation time; another executor than the line names goes in the handoff.
 
+`landing: pr-only`
+Written for `per-phase` delivery.
+
 ## Run order
 
 ```
