@@ -8,7 +8,7 @@ Rules for a run that uses other agents, read by `run-plan` when it runs a plan a
 2. One agent per cluster (shared files or context). Clusters own disjoint paths; you do shared, lock and generated files first. Merge a cluster whose work is smaller than its own brief plus handoff.
 3. At most 3 agents at once by default (the `max-concurrent` answer overrides), reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file; you acquire the slots and name them in the brief. Longest chain first; never start one that waits on another.
 4. A serial resource (push, CI run, merge) has one user: you. Agents prepare; they never push, never wait on CI and never spawn agents. Start watches with `go-getter watch --until done`.
-5. Model: if no hook routes the delegation, pass the `delegateModel` of `go-getter route --class <class>` (with `--data-class` when the step has `Data:`), asked at delegation time; a plan's `Run:` model is the forecast and stands only where the project has not adopted a router. Escalate only up to the router's maximum, then queue it for the owner.
+5. Model: if no hook routes the delegation, pass the `delegateModel` of `go-getter route --class <class> --host <host>` (with `--data-class` when the step has `Data:`), asked at delegation time; a plan's `Run:` model is the forecast and stands only where the project has not adopted a router. Escalate only up to the router's maximum, then queue it for the owner.
 
 ## Brief
 

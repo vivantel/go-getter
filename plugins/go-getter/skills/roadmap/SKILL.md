@@ -138,7 +138,7 @@ The interview settles how to split the outcome. For every question a step would 
 - Every change outside docs gets a review step, which names the steps it covers in `Needs`; one review step may cover a wave. Reviewers are always fresh and read-only, never the author.
 - A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, its paths in `Scope`), then by one cross-slice pass that needs all three.
 - A hand-resolved merge is reviewed with two diffs: the squash diff and `git show --cc`.
-- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase.
+- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase. A review shares the phase of every step it covers, or the pull request can open unreviewed. An owner-only merge also needs `landing: pr-only`, stated in the plan: `ship` would merge on green.
 
 ### End with State
 

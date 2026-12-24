@@ -24,11 +24,11 @@ Critical path: 1.1 -> 2.1 -> 2.2 -> 2.3. 1.4 needs no earlier result; it names 1
 
 ## Owner queue
 
-1. `blocking` for 2.3 (long-lead): merge the pull request; only the owner may merge. Recommendation: merge when CI is green and the verdict is not BLOCK. Waits for it: step 2.3.
+1. `blocking` for 2.3 (long-lead): merge the pull request; only the owner may merge. Recommendation: merge when CI is green and the verdict is not BLOCK. Waits for it: step 2.3. Not queued with the CLI: 2.3 is `Owner: human`, so the run stops there. Landing is `pr-only`, so nothing else merges.
 2. `default` for 1.1: D1, quote every field.
 3. `default` for 2.1: D2, name the flag `--csv`.
 
-## Phase 1: parts
+## Phase 1: build and review
 
 ### 1.1 Write the CSV writer — [ ]‖
 Class: implement · Effort: medium · Needs: none · Check: `node --test test/csv-writer.test.mjs`
@@ -66,8 +66,6 @@ Context: 1.3 is in Needs for its slot only (at most 3 agents at once).
 Do: describe the `--csv` and `--where` flags in `docs/export.md` with one example each.
 Done-when: the Check passes and both flags have an example.
 
-## Phase 2: join and land
-
 ### 2.1 Add the export command — [ ]
 Class: implement · Effort: medium · Needs: 1.1, 1.2 · Check: `node --test test/export.test.mjs`
 Owner: agent
@@ -86,7 +84,7 @@ Context: a small diff, so one reviewer reads it whole.
 Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict to `docs/plans/evidence/export-review.md`, and copy it into the pull request body when that opens.
 Done-when: the Check passes.
 
-## Phase 3: land
+## Phase 2: land
 
 ### 2.3 Land the pull request — [ ]
 Class: implement · Effort: low · Needs: 2.2 · Check: `gh pr view --json state --jq .state | grep -q MERGED`

@@ -97,4 +97,6 @@ test('the sample plan does not wait on a pull request that its own phase holds b
   assert.doesNotMatch(review.check, /gh pr/);
   const land = plan.steps.find((s) => s.owner === 'human');
   assert.notEqual(phases.get(land.id), phases.get(review.id));
+  for (const id of review.needs) assert.equal(phases.get(id), phases.get(review.id), `${id} is reviewed in its own phase`);
+  assert.match(sample, /`pr-only`/);
 });
