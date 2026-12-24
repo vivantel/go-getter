@@ -629,7 +629,7 @@ export function evaluatePreTool(project, payload, host) {
   // The parent's own tool calls are counted in the run record for the context stop (plan step S11). A call that carries a subagent's identity
   // is not the parent's. Best effort: counting never changes the decision.
   try {
-    if (!isSubagentCall(payload)) noteCall(project);
+    if (!isSubagentCall(payload)) noteCall(project, { transcript: payload?.transcript_path });
   } catch {
     // ignore
   }

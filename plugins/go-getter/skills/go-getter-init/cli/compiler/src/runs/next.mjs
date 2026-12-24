@@ -9,7 +9,8 @@ import { readLog } from '../telemetry/record.mjs';
 import { COVERAGES } from '../telemetry/schema.mjs';
 import { activeRun, noteStop, noteContinue } from './record.mjs';
 import { phaseOf } from './delivery.mjs';
-import { runParams } from './params.mjs';
+import { runParams, contextTokensLimit } from './params.mjs';
+import { contextSize } from '../routing/delegate.mjs';
 import { openBlocking, itemsOf } from './queue.mjs';
 import { recordPlanStop } from './plan-stop.mjs';
 import { overlapsAny } from '../work/next.mjs';
@@ -86,13 +87,28 @@ export function nextInRun(project, { env = process.env, record = true } = {}) {
     const more = open.length > 1 ? `; ${open.length} blocking items are open (${open.map((i) => i.id).join(', ')}): ask them together` : '';
     return stop('human-needed', `queue item ${blocking.id} blocks the run: ${blocking.question}${blocking.recommendation ? ` (recommended: ${blocking.recommendation})` : ''}${more}; ask the owner at the question tool, then record each answer with: go-getter plan queue answer ${blocking.id} <choice>`, blocking.step);
   }
-  // The parent's own tool calls since the last fresh start, counted by the pre-tool hook in this record (plan step S11): a long session is
-  // handed to a fresh one before it degrades, whatever the area of the work.
-  const limit = runParams(project)['context-calls'];
-  const calls = (run.counters?.calls ?? 0) - (run.counters?.callsBase ?? 0);
-  if (calls >= limit) {
-    if (record) noteContinue(project, 'context', null, { env });
-    return stop('context', `this session made ${calls} of its own tool calls, the limit is ${limit}; continue in a fresh session with go-getter plan run (the State section and the run record carry the work)`);
+  // The `context` stop: a long session is handed to a fresh one before it degrades, whatever the area of the work. It is decided here,
+  // where the next step would be handed out, so it never lands in the middle of a step.
+  // Rule: when the project set `context-tokens` and the size of the parent's context is readable (the host's usage fields in the
+  // transcript the hook last saw, else the estimate from the file's size), the measured size alone decides and the call count does not
+  // stop the run earlier: the count is only a stand-in for a size nobody could read. Where no size is readable (no transcript path in
+  // the record, no such file, an empty one) or `context-tokens` is unset, the parent's own tool calls since the last fresh start,
+  // counted by the pre-tool hook in this record (plan step S11), decide against `context-calls` exactly as before.
+  const fresh = 'continue in a fresh session with go-getter plan run (the State section and the run record carry the work)';
+  const tokenLimit = contextTokensLimit(project);
+  const size = tokenLimit ? contextSize(run.transcript) : null;
+  if (size) {
+    if (size.tokens >= tokenLimit) {
+      if (record) noteContinue(project, 'context', null, { env });
+      return stop('context', `this session's context is ${size.tokens} tokens (source: ${size.source}), the limit is ${tokenLimit}; ${fresh}`);
+    }
+  } else {
+    const limit = runParams(project)['context-calls'];
+    const calls = (run.counters?.calls ?? 0) - (run.counters?.callsBase ?? 0);
+    if (calls >= limit) {
+      if (record) noteContinue(project, 'context', null, { env });
+      return stop('context', `this session made ${calls} of its own tool calls, the limit is ${limit}; ${fresh}`);
+    }
   }
   const plan = readPlan(path.join(project, run.plan));
   const byId = new Map(plan.steps.map((s) => [s.id, s]));
