@@ -62,6 +62,7 @@ const RULES = {
   'no poll loop and no pgrep on its own text': /no poll loop[\s\S]*pgrep -f/i,
   'a blocked handoff is respawned at most twice': /BLOCKED handoff[\s\S]*at most 2/,
   'a fresh reviewer for any change outside docs, verdict in the PR body': /fresh read-only reviewer[\s\S]*withholding[\s\S]*pull request body/i,
+  'a landing that must not merge opens the pull request with pr': /`pr-only`[^\n]*`go-getter pr`/,
   'the project ledger line': /ledger line/i,
   'delegate to the role the Run: line names, without a model': /`Executor:`[\s\S]*without naming a model/i,
   'nothing left running after cleanup': /no process or open port/i,
@@ -88,6 +89,7 @@ const DELEGATION = {
   'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
   'escalation is bounded by the router and ends at a human': /escalate only up to the router's maximum, then queue it/i,
   'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
+  'a step with Data is routed with its data class, not by the hook': /`Data:`[^\n]*always[^\n]*--data-class/i,
 };
 test('delegation.md carries the delegation rules', () => {
   const text = read('delegation.md');

@@ -110,7 +110,7 @@ State the build venue once near the top (runner or local), from the project's ru
 
 A plan names no model, in `Run:` or anywhere else. `Executor:` is the agent role that does the step, taken from its `Class` in the project's roster: `planner` (plan), `explorer` (explore, research included), `implementer` (implement), `reviewer` (review), `tester` (debug); `human` for an `Owner: human` step. A project whose roster has other ids uses those; with no roster, or no role for the class, write `general`. The run delegates to that role and routing picks the model then. State once in the plan that a hook's routing wins, and that a step run by another executor than its `Run:` line says so in the handoff.
 
-The role follows from the class, not from the kind of work. `Effort:` and `Tier:` say what the work needs, with these defaults:
+The role follows from the class, not from the kind of work. `Effort:` and `Tier:` say what the work needs; they are advisory, since routing goes by class and reads neither. Defaults:
 
 | Kind of work | Tier | Effort |
 | --- | --- | --- |
