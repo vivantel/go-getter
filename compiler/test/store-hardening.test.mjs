@@ -90,3 +90,29 @@ test('a script body that names go-getter and cannot be read is refused rather th
     s.cleanup();
   }
 });
+
+test('the parent may run hook handoff-check; every other hook subcommand stays denied to an agent', () => {
+  const s = setup();
+  try {
+    for (const command of ['go-getter hook handoff-check --agent a1', "printf 'result: DONE' | go-getter hook handoff-check --agent a1 --stdin --worker", 'go-getter hook handoff-check --agent a1 --stdin --reviewer']) {
+      assert.ok(!s.ask(command).deny, `${command} runs`);
+    }
+    for (const command of [
+      'go-getter hook subagent-stop --host claude-code',
+      'go-getter hook pre-tool --host claude-code',
+      'go-getter hook post-tool --host claude-code',
+      'go-getter hook',
+      'go-getter hook --host claude-code handoff-check',
+      'go-getter hook handoff-checker',
+      'go-getter hook pre-tool handoff-check',
+      "printf '{}' | go-getter hook subagent-stop handoff-check --host claude-code",
+      'go-getter watch -- go-getter hook subagent-stop --host claude-code',
+    ]) {
+      const d = s.ask(command);
+      assert.equal(d.deny, true, `${command} is denied`);
+      assert.match(d.reason, /run by the host/, command);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
