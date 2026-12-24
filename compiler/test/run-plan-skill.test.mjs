@@ -9,11 +9,14 @@ import { HOST_TERMS } from '../src/checks/neutral.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = path.join(root, 'src/skills/run-plan');
-const read = (f) => readFileSync(path.join(dir, f), 'utf8');
+// The delegation rules are shared by `run-plan` and `roadmap`, so they live with the other shared files.
+const shared = path.join(root, 'src/shared');
+const read = (f) => readFileSync(path.join(f === 'delegation.md' ? shared : dir, f), 'utf8');
 const HOST_TOOLS = /\b(AskUserQuestion|ask_user|request_user_input|TodoWrite|TaskStop|Agent tool|subagent_type)\b/;
 
 test('run-plan and delegation.md exist, with the skill front matter', () => {
-  assert.ok(existsSync(path.join(dir, 'SKILL.md')) && existsSync(path.join(dir, 'delegation.md')));
+  assert.ok(existsSync(path.join(dir, 'SKILL.md')) && existsSync(path.join(shared, 'delegation.md')));
+  assert.ok(!existsSync(path.join(dir, 'delegation.md')), 'one copy of the rules');
   const head = read('SKILL.md').split('---')[1];
   assert.match(head, /^\s*name: run-plan\s*$/m);
   assert.match(head, /description: .*plan/);
@@ -43,7 +46,7 @@ const RULES = {
   'the owner queue is asked once at a stop': /once at a stop|asked once/i,
   'never ask mid-run': /never ask (a question )?mid-run|do not ask mid-run/i,
   'push after every step': /push after every step|push after each step/i,
-  'delegation lives in delegation.md': /delegation\.md/,
+  'delegation lives in the shared delegation.md': /\.\.\/\.\.\/shared\/delegation\.md/,
   'a 20-line report with a verdict': /20 lines/,
   'the meter line': /asks:.*interruptions:.*queued:.*steps:.*proven:/s,
   'the project answers': /slot-tool[\s\S]*landing[\s\S]*ci-log[\s\S]*finish-checks[\s\S]*disk-floor-mb/,
@@ -66,6 +69,13 @@ const DELEGATION = {
   'one warmer, then the rest': /warm/i,
   'a worker never pushes or waits on CI': /never push/i,
   'cleanup of what the run created': /cleanup/i,
+  '3 agents by default, the project answer overrides': /3 by default[\s\S]*max-concurrent/,
+  'cache lifetime chosen per brief': /1 hour[\s\S]*over 5 minutes[\s\S]*5 minutes/,
+  'the warmed prefix is byte-identical': /prefix is byte-identical/,
+  'compact between clusters, not inside one': /between clusters, not inside one/,
+  'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
+  'escalation is bounded by the router and ends at a human': /router's maximum[\s\S]*(person|owner)/,
+  'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
 };
 test('delegation.md carries the delegation rules', () => {
   const text = read('delegation.md');

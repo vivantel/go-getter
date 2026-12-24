@@ -3,7 +3,7 @@ name: run-plan
 description: Runs an approved plan from its State section to the next stop with one command, `go-getter plan run`, then stops with a short report. Use when asked to run, continue or resume a plan, e.g. "run the plan", "continue the run", "work through docs/plans/x.md", "resume from the State section".
 ---
 
-Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `delegation.md` in this skill's directory first when you will use other agents; its rules bind your own inline work too.
+Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `../../shared/delegation.md` first; its rules bind your own inline work too.
 
 A run has one entry point, `go-getter plan run [plan]`, and one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: the command shapes the run may use, the long-lead owner actions, the defaults to confirm, the caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), and never ask for a mode: every run is as autonomous as the sheet allows. Any actor may end a run with `go-getter plan stop`.
 
@@ -49,7 +49,7 @@ The queue is asked once at a stop, with the host's question tool, shaped as `../
 1. Run the project's `finish-checks` (`step-check`: the changed steps' Checks; `step-and-suite`: also the full test command), then the docs and plan checks the project names.
 2. Merge the default branch, push, open or update the one pull request, then `go-getter plan state` with: done, proven, open, owner, and the exact first step of the next session; commit and push.
 3. Watch CI as in the Loop; fix. Land only a green pull request, per `landing`.
-4. Clean up what the run created (see `delegation.md`). Read `go-getter pool status --mine` and release each listed slot under its lease name (`go-getter pool release <slot> --expect <branch>`) once its work is pushed; a slot with unsaved or unpushed work stays and is named in the report. A slot taken after the report belongs to the session: close it with the same check before the session answers "done". Then `go-getter plan stop` if the range is finished.
+4. Clean up what the run created (see `../../shared/delegation.md`). Read `go-getter pool status --mine` and release each listed slot under its lease name (`go-getter pool release <slot> --expect <branch>`) once its work is pushed; a slot with unsaved or unpushed work stays and is named in the report. A slot taken after the report belongs to the session: close it with the same check before the session answers "done". Then `go-getter plan stop` if the range is finished.
 
 ## Report (at most 20 lines)
 
