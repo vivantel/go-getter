@@ -95,3 +95,14 @@ test('the context stop fires at the project\'s limit (default 150), reads the re
     assert.equal(nextInRun(dflt.dir).stop.code, 'context');
   } finally { dflt.cleanup(); }
 });
+
+test('the hook records the parent session\'s transcript path in the run, so the context size can be measured', () => {
+  const s = setup();
+  try {
+    s.set([' ', ' ', ' ']);
+    s.start();
+    s.call({ payload: { transcript_path: '/tmp/t-parent.jsonl' } });
+    s.call({ payload: { agent_id: 'sub-1', transcript_path: '/tmp/t-sub.jsonl' } });
+    assert.equal(activeRun(s.dir).transcript, '/tmp/t-parent.jsonl', 'a subagent\'s transcript never replaces the parent\'s');
+  } finally { s.cleanup(); }
+});
