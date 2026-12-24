@@ -48,6 +48,8 @@ function failClosed(host, project, payload, err, trigger) {
   return out.code;
 }
 
+const HANDOFF_USAGE = 'usage: go-getter hook handoff-check [--agent <id> [--stdin]] [--reviewer|--worker] < handoff text';
+
 export default async function hookCommand({ root, args }) {
   const [event, ...rest] = args;
   let host;
@@ -87,7 +89,16 @@ export default async function hookCommand({ root, args }) {
   }
   if (event === 'handoff-check') {
     // Run by the parent, not by a host: prints the verdict line (it ends with the saved path) and exits 1 on a bad handoff.
-    const dir = explicitProject ? project : projectRootFrom(project);
+    // It is the one hook command an agent may run, so it takes only its own flags: `--project` would save a handoff under any
+    // directory the agent can write, and the project is always the one the call is made in.
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--agent' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(rest[i + 1] ?? '')) i++;
+      else if (!['--stdin', '--reviewer', '--worker'].includes(rest[i])) {
+        console.error(`hook handoff-check: ${rest[i] === '--project' ? '--project is not taken: run it in the project whose handoff it checks' : rest[i] === '--agent' ? '--agent takes an id of letters, digits, _ and -' : `unknown argument ${rest[i]}`}\n${HANDOFF_USAGE}`);
+        return 1;
+      }
+    }
+    const dir = projectRootFrom(process.cwd());
     let text = '';
     try {
       // With --agent the saved verdict is the answer: stdin is read only on --stdin, so an open, silent pipe cannot hang the call.
@@ -97,7 +108,7 @@ export default async function hookCommand({ root, args }) {
     }
     const line = text.trim() ? parentCheck(dir, text, { agent, kind }).line : agent ? savedVerdict(dir, agent) : null;
     if (!line) {
-      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text in with --stdin to check it` : 'usage: go-getter hook handoff-check [--agent <id> [--stdin]] [--reviewer|--worker] < handoff text');
+      console.error(agent ? `hook handoff-check: no handoff is saved for ${agent}; pipe its text in with --stdin to check it` : HANDOFF_USAGE);
       return 1;
     }
     process.stdout.write(`${line}\n`);
