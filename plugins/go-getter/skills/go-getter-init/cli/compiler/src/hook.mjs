@@ -382,7 +382,9 @@ function approvalsStoreRefusal(project, payload) {
         call = dash < 0 ? null : goGetterCall(unwrapWords(call.args.slice(dash + 1)), { cwd: project });
         wrapped = true;
       }
-      if (call?.args[0] === 'hook') return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
+      // The one exception is `hook handoff-check`, the parent's own command (delegation.md, Parent): it takes no host payload, only prints a
+      // saved verdict or checks the text on stdin. Every other word after `hook`, and none, is a host event.
+      if (call?.args[0] === 'hook' && call.args[1] !== 'handoff-check') return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
       if (call?.args[0] === 'approvals' && ['add', 'allow', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
       if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';

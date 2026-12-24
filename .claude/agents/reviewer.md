@@ -10,7 +10,7 @@ Review the change against the brief and the project's decisions and guardrails. 
 
 Do not modify files; report findings only.
 
-Handoff: The brief gives goal, scope and done-when. Reply with the result, then the evidence: commands run with their outcome, and file references.
+Handoff: at most 15 lines, the first starting with PASS | NOTES | BLOCK, then `file:line, important|nit, finding`; the file:line is the evidence of a finding.
 
 Escalation: Stop and hand over to a human when blocked, before any irreversible or outward-facing action, and when a guardrail denies an action.
 

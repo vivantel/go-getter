@@ -31,9 +31,10 @@ import { createPseudonymizer, sweepPseudonyms } from './secrets/pseudonyms.mjs';
 import { activeRun, updateActive } from './runs/record.mjs';
 import { STATE_DIR } from './telemetry/record.mjs';
 import { readRoster } from './agents.mjs';
+import { REVIEWER_LINES, REVIEW_FORMAT } from './runs/brief-format.mjs';
 
 export const WORKER_LINES = 12;
-export const REVIEWER_LINES = 15;
+export { REVIEWER_LINES };
 export const HANDOFF_DIR = path.join(STATE_DIR, 'handoffs');
 const REQUIRED = ['result', 'proven', 'next'];
 const RESULT_WORDS = /^(DONE|PARTIAL|BLOCKED)\b/;
@@ -185,7 +186,7 @@ export function evaluateSubagentStop(project, payload, { host, env = process.env
   }, { env });
   if (!counted) return { block: false, checked: true, warned: true, ...saved }; // a count that cannot be kept must not refuse twice
   const format = saved.verdict.kind === 'reviewer'
-    ? `at most ${REVIEWER_LINES} lines, the first starting with PASS | NOTES | BLOCK, then \`file:line, important|nit, finding\``
+    ? REVIEW_FORMAT
     : `at most ${WORKER_LINES} lines of \`field: value\`, with \`result\` (DONE | PARTIAL | BLOCKED), \`proven\` and \`next\`; detail goes in a file named in \`detail\``;
   const reason = `go-getter handoff check: ${saved.verdict.reasons.join('; ')}. Reply again with only the handoff: ${format}. This is asked once.`;
   return { block: true, checked: true, reason, ...saved };
