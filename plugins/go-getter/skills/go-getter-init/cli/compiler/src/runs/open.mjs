@@ -14,14 +14,17 @@ import { adoptedData, packageCapabilities } from '../governance.mjs';
 import { telemetryConfig } from '../telemetry/record.mjs';
 import { detect } from '../detect.mjs';
 import { spendCoverage } from './spend.mjs';
+import { runPreflight } from './preconditions.mjs';
 
 // The exact form of a CI wait (plan step S4): one final result, no streaming.
 export const WATCH_HINT = 'To wait for CI or a long command: go-getter watch --until done -- <command>';
 
 export const describeRun = (r) => `plan ${r.plan}, steps ${r.steps.join(', ')} (through ${r.through}), started ${r.startedAt}, times out ${r.timeoutAt}${r.spendCapUsd ? `, spend cap $${r.spendCapUsd}` : ''}${r.grants.length ? `, grants: ${r.grants.join(', ')}` : ''}`;
 
-// Opens a run on the plan `file` (absolute) with o = { through, hours, grants }. Returns { record, notice }; notice is a coverage note or null.
-export function openRun(project, file, o = {}) {
+// Opens a run on the plan `file` (absolute) with o = { through, hours, grants }. Returns { record, notice, preflight }; notice is a
+// coverage note or null; preflight is what the opened run would trip on later, already queued for the owner (runs/preconditions.mjs).
+// `hooks.route` replaces the project's router in the preflight.
+export function openRun(project, file, o = {}, hooks = {}) {
   o = { grants: [], ...o };
   if (!existsSync(file)) throw new Error(`no plan at ${path.relative(project, file)}`);
   // A plan that needs approval (it has an Approval line or a store record) starts only on a current store entry; a person may start any other.
@@ -48,7 +51,10 @@ export function openRun(project, file, o = {}) {
   const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
   const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
   if (coverage.notice) console.error(`run: ${coverage.notice}`);
-  return { record, notice: coverage.notice ?? null };
+  // The preflight runs once, here, where the run opens: a later `plan run` on the active run does not repeat it.
+  const preflight = runPreflight(project, file, { route: hooks.route });
+  for (const line of preflight.lines) console.error(line);
+  return { record, notice: coverage.notice ?? null, preflight };
 }
 
 // The run's next step, or why it stops (plan step S1: the plan is read from this branch after the default branch is merged, or not read at all).
