@@ -107,12 +107,17 @@ export function checkShape({ project, id, command, run = null, gh = defaultGh(pr
 const unquote = (s) => String(s).trim().replace(/^(['"])(.*)\1$/, '$2');
 const flowList = (s) => s.trim().replace(/^\[|\]$/g, '').split(',').map(unquote).filter(Boolean);
 const CHANGE_EVENTS = ['push', 'pull_request', 'pull_request_target'];
+// One `paths` entry: a quoted or plain scalar, else null (an alias, an anchor, a tag, a block scalar, a nested collection, nothing).
+const pathItem = (s) => (/^(['"]).*\1$/.test(s) ? unquote(s) : !s || /^[*&!|>[{'"]/.test(s) ? null : s);
+// The entries of a `paths` filter, or null (unfiltered) when there is none or one of them cannot be read.
+const pathsOrNull = (items) => (items.length && items.every((p) => p !== null) ? items : null);
 
 // The name of a workflow and its triggers that fire on a change: { name, triggers: [{ event, paths }] }, `paths` null when the trigger
 // has no `paths` filter. The project has no YAML parser, so this is a line reader with these limits: it reads the top-level `on:` as a
-// scalar, a flow list or a block mapping; a `paths:` as a flow list or a block list of plain or quoted scalars; a comment starts at a
-// `#` after a space. It does not read anchors, multi-line scalars or a flow mapping after `on:` (its events are read as unfiltered),
-// and a trigger with only `paths-ignore` or `branches` is read as unfiltered: an unread filter errs towards "CI runs".
+// scalar, a flow list (on one line or several) or a block mapping; a `paths:` as a one-line flow list or a block list of plain or
+// quoted scalars; a comment starts at a `#` after a space. It does not read anchors, aliases, multi-line scalars, a `paths` flow list
+// over several lines or a flow mapping after `on:` (its events are read as unfiltered). A `paths` value it cannot read, an empty one,
+// and a trigger with only `paths-ignore` or `branches` are read as unfiltered (`paths: null`): an unread filter errs towards "CI runs".
 export function workflowTriggers(text) {
   const lines = String(text).split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '').replace(/\s+$/, '')).filter((l) => l.trim());
   const indent = (l) => l.length - l.trimStart().length;
@@ -121,7 +126,8 @@ export function workflowTriggers(text) {
   const at = lines.findIndex((l) => /^(?:on|'on'|"on")\s*:/.test(l));
   if (at < 0) return out;
   const add = (event, paths = null) => CHANGE_EVENTS.includes(event) && out.triggers.push({ event, paths });
-  const inline = lines[at].slice(lines[at].indexOf(':') + 1).trim();
+  let inline = lines[at].slice(lines[at].indexOf(':') + 1).trim();
+  if (inline.startsWith('[')) for (let i = at + 1; i < lines.length && !inline.includes(']'); i++) inline += lines[i].trim();
   if (inline.startsWith('{')) for (const e of CHANGE_EVENTS) if (new RegExp(`(^|[{,\\s])${e}\\s*:`).test(inline)) add(e);
   if (inline) {
     if (!inline.startsWith('{')) flowList(inline).forEach((e) => add(e));
@@ -143,10 +149,11 @@ export function workflowTriggers(text) {
     for (let j = i + 1; j < block.length && indent(block[j]) > depth; j++) {
       const m = /^paths\s*:\s*(.*)$/.exec(block[j].trim());
       if (!m) continue;
-      if (m[1]) paths = flowList(m[1]);
+      if (m[1]) paths = /^\[.*\]$/.test(m[1]) ? pathsOrNull(m[1].slice(1, -1).split(',').map((p) => p.trim()).filter(Boolean).map(pathItem)) : null;
       else {
-        paths = [];
-        for (let k = j + 1; k < block.length && indent(block[k]) >= indent(block[j]) && block[k].trim().startsWith('-'); k++) paths.push(unquote(block[k].trim().slice(1)));
+        const items = [];
+        for (let k = j + 1; k < block.length && indent(block[k]) >= indent(block[j]) && block[k].trim().startsWith('-'); k++) items.push(pathItem(block[k].trim().slice(1).trim()));
+        paths = pathsOrNull(items);
       }
       break;
     }
@@ -188,7 +195,9 @@ function projectRoute(project) {
   }
 }
 
-const many = (ids) => `step${ids.length > 1 ? 's' : ''} ${ids.join(', ')}`;
+// A list as a question shows it: the queue cuts a question at 400 characters, so a long list is capped and never pushes the fix out.
+const capped = (list, max) => (list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', '));
+const many = (ids, max = Infinity) => `step${ids.length > 1 ? 's' : ''} ${capped(ids, max)}`;
 const findingId = (kind, key) => `pf-${kind}-${createHash('sha256').update(String(key)).digest('hex').slice(0, 8)}`;
 
 // The findings of the plan `file` (absolute) for the steps `ids` of the run (default: every step not yet done), each with the queue
@@ -216,7 +225,7 @@ export function preflightFindings(project, file, { ids = null, route = projectRo
   const bare = pending.filter((s) => s.scope === undefined).map((s) => s.id);
   if (bare.length) {
     const go = 'go on without a Scope';
-    findings.push({ kind: 'no-scope', steps: bare, summary: `${many(bare)} of ${rel} ${bare.length > 1 ? 'have' : 'has'} no Scope (default: go on); fix: add a Scope line`, item: { class: 'default', question: `${many(bare)} of ${rel} ${bare.length > 1 ? 'have' : 'has'} no Scope field, so the scope gate and wave planning cannot cover ${bare.length > 1 ? 'them' : 'it'}. Fix: add a Scope line to each.`, options: [go, 'add a Scope line to each step first'], recommendation: go, proceeds: 'the steps run without scope coverage' } });
+    findings.push({ kind: 'no-scope', steps: bare, summary: `${many(bare)} of ${rel} ${bare.length > 1 ? 'have' : 'has'} no Scope (default: go on); fix: add a Scope line`, item: { class: 'default', question: `${many(bare, 12)} of ${rel} ${bare.length > 1 ? 'have' : 'has'} no Scope field, so the scope gate and wave planning cannot cover ${bare.length > 1 ? 'them' : 'it'}. Fix: add a Scope line to each.`, options: [go, 'add a Scope line to each step first'], recommendation: go, proceeds: 'the steps run without scope coverage' } });
   }
 
   // 3. A class the router sends to a person.
@@ -230,11 +239,13 @@ export function preflightFindings(project, file, { ids = null, route = projectRo
       }
       if (answer?.action !== 'human') continue;
       const steps = pending.filter((s) => s.class === cls).map((s) => s.id);
-      findings.push({ kind: 'human-route', class: cls, steps, summary: `routing sends class "${cls}" (${many(steps)}) to a person (blocking)`, item: { class: 'blocking', question: `Routing sends class "${cls}" to a person${answer.reason ? ` (${answer.reason})` : ''}, and ${many(steps)} of ${rel} use${steps.length > 1 ? '' : 's'} it. Fix: give the class a start tier in routing-start-tiers, or change the Class of the steps.` } });
+      findings.push({ kind: 'human-route', class: cls, steps, summary: `routing sends class "${cls}" (${many(steps)}) to a person (blocking)`, item: { class: 'blocking', question: `Routing sends class "${cls}" to a person${answer.reason ? ` (${answer.reason})` : ''}, and ${many(steps, 12)} of ${rel} use${steps.length > 1 ? '' : 's'} it. Fix: give the class a start tier in routing-start-tiers, or change the Class of the steps.` } });
     }
   }
 
   // 4. CI that the plan's paths would not trigger: every workflow that fires on a change has a path filter, and none matches a Scope path.
+  // Meant so: one workflow that would run (an unfiltered trigger, or a filter that matches) clears the finding, since some CI then runs
+  // for the change; a filtered workflow beside it that stays quiet is not reported.
   let names = new Set();
   try {
     names = repoNames(project);
@@ -253,7 +264,7 @@ export function preflightFindings(project, file, { ids = null, route = projectRo
       const labels = workflows.map((w) => w.label);
       const away = pending.filter((s) => !here(s)).map((s) => `step ${s.id} (Repo: ${s.fields.Repo.trim()})`);
       const go = 'go on and run the checks locally before the merge';
-      findings.push({ kind: 'ci-miss', workflows: labels, summary: `no CI workflow would run for the plan's paths: ${labels.join(', ')} (default: go on)`, item: { class: 'default', question: `No CI would run for this plan: the path filters of ${labels.join(', ')} match no Scope path of its pending steps.${away.length ? ` ${away.join(', ')}: not checked.` : ''} Fix: add the paths to a workflow's filter.`, options: [go, 'widen a workflow path filter first'], recommendation: go, proceeds: 'the steps run; their checks run locally' } });
+      findings.push({ kind: 'ci-miss', workflows: labels, summary: `no CI workflow would run for the plan's paths: ${labels.join(', ')} (default: go on)`, item: { class: 'default', question: `No CI would run for this plan. Fix: add the paths to a workflow's filter. The path filters of ${capped(labels, 3)} match no Scope path of its pending steps.${away.length ? ` ${capped(away, 3)}: not checked.` : ''}`, options: [go, 'widen a workflow path filter first'], recommendation: go, proceeds: 'the steps run; their checks run locally' } });
     }
   }
   return findings.map((f) => ({ ...f, item: { ...f.item, id: findingId(f.kind, f.unit ?? f.class ?? (f.steps ?? f.workflows).join(',')) } }));

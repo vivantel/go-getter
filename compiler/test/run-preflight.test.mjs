@@ -192,3 +192,32 @@ test('plan run prints one line per finding kind and stops for the owner on a blo
     assert.equal(JSON.parse(s.cli('plan', 'queue', 'list', '--json').stdout).length, 2);
   } finally { s.cleanup(); }
 });
+
+test('a paths value the reader cannot read is no filter, and a multi-line flow list after on: is read', () => {
+  const push = (text) => workflowTriggers(text).triggers;
+  assert.deepEqual(push('on:\n  push:\n    paths: [\n      "a/**",\n      "b"\n    ]\n'), [{ event: 'push', paths: null }], 'a flow list over several lines');
+  assert.deepEqual(push('on:\n  push:\n    paths: *p\n'), [{ event: 'push', paths: null }], 'an alias');
+  assert.deepEqual(push('on:\n  push:\n    paths: &p\n      - docs/**\n'), [{ event: 'push', paths: null }], 'an anchor above a list');
+  assert.deepEqual(push('on:\n  push:\n    paths:\n      - *one\n'), [{ event: 'push', paths: null }], 'an alias as a list item');
+  assert.deepEqual(push('on:\n  push:\n    paths: |\n      docs/**\n'), [{ event: 'push', paths: null }], 'a block scalar');
+  assert.deepEqual(push('on:\n  push:\n    paths:\n  pull_request:\n'), [{ event: 'push', paths: null }, { event: 'pull_request', paths: null }], 'an empty value');
+  assert.deepEqual(push('on: [\n  push,\n  pull_request\n]\njobs: {}\n'), [{ event: 'push', paths: null }, { event: 'pull_request', paths: null }], 'on: as a flow list over several lines');
+  const s = setup(plan(step(1)));
+  try {
+    s.workflow('docs.yml', 'name: Docs\non:\n  push:\n    paths: [\n      "docs/**"\n    ]\n');
+    assert.deepEqual(openRun(s.dir, s.file).preflight.findings, [], 'an unread filter is read as "CI runs"');
+  } finally { s.cleanup(); }
+});
+
+test('with many workflows the queued CI question still carries its fix', () => {
+  const s = setup(plan(step(1)));
+  try {
+    for (let i = 0; i < 14; i++) s.workflow(`docs-${String(i).padStart(2, '0')}.yml`, FILTERED(['docs/**']).replace('name: Docs', `name: Documentation workflow number ${i}`));
+    const { preflight } = openRun(s.dir, s.file);
+    assert.deepEqual(kinds(preflight), ['ci-miss']);
+    assert.equal(preflight.findings[0].workflows.length, 14, 'the finding keeps every workflow');
+    const [item] = s.queue();
+    assert.match(item.question, /Fix: add the paths to a workflow's filter/);
+    assert.match(item.question, /and \d+ more/);
+  } finally { s.cleanup(); }
+});
