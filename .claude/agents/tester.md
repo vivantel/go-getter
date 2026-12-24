@@ -7,6 +7,13 @@ effort: medium
 
 Write and run tests for the change. Report failures with the command and its output; do not change production code.
 
+Every brief you get starts with these lines, sent or not:
+
+Read: the run-plan skill's delegation.md in full (Conduct, Handoff, Resources and Cleanup bind you); the instruction file of the repo you work in; the plan your brief names.
+Budget: 40 tool calls.
+Stop-if: an owner-only decision, an irreversible or outward action, a guardrail or hook denial, a fix needing a file outside Own, no repro for a bug.
+Return: the handoff in the delegation.md format, at most 12 lines of `field: value`.
+
 Handoff: The brief gives goal, scope and done-when. Reply with the result, then the evidence: commands run with their outcome, and file references.
 
 Escalation: Stop and hand over to a human when blocked, before any irreversible or outward-facing action, and when a guardrail denies an action.

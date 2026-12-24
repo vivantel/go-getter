@@ -8,10 +8,18 @@ import { loadCapabilities } from './capabilities.mjs';
 import { compiledDefault } from './routing/policy.mjs';
 import { AGENT_MARKER, roleBody } from './hosts/agent-format.mjs';
 import { hostOp } from './hosts/registry.mjs';
+import { stepDelegation } from './runs/wave.mjs';
 
 export { AGENT_MARKER, roleBody };
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// The head of a delegation brief (Read, Budget, Stop-if, Return), from the one place `plan brief` builds it. A plan's path is the only
+// part of the head that differs between plans, so here it is a phrase that points at the brief's tail, which names the plan. A role
+// that writes carries the head in its definition, so the parent sends it the tail only and every such agent starts from the same bytes.
+export const BRIEF_PLAN = 'the plan your brief names';
+export const BRIEF_HEAD = stepDelegation({ fields: {} }, BRIEF_PLAN).head;
+const withBriefHead = (role) => (role.access === 'write' ? { ...role, note: [role.note, `Every brief you get starts with these lines, sent or not:\n\n${BRIEF_HEAD}`].filter(Boolean).join('\n\n') } : role);
 
 // The adopted orchestration data: roles with access overrides and the shared contract text.
 export function readRoster(project) {
@@ -38,7 +46,7 @@ export function agentOutputs(project, hosts, caps = loadCapabilities(PACKAGE_ROO
   for (const host of hosts) {
     const agents = caps[host]?.agents;
     if (!agents) continue;
-    for (const role of roster.roles) {
+    for (const role of roster.roles.map(withBriefHead)) {
       const route = agents.model ? compiledDefault(project, host, role, { effortControl: agents.effort }) : null;
       const file = hostOp(host, 'agent', { roster, role, route, capabilities: { agents } });
       if (file.missing) continue;
