@@ -18,7 +18,8 @@ import { baseRef, mainCheckout, poolStatus, slotDir } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 
-// [{slot, action: 'free' | 'keep', keep?, reason, backup?}] for every claimed slot.
+// [{slot, action: 'freed' | 'would-free' | 'keep', keep?, reason, backup?, claims?}] for every claimed slot. `claims` lists the work claims
+// made from a freed slot (`releaseClaims`): an expired one was released with it, a live one is kept and named so its owner can release it.
 // `onlyMerged` (acquire's last resort when the pool is full) frees only work that landed, never a lapsed owner's slot.
 export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () => {} } = {}) {
   const main = mainCheckout(cwd);
@@ -48,8 +49,8 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
         if (p.keepBranch && (found.dirty.length || found.unpushed.length)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
         let saved = null;
         if (found.dirty.length || found.unpushed.length) saved = backup(main, p.slot, dir, baseSha, found);
-        free(main, p.slot, lease, baseSha, { merged: !p.keepBranch });
-        return { slot: p.slot, action: 'freed', reason: p.reason, ...(saved && { backup: saved, saved: { files: found.dirty.length, commits: found.unpushed.length } }) };
+        const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch });
+        return { slot: p.slot, action: 'freed', reason: p.reason, ...(claims.length && { claims }), ...(saved && { backup: saved, saved: { files: found.dirty.length, commits: found.unpushed.length } }) };
       }));
     } catch (err) {
       log(`${p.slot}: not freed: ${String(err.stderr || err.message).trim().split('\n')[0]}`);

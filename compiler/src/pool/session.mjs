@@ -59,6 +59,7 @@ export function name(cwd, branch, { slot } = {}) {
 // The session ended. Frees each of its slots when that loses nothing: an unnamed slot with no changes, or a named one that is pushed and
 // clean (whatever branch HEAD is on: the lease branch is never deleted). Otherwise the slot stays claimed and is marked `ended`, which
 // `status` lists as orphaned. `force` with `doBackup` archives and frees. The top-level fields are the first slot's; `slots` lists all.
+// A freed slot's entry carries `claims` when work claims were made from it (`releaseClaims`: expired ones released, live ones kept).
 export function endSession(cwd, session, { backup: doBackup = false } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
@@ -79,11 +80,11 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
           return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
-        free(main, slot, lease, baseSha);
-        return { session, ...detail, action: 'freed', backup: saved };
+        const kept = free(main, slot, lease, baseSha);
+        return { session, ...detail, action: 'freed', backup: saved, ...(kept.length && { claims: kept }) };
       }
-      free(main, slot, lease, baseSha);
-      return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean' };
+      const claims = free(main, slot, lease, baseSha);
+      return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean', ...(claims.length && { claims }) };
     });
     return { ...results[0], slots: results };
   });

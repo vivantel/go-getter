@@ -1,7 +1,8 @@
 // WP5 of docs/plans/worktree-pool.md: ownership and liveness, reusing the work-claim identity and lease settings.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { poolFixture } from './helpers/pool-fixture.mjs';
 
 let fx;
@@ -126,4 +127,19 @@ test('reading owners and reaping make no gh call and no network call when the le
   ok(fx.run(['pool', 'status', '--json']));
   const calls = JSON.parse(readFileSync(`${fx.parent}/gh-state.json`, 'utf8')).calls ?? [];
   assert.equal(calls.length, 0, 'status asked gh nothing');
+});
+
+test('end-session reports the claims made from each slot it frees, in --json and in its text', () => {
+  const claimsFile = () => path.join(fx.main, '.git', 'go-getter-claims.json');
+  const claim = (worktree, hoursLeft) => ({ stem: 'plan', worker: { id: 'w-1', kind: 'agent' }, leaseMs: 3600e3, expires: new Date(Date.now() + hoursLeft * 3600e3).toISOString(), scope: ['src/'], worktree });
+  fx = poolFixture();
+  ok(fx.pool('session', 's-a'));
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(fx.slot(1), -24), 'plan#2': claim(fx.slot(1), 1) } }));
+  const got = ok(fx.pool('end-session', 's-a', '--json')).json();
+  assert.equal(got.action, 'freed');
+  assert.deepEqual(got.slots[0].claims.map((c) => [c.unit, c.released]), [['plan#1', true], ['plan#2', false]]);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(claimsFile(), 'utf8')).claims), ['plan#2']);
+  ok(fx.pool('session', 's-b'));
+  const text = ok(fx.pool('end-session', 's-b'));
+  assert.match(text.out, /freed pool-01: unnamed and clean; claims from it: plan#2 \(live until .*kept; release it with go-getter work release plan#2\)/);
 });

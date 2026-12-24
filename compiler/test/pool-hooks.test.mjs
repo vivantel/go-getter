@@ -95,6 +95,15 @@ test('the session hook acquires one unnamed slot per session, and the end hook f
   assert.ok(fx.readLease(2).ended);
 });
 
+test('the end hook names the work claims made from a slot it frees', () => {
+  setup({ only: true });
+  const hook = (verb, session) => fx.run(['hook', verb, '--host', 'claude-code', '--project', fx.main], { env: NO_BG, input: JSON.stringify({ session_id: session, cwd: fx.main }) });
+  assert.match(hook('session-start', 's1').out, /pool-01/);
+  const claim = (hoursLeft) => ({ stem: 'plan', worker: { id: 'w-1', kind: 'agent' }, leaseMs: 3600e3, expires: new Date(Date.now() + hoursLeft * 3600e3).toISOString(), scope: ['src/'], worktree: fx.slot(1) });
+  writeFileSync(path.join(fx.main, '.git', 'go-getter-claims.json'), JSON.stringify({ claims: { 'plan#1': claim(-24), 'plan#2': claim(1) } }));
+  assert.match(hook('session-end', 's1').err, /pool-01 was finished and is released; claims from it: plan#1 \(lease expired, released\), plan#2 \(live until .*kept; release it with go-getter work release plan#2\)/);
+});
+
 test('the session hook never blocks when the pool is off', () => {
   setup({});
   const r = fx.run(['hook', 'session-start', '--host', 'claude-code', '--project', fx.main], { env: { GO_GETTER_POOL_CONFIG: '{}', ...NO_BG }, input: JSON.stringify({ session_id: 's', cwd: fx.main }) });
