@@ -85,7 +85,7 @@ const DELEGATION = {
   'the warmed prefix is byte-identical': /prefix is byte-identical/,
   'compact between clusters, not inside one': /between clusters, not inside one/,
   'ping rule': /lifetime minus two minutes[\s\S]*never for workers/i,
-  'escalation is bounded by the router and ends at a human': /router's maximum[\s\S]*(person|owner)/,
+  'escalation is bounded by the router and ends at a human': /escalate only up to the router's maximum, then queue it/i,
   'a large diff is reviewed in slices': /disjoint slices[\s\S]*cross-slice/,
 };
 test('delegation.md carries the delegation rules', () => {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { HOST_TERMS } from '../src/checks/neutral.mjs';
 import { effectiveScope, nextSteps, parsePlan } from '../src/plan.mjs';
 import { buildSheet } from '../src/runs/sheet.mjs';
+import { phaseOf } from '../src/runs/delivery.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const skillDir = path.join(root, 'src/skills/roadmap');
@@ -87,4 +88,13 @@ test('one Owner queue, one State section, and the defaults reach the start sheet
   const { defaults } = buildSheet(root, sampleFile);
   assert.ok(defaults.length);
   for (const d of defaults) assert.match(d, /Alternative: .*Effect: /);
+});
+
+// Under `delivery: per-phase` the pull request opens only when its phase is done, so nothing in the review's phase may wait on it.
+test('the sample plan does not wait on a pull request that its own phase holds back', () => {
+  const phases = phaseOf(sample);
+  const review = plan.steps.find((s) => s.class === 'review');
+  assert.doesNotMatch(review.check, /gh pr/);
+  const land = plan.steps.find((s) => s.owner === 'human');
+  assert.notEqual(phases.get(land.id), phases.get(review.id));
 });

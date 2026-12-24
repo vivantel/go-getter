@@ -24,7 +24,7 @@ Critical path: 1.1 -> 2.1 -> 2.2 -> 2.3. 1.4 needs no earlier result; it names 1
 
 ## Owner queue
 
-1. `blocking` for 2.3 (long-lead): merge the pull request; only the owner may merge. Recommendation: merge when CI is green and the verdict is not BLOCK. Meanwhile: steps 1.1 to 2.2 proceed.
+1. `blocking` for 2.3 (long-lead): merge the pull request; only the owner may merge. Recommendation: merge when CI is green and the verdict is not BLOCK. Waits for it: step 2.3.
 2. `default` for 1.1: D1, quote every field.
 3. `default` for 2.1: D2, name the flag `--csv`.
 
@@ -78,13 +78,15 @@ Do: write the failing test, then add `src/export.mjs` with the `--csv` (D2) and 
 Done-when: the Check passes on a filtered and an unfiltered report.
 
 ### 2.2 Review the change — [ ]
-Class: review · Effort: high · Needs: 1.3, 1.4, 2.1 · Check: `gh pr view --json body --jq .body | grep -Eq 'Review verdict: (PASS|NOTES)'`
+Class: review · Effort: high · Needs: 1.3, 1.4, 2.1 · Check: `grep -Eq '^(PASS|NOTES)' docs/plans/evidence/export-review.md`
 Owner: agent
 Scope: none
 Run: Wave B · Cluster: Review · Owns: nothing, read-only · Model: claude-opus-5-5 · Effort: medium · Review: is the review, by a fresh read-only agent
 Context: a small diff, so one reviewer reads it whole.
-Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict in the pull request body.
+Do: give the reviewer this file, the diff in a scratch file and the project's rules; write its verdict to `docs/plans/evidence/export-review.md`, and copy it into the pull request body when that opens.
 Done-when: the Check passes.
+
+## Phase 3: land
 
 ### 2.3 Land the pull request — [ ]
 Class: implement · Effort: low · Needs: 2.2 · Check: `gh pr view --json state --jq .state | grep -q MERGED`

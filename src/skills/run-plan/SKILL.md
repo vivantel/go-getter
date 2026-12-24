@@ -13,12 +13,13 @@ A run has one entry point, `go-getter plan run [plan]`, and one act of authority
 2. Take a working directory with the project's `slot-tool` answer (`pool`: reuse the branch's slot, else acquire one; `worktree`: `go-getter worktree new`; `none`: the current checkout). A slot that is claimed is never taken. Merge `origin/<branch>` if it exists, else cut from the default branch; then merge the default branch. Only the branch's copy of the plan is state.
 3. In the directory read the project instructions, the plan and its State section, the only resume point. If State is absent, `go-getter plan state` writes it. A plan with no `branch:` header gets one in the first commit.
 4. Check free disk against `disk-floor-mb` before a build; below it, queue a `blocking` item and stop that work.
+5. Long-lead owner actions are asked once, now: approving the start sheet is that ask for those it lists; ask only what it does not list.
 
 ## Before spawning
 
 Read the plan once, take the ready steps from `go-getter plan next --json` and build the wave. Decide for each step whether it is inline or delegated: inline when the brief plus the handoff cost more than the work, or when it needs context only you hold. Push, CI watches, dispatch and merge are always yours.
 
-- Run a whole wave in one turn, up to the cap (3 agents by default). Merge clusters smaller than their own brief plus handoff. A step's `Run:` line (cluster, owned paths, model, effort, review) is its routing; a hook's routing wins over it, and the difference goes in the handoff and the report.
+- Run a whole wave in one turn, up to the cap (3 agents by default). Merge clusters smaller than their own brief plus handoff. A step's `Run:` line gives its cluster, owned paths, effort, review and the planned model. The model that runs is a hook's choice, else the router's at delegation time (`../../shared/delegation.md`, Decide); a difference from the `Run:` line goes in the handoff and the report.
 - Each brief is a head, identical across a cluster, and a tail that differs per agent: paths, never pasted content.
 - For three or more workers with one head, spawn one warmer first, then the rest once it has made a tool call (`../../shared/delegation.md`, Fork or fresh, which also sets the cache lifetime).
 - Order clusters from most shared context to least and compact between them, not inside one. Accept the handoff as given; open its detail or an agent's output only when a claim fails or is contradicted, never a transcript.
@@ -48,7 +49,7 @@ A ready step is never skipped by judgment: do it, or classify it with its cause.
 
 ## Never ask mid-run
 
-Never ask a question in the middle of a run and never end a progress message with one. Long-lead owner actions (an owner-only merge, a secret, a device) are asked once at the start; everything else waits for the next stop, deduplicated, blocking first. A question for the owner joins the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops the run as `owner`; `default` proceeds on the recommendation and records the alternative so the owner can reverse it; `fyi` informs. A question with a recommendation and a safe way to go on is `default`, never `blocking` (the CLI files it as `default` when both are given). Owner questions are only: a product call, a reopened decision, a device check, a missing secret, an owner-only merge, low disk.
+Never ask a question in the middle of a run and never end a progress message with one. Long-lead owner actions (an owner-only merge, a secret, a device) are asked once at the start (Setup); everything else waits for the next stop, deduplicated, blocking first. A question for the owner joins the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops the run as `owner`; `default` proceeds on the recommendation and records the alternative so the owner can reverse it; `fyi` informs. A question with a recommendation and a safe way to go on is `default`, never `blocking` (the CLI files it as `default` when both are given). Owner questions are only: a product call, a reopened decision, a device check, a missing secret, an owner-only merge, low disk.
 
 ## At a stop
 

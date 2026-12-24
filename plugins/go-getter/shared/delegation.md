@@ -1,6 +1,6 @@
 # Delegation: decide, brief, budget, hand off, review
 
-Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral; where a host has a setting for one (a turn cap, a cache lifetime), use it, and where it has none the rule is yours to keep. The numbers are defaults the project may change by answer: concurrency is 3 by default and the `max-concurrent` answer overrides it (decision 0156); the budgets of 40 and 60 tool calls and the 12-line handoff are this skill's defaults.
+Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral; where a host has a setting for one (a turn cap, a cache lifetime), use it, and where it has none the rule is yours to keep. The numbers are defaults; the last section says how a project changes each. Concurrency is 3 by default and the `max-concurrent` answer overrides it (the answer of decision 0156); the budgets of 40 and 60 tool calls and the 12-line handoff are this skill's defaults.
 
 ## Decide
 
@@ -8,7 +8,7 @@ Rules for a run that uses other agents, read by `run-plan` when it runs a plan a
 2. One agent per cluster (shared files or context). Clusters own disjoint paths; you do shared, lock and generated files first. Merge a cluster whose work is smaller than its own brief plus handoff.
 3. At most 3 agents at once by default (the `max-concurrent` answer overrides), reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file; you acquire the slots and name them in the brief. Longest chain first; never start one that waits on another.
 4. A serial resource (push, CI run, merge) has one user: you. Agents prepare; they never push, never wait on CI and never spawn agents. Start watches with `go-getter watch --until done`.
-5. Model: if no hook routes the delegation, pass the delegation model of `go-getter route --class <class>`; escalate only up to the router's maximum, then queue it for the owner.
+5. Model: if no hook routes the delegation, pass the `delegateModel` of `go-getter route --class <class>` (with `--data-class` when the step has `Data:`), asked at delegation time; a plan's `Run:` model is the forecast and stands only where the project has not adopted a router. Escalate only up to the router's maximum, then queue it for the owner.
 
 ## Brief
 
@@ -84,10 +84,10 @@ The rules above are defaults. What differs per project is an answer or a project
 | Guardrail names and bounds | none assumed | its own `docs/guardrails/`, which bind over this file |
 | Slots and their scripts | `go-getter pool` | the `slot-tool` answer |
 | Merge path | per the `landing` answer | `landing` (`ship`, `pr-only`, `manual`) |
-| CI log | `go-getter ci-log` | the `ci-log` answer |
+| CI log | `go-getter watch` | the `ci-log` answer (`watch`, `run-log`) |
 | Ledger line in the report | none | the project instructions name the command |
 | Models | the router's answer | cost-routing answers, or a routing hook |
 | Context limit | 150 calls | the `context-calls` answer |
-| Disk floor | the project's answer | `disk-floor-mb` |
+| Disk floor | 2048 MB | `disk-floor-mb` |
 
 The tool-call budgets, the handoff length, the respawn limit and the review reply length have no answer of their own; a project states another number in its instructions.

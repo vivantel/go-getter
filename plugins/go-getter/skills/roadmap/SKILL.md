@@ -108,7 +108,7 @@ State the build venue once near the top (runner or local), from the project's ru
 
 ### Route each step
 
-Run `go-getter route --class <class> --host <host>` once per class while writing the plan, with the host the plan will run on, and copy its model and effort into the `Run:` line. Never name a model from your own knowledge, and never in any other field. State once in the plan that the `Run:` lines are advisory: a hook's routing wins, and the deviation goes in the handoff. When the router is not adopted (the command says so), write `small`, `medium` or `large` as the model in `Run:` and say so in the plan.
+Run `go-getter route --class <class> --host <host>` once per class while writing the plan, with the host the plan will run on (add `--data-class` for a step with `Data:` and `--capabilities` for one with capability tags), and copy its `model` and effort into the `Run:` line. A run asks the router again when it delegates, so the line is a forecast. Never name a model from your own knowledge, and never in any other field. State once in the plan that the `Run:` lines are advisory: a hook's routing wins, and the deviation goes in the handoff. When the router is not adopted (the command says so), write `small`, `medium` or `large` as the model in `Run:` and say so in the plan.
 
 The router knows the class, not the kind of work. These are the defaults by kind:
 
@@ -119,7 +119,7 @@ The router knows the class, not the kind of work. These are the defaults by kind
 | Design with trade-offs, flaky-test diagnosis, a hand-resolved merge, a decision draft | large | medium or high |
 | Cold cross-cutting review of protocol, security or a large diff | the strongest the router allows (`large`) | high |
 
-Work not in the table takes the router's answer for its class. When the table and the router differ, keep the router's answer in `Run:` and put the table's level in `Effort:` and `Tier:` on the metadata line.
+Work not in the table takes the router's answer for its class. When the table and the router differ, keep the router's answer in `Run:` and put the table's level in `Effort:` and `Tier:` on the metadata line, which say what the work needs; the router still picks the model. Without a router the table is what runs.
 
 ### Resolve owner questions in the plan
 
@@ -131,13 +131,14 @@ The interview settles how to split the outcome. For every question a step would 
 
 - Its class is `default`, and the run proceeds on it. A reversible choice is never a stop.
 - Use `blocking` only for what cannot proceed without an answer: a missing secret, an owner-only merge, a device in the owner's hands.
-- Write one "Owner queue" block, long-lead items first: each item with its class, the step it belongs to, the recommendation, and for a `blocking` item what proceeds meanwhile. An action only the owner can do is also its own step with `Owner: human`.
+- Write one "Owner queue" block, long-lead items first: each item with its class, the step it belongs to, the recommendation, and, for a `blocking` item, the steps that wait for it. An action with its own `Owner: human` step needs no queued item: the run stops at the step. Ask any other `blocking` item before the run starts: any open one stops the whole run, and `plan queue add` files an item that has both a recommendation and a `--proceeds` line as `default`, so queue a `blocking` item without `--proceeds`. An action only the owner can do is also its own step with `Owner: human`.
 
 ### Plan the reviews
 
 - Every change outside docs gets a review step, which names the steps it covers in `Needs`; one review step may cover a wave. Reviewers are always fresh and read-only, never the author.
 - A large diff is reviewed by 3 reviewers at once in disjoint slices (one `‖` step per slice, its paths in `Scope`), then by one cross-slice pass that needs all three.
 - A hand-resolved merge is reviewed with two diffs: the squash diff and `git show --cc`.
+- Under `per-phase` delivery the pull request opens only when its phase is done. So a review step's `Check` reads a verdict file, never the pull request, and a step that needs the pull request (an owner's merge) goes in a later phase.
 
 ### End with State
 
