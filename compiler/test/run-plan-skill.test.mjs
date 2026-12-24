@@ -196,3 +196,36 @@ test('a slot taken after the report belongs to the session and is closed before 
   assert.match(read('SKILL.md'), /A slot taken after the report belongs to the session: close it with the same check before the session answers "done"/);
   assert.match(read('delegation.md'), /a slot taken after the report still belongs to the session and is closed by the same check before it answers "done"/);
 });
+
+// Review round 1 of run-plan-efficiency steps 4 and 9.
+test('the Handoff list has one field per line, as the checker reads it', () => {
+  const handoff = read('delegation.md').match(/## Handoff\n[\s\S]*?(?=\n## )/)[0];
+  for (const field of ['result', 'proven', 'failing', 'files', 'commits', 'calls', 'leftovers', 'detail', 'next']) assert.match(handoff, new RegExp(`^- ${field}: `, 'm'), field);
+  assert.match(handoff, /one field per line/i);
+});
+
+test('the Parent section states where the handoff hook checks and the fallback on stdin', () => {
+  const parent = read('delegation.md').match(/## Parent\n[\s\S]*?(?=\n## )/)[0];
+  assert.match(parent, /checkout that opened the run/);
+  assert.match(parent, /another checkout or slot[\s\S]*handoff-check[^`]*--stdin/);
+  assert.match(parent, /writing role|role that writes/);
+});
+
+test('a heavy task without Limits makes a brief incomplete', () => {
+  assert.match(read('delegation.md'), /brief with a heavy task and no Limits is incomplete/);
+});
+
+test('a held step is never spawned and `plan run` stays the authority for stops', () => {
+  for (const f of ['SKILL.md', 'delegation.md']) assert.match(read(f), /`held`[^.]*never spawned[\s\S]*`(go-getter )?plan run`[^.]*(stops|next)/, f);
+});
+
+test('a writing agent has one return format and is told where delegation.md is', () => {
+  const out = agentOutputs(root, ['claude-code']);
+  const of = (role) => out[`.claude/agents/${role}.md`].content;
+  for (const role of ['implementer', 'tester']) {
+    assert.doesNotMatch(of(role), /Reply with the result, then the evidence/, `${role}: the head's Return line is the one format`);
+    assert.match(of(role), /shared\/delegation\.md/, `${role}: the path of delegation.md`);
+    assert.match(of(role), /Escalation: /, role);
+  }
+  assert.match(of('explorer'), /Handoff: .*evidence/, 'a role without the head keeps the roster format');
+});
