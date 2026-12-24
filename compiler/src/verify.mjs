@@ -86,9 +86,11 @@ export async function verify(project, taskClass, { host } = {}) {
   if (CODE_CLASSES.has(taskClass)) {
     const { checkScope, formatScope } = await import('./work/scope-gate.mjs'); // loaded here: plan.mjs imports CLASSES from this module
     const scoped = checkScope(project);
-    if (scoped.status !== 'no-unit') {
-      results.push({ name: 'scope', ok: scoped.status === 'ok', output: scoped.status === 'ok' ? '' : formatScope(scoped) });
-      recordQuietly(project, { event: 'verify:scope', ...(host ? { host } : {}), taskClass, outcome: scoped.status === 'ok' ? 'pass' : 'fail' });
+    // An expired claim is reported even when no live unit is left (`no-unit`): it passes, with the note that its scope is not applied.
+    if (scoped.status !== 'no-unit' || scoped.expired.length) {
+      const ok = scoped.status !== 'out-of-scope';
+      results.push({ name: 'scope', ok, output: ok && !scoped.expired.length ? '' : formatScope(scoped) });
+      recordQuietly(project, { event: 'verify:scope', ...(host ? { host } : {}), taskClass, outcome: ok ? 'pass' : 'fail' });
     }
   }
   return { ok: results.every((r) => r.ok), results };

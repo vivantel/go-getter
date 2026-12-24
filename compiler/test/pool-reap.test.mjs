@@ -1,7 +1,7 @@
 // WP4 of docs/plans/worktree-pool.md: merged-ness and reap. Work is never freed on a guess.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { poolFixture } from './helpers/pool-fixture.mjs';
 
@@ -167,4 +167,32 @@ test('an open pull request keeps its slot past the delay when a commit is not pu
   const later = fx.run(['pool', 'reap', '--sync', '--json'], { env: { GO_GETTER_CLOCK_OFFSET_MS: String(25 * 3600e3) } }).json();
   assert.equal(by(later, 1).action, 'keep');
   assert.ok(fx.readLease(1), 'the lease stays');
+});
+
+// A work claim's record (`<git-common-dir>/go-getter-claims.json`) as `work claim` writes it, staged without the network.
+const claimsFile = () => path.join(fx.main, '.git', 'go-getter-claims.json');
+const claim = (worktree, hoursLeft) => ({ stem: 'plan', worker: { id: 'w-1', kind: 'agent' }, leaseMs: 3600e3, expires: new Date(Date.now() + hoursLeft * 3600e3).toISOString(), scope: ['src/'], worktree });
+function mergedWithClaims() {
+  const dir = claimed(1, 'feat/reap-claims');
+  const tip = fx.git(dir, 'rev-parse', 'HEAD');
+  landSomethingElse();
+  fx.setPrs([{ number: 3, head: 'feat/reap-claims', state: 'MERGED', headRefOid: tip, mergedAt: '2026-11-21T00:00:00Z' }]);
+  writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(dir, -24), 'plan#2': claim(dir, 1) } }));
+}
+
+test('reap reports the claims made from a slot it frees: the expired one released, the live one kept', () => {
+  fx = poolFixture();
+  mergedWithClaims();
+  const r = by(reap(), 1);
+  assert.equal(r.action, 'freed');
+  assert.deepEqual(r.claims.map((c) => [c.unit, c.released]), [['plan#1', true], ['plan#2', false]]);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(claimsFile(), 'utf8')).claims), ['plan#2']);
+});
+
+test('the text of reap names the claims made from a freed slot', () => {
+  fx = poolFixture();
+  mergedWithClaims();
+  const r = fx.pool('reap', '--sync');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /freed\tpool-01\t.*; claims from it: plan#1 \(lease expired, released\), plan#2 \(live until .*kept; release it with go-getter work release plan#2\)/);
 });

@@ -107,6 +107,13 @@ export function releaseClaims(main, dir, { now = clockNow() } = {}) {
   return out;
 }
 
+// What `release`, `reap` and a session end say of the claims made from a slot they freed: an expired one is released with it, a live
+// one stays and still gates the slot's next user.
+export function claimsNote(claims) {
+  if (!claims?.length) return '';
+  return `; claims from it: ${claims.map((c) => `${c.unit} (${c.released ? 'lease expired, released' : `live until ${c.expires}, kept; release it with go-getter work release ${c.unit}`})`).join(', ')}`;
+}
+
 // Frees a slot whose work is saved or finished: detaches it at the base and drops the lease. The branch is the user's: it is deleted only
 // when the caller has proved it merged (`merged`, by `reap`), never by `release` or a session end. No lock here: callers hold it.
 // Returns the work claims made from the slot (see `releaseClaims`).
