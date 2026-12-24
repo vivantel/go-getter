@@ -137,18 +137,27 @@ function record(project, key, text, payload, options, state) {
   return { verdict, path: rel, earlier, line, redactions: safe.redactions };
 }
 
-// The saved verdict line of a subagent the hook checked, or null.
+// The key of a check the parent ran itself. A host id never holds a dot (`keyOf`), so it is never the key of a hook's check: a text
+// piped in under an agent's id cannot replace the verdict the hook saved for that agent.
+const parentKey = (agent) => `${keyOf(agent)}.parent`;
+
+// The saved verdict line of a subagent: the hook's own when it checked the subagent, else the parent's own check of it, or null.
 export function savedVerdict(project, agent) {
-  try {
-    return readFileSync(path.join(project, HANDOFF_DIR, `${keyOf(agent)}.verdict`), 'utf8').trim() || null;
-  } catch {
-    return null;
+  for (const key of [keyOf(agent), parentKey(agent)]) {
+    try {
+      const line = readFileSync(path.join(project, HANDOFF_DIR, `${key}.verdict`), 'utf8').trim();
+      if (line) return line;
+    } catch {
+      // not saved under this key
+    }
   }
+  return null;
 }
 
-// The check for a text the parent holds (a host with no subagent-stop event, or one that cannot refuse): no send-back.
+// The check for a text the parent holds (a host with no subagent-stop event, or one that cannot refuse): no send-back. Saved as
+// `<id>.parent.md` and `<id>.parent.verdict`, beside and never over the hook's `<id>.md` and `<id>.verdict`.
 export function parentCheck(project, text, { agent, kind } = {}) {
-  return record(project, keyOf(agent), text, {}, { kind });
+  return record(project, parentKey(agent), text, {}, { kind });
 }
 
 // Decision for a host's subagent-stop event. Only inside an active run, and only for an agent that owes a format (see the header):

@@ -213,7 +213,7 @@ test('a `Data:` handoff is treated as the post-tool hook treats any text: no bra
 test('the parent runs the same check on text it holds, without the send-back', () => {
   const p = project({ run: false });
   const d = parentCheck(p.dir, reviewer(16), { agent: 'rev/../1' });
-  assert.equal(d.path, path.join('.go-getter', 'state', 'handoffs', 'rev----1.md'));
+  assert.equal(d.path, path.join('.go-getter', 'state', 'handoffs', 'rev----1.parent.md'));
   assert.ok(!d.path.includes('..'), 'the id never leaves the handoff directory');
   assert.equal(d.line, `handoff: bad (16 lines, limit 15), reviewer, 16/15 lines, ${d.path}`);
   p.done();
@@ -231,16 +231,42 @@ test('go-getter hook subagent-stop refuses once through the host, then lets the 
   const good = run(stop(GOOD, { agent_id: 'agent-3' }));
   assert.equal(good.status, 0);
   assert.equal(good.stderr, '');
-  // With --agent the saved verdict is the answer and stdin is not read (an open, silent pipe must not hang it).
-  const check = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-3', '--project', p.dir], { input: 'not a handoff', encoding: 'utf8', env: p.env });
-  assert.equal(check.status, 0);
-  assert.equal(check.stdout, `handoff: ok, worker, 5/12 lines, ${path.join('.go-getter', 'state', 'handoffs', 'agent-3.md')}\n`);
-  const piped = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-4', '--stdin', '--project', p.dir], { input: 'not a handoff', encoding: 'utf8', env: p.env });
+  // With --agent the saved verdict is the answer and stdin is not read (an open, silent pipe must not hang it). The project is the one
+  // the call is made in.
+  const check = (args, input) => spawnSync(process.execPath, [cli, 'hook', 'handoff-check', ...args], { cwd: p.dir, input, encoding: 'utf8', env: p.env });
+  const saved = (name) => path.join(p.dir, '.go-getter', 'state', 'handoffs', name);
+  const hooks = `handoff: ok, worker, 5/12 lines, ${path.join('.go-getter', 'state', 'handoffs', 'agent-3.md')}\n`;
+  const read = check(['--agent', 'agent-3'], 'not a handoff');
+  assert.equal(read.status, 0);
+  assert.equal(read.stdout, hooks);
+  const piped = check(['--agent', 'agent-4', '--stdin'], 'not a handoff');
   assert.equal(piped.status, 1);
-  assert.match(piped.stdout, /^handoff: bad \(missing field result/);
-  const none = spawnSync(process.execPath, [cli, 'hook', 'handoff-check', '--agent', 'agent-5', '--project', p.dir], { input: GOOD, encoding: 'utf8', env: p.env });
+  assert.match(piped.stdout, /^handoff: bad \(missing field result.*agent-4\.parent\.md\n$/);
+  assert.equal(check(['--agent', 'agent-4'], '').stdout, piped.stdout, 'with no check of the hook, the parent\'s own check is the saved verdict');
+  // A text piped in under an agent's id never replaces what the hook saved for that agent.
+  const over = check(['--agent', 'agent-3', '--stdin'], 'not a handoff');
+  assert.equal(over.status, 1);
+  assert.match(over.stdout, /agent-3\.parent\.md\n$/);
+  assert.equal(readFileSync(saved('agent-3.verdict'), 'utf8'), hooks);
+  assert.equal(readFileSync(saved('agent-3.md'), 'utf8'), `${GOOD}\n`);
+  assert.equal(check(['--agent', 'agent-3'], '').stdout, hooks);
+  const none = check(['--agent', 'agent-5'], GOOD);
   assert.equal(none.status, 1);
   assert.match(none.stderr, /no handoff is saved for agent-5.*--stdin/);
+  // Only its own flags: --project would save a handoff under any directory the caller can write.
+  const other = mkdtempSync(path.join(tmpdir(), 'gg-handoff-other-'));
+  const elsewhere = check(['--agent', 'agent-6', '--stdin', '--worker', '--project', other], GOOD);
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /--project is not taken/);
+  assert.equal(elsewhere.stdout, '');
+  assert.ok(!existsSync(path.join(other, '.go-getter')) && !existsSync(saved('agent-6.parent.md')), 'nothing is saved anywhere');
+  rmSync(other, { recursive: true, force: true });
+  for (const [args, why] of [[['--agent', 'agent-3', '--host', 'claude-code'], /unknown argument --host/], [['--agent', '../x'], /--agent takes an id/], [['--agent'], /--agent takes an id/], [['extra'], /unknown argument extra/]]) {
+    const r = check(args, GOOD);
+    assert.equal(r.status, 1, args.join(' '));
+    assert.match(r.stderr, why);
+    assert.equal(r.stdout, '');
+  }
   p.done();
 });
 

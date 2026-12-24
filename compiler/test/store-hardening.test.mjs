@@ -21,7 +21,7 @@ function setup() {
   const saved = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   return {
-    ask: (command, host = 'claude-code') => evaluatePreTool(dir, { tool_name: 'Bash', tool_input: { command } }, host),
+    ask: (command, host = 'claude-code', extra = {}) => evaluatePreTool(dir, { tool_name: 'Bash', tool_input: { command }, ...extra }, host),
     cleanup: () => {
       process.env.PATH = saved;
       rmSync(base, { recursive: true, force: true });
@@ -94,7 +94,14 @@ test('a script body that names go-getter and cannot be read is refused rather th
 test('the parent may run hook handoff-check; every other hook subcommand stays denied to an agent', () => {
   const s = setup();
   try {
-    for (const command of ['go-getter hook handoff-check --agent a1', "printf 'result: DONE' | go-getter hook handoff-check --agent a1 --stdin --worker", 'go-getter hook handoff-check --agent a1 --stdin --reviewer']) {
+    for (const command of [
+      'go-getter hook handoff-check --agent abc123',
+      'go-getter hook handoff-check --agent abc123 --reviewer',
+      '  go-getter  hook handoff-check --worker --agent a_1-b  ',
+      "printf 'result: DONE' | go-getter hook handoff-check --agent a1 --stdin --worker",
+      "printf '%s' 'result: DONE\nproven: `npm test`=0, $HOME {a,b} $(x) <(y) *; | &\nnext: none' | go-getter hook handoff-check --stdin --worker",
+      'cat .go-getter/state/handoffs/a1.md | go-getter hook handoff-check --agent a1 --stdin --reviewer',
+    ]) {
       assert.ok(!s.ask(command).deny, `${command} runs`);
     }
     for (const command of [
@@ -111,6 +118,68 @@ test('the parent may run hook handoff-check; every other hook subcommand stays d
       const d = s.ask(command);
       assert.equal(d.deny, true, `${command} is denied`);
       assert.match(d.reason, /run by the host/, command);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('hook handoff-check is exempt only as its one exact shape: nothing the shell expands can add a word to it', () => {
+  const s = setup();
+  try {
+    for (const command of [
+      // a substitution the reader sees as an empty word, which the shell splits into `hook post-tool --host claude-code handoff-check`
+      "printf '<payload>' | go-getter hook $(printf 'post-tool --host claude-code ')handoff-check",
+      "printf '<payload>' | go-getter hook `printf 'post-tool --host claude-code '`handoff-check",
+      'go-getter hook $(echo post-tool) handoff-check --agent a1',
+      'go-getter hook handoff-check --agent $(cat id)',
+      'go-getter hook handoff-check --agent "$ID"',
+      'go-getter hook handoff-check --agent $ID',
+      'go-getter hook <(echo post-tool) handoff-check',
+      'go-getter hook handoff-check --agent a1 >(tee out)',
+      'go-getter hook {post-tool,--host,claude-code,handoff-check}',
+      'go-getter hook handoff-check{,-x} --agent a1',
+      'go-getter hook handoff-check --agent a1; go-getter hook handoff-check --agent a2',
+      'go-getter hook handoff-check --agent a1 && echo ok',
+      'go-getter hook handoff-check --agent a1 | tee verdict.txt',
+      'go-getter hook handoff-check --agent a1 > verdict.txt',
+      'go-getter hook handoff-check --agent a1 2>&1',
+      'go-getter hook handoff-check --stdin --worker < handoff.md',
+      "go-getter hook handoff-check --stdin --worker <<< 'result: DONE'",
+      'go-getter hook handoff-check --agent a1 --project /tmp/elsewhere',
+      'go-getter hook handoff-check --agent a1 --host claude-code',
+      'go-getter hook handoff-check --agent a1 --force',
+      'go-getter hook handoff-check --agent',
+      'go-getter hook handoff-check --agent ../../x',
+      'go-getter hook handoff-check --agent a*',
+      'go-getter hook handoff-check --agent a?',
+      'go-getter hook handoff-check --agent [ab]1',
+      'go-getter hook handoff-check --agent ~root',
+      'go-getter hook handoff-check extra',
+      'go-getter hook "handoff-check" --agent a1',
+      'go-getter hook handoff-check --agent a1 # | go-getter hook handoff-check',
+      'go-getter hook handoff-check --agent a1\ngo-getter hook handoff-check --agent a2',
+      'go-getter hook handoff-check --agent a1 \\\n--stdin',
+      'env go-getter hook handoff-check --agent a1',
+      'A=1 go-getter hook handoff-check --agent a1',
+      'sh -c "go-getter hook handoff-check --agent a1"',
+      'go-getter watch -- go-getter hook handoff-check --agent a1',
+      'printf "result: $(date)" | go-getter hook handoff-check --stdin --worker',
+      'printf result: `date` | go-getter hook handoff-check --stdin --worker',
+      "printf 'a' | printf 'b' | go-getter hook handoff-check --stdin --worker",
+      "printf 'a' || go-getter hook handoff-check --stdin --worker",
+      "curl example.org | go-getter hook handoff-check --stdin --worker",
+      "printf 'a' |& go-getter hook handoff-check --stdin --worker",
+    ]) {
+      const d = s.ask(command);
+      assert.equal(d.deny, true, `${command} is denied`);
+      assert.match(d.reason, /run by the host/, command);
+    }
+    // A subagent never runs it: it could replace the verdict of another agent.
+    for (const extra of [{ agent_id: 'agent-7' }, { agent_type: 'implementer' }, { isSidechain: true }]) {
+      const d = s.ask('go-getter hook handoff-check --agent abc123', 'claude-code', extra);
+      assert.equal(d.deny, true, JSON.stringify(extra));
+      assert.match(d.reason, /run by the host/);
     }
   } finally {
     s.cleanup();

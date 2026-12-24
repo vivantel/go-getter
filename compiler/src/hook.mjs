@@ -342,6 +342,17 @@ const STORE_LOCATION = /\b(?:GO_GETTER_HOME|XDG_STATE_HOME)\+?=/;
 const SESSION_REUSE = /^(?:-c|-r|--continue|--resume(?:=.*)?|--session-id(?:=.*)?|--fork-session)$/;
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 
+// The one shape in which an agent may run `go-getter hook`: the whole raw command text is `go-getter hook handoff-check` with only the
+// flags that command knows, alone or fed by one `printf`, `echo` or `cat` whose arguments are plain words or single-quoted text. It
+// is matched on the raw text, not on the parsed words, because the reader resolves a substitution to an empty word that the shell
+// then splits into words of its own (`hook $(printf 'post-tool --host x ')handoff-check` runs `hook post-tool`). The shape holds no
+// `$`, backtick, brace, glob, double quote, backslash, comment, redirection or second command outside single quotes, so the words
+// the shell runs are the words written.
+const PLAIN_WORD = "(?:[A-Za-z0-9_@%+=:,./-]|'[^']*')+";
+const HANDOFF_CHECK_ONLY = new RegExp(
+  `^[ \\t\\n]*(?:(?:printf|echo|cat)(?:[ \\t]+${PLAIN_WORD})*[ \\t]*\\|[ \\t]*)?go-getter[ \\t]+hook[ \\t]+handoff-check(?:[ \\t]+(?:--agent[ \\t]+[A-Za-z0-9][A-Za-z0-9_-]{0,63}|--reviewer|--worker|--stdin))*[ \\t\\n]*$`,
+);
+
 // The simple commands of `command` with wrappers stripped, and those inside `sh -c '...'` and `eval ...` bodies (to a depth), or
 // null when a body that names go-getter cannot be read.
 function effectiveCommands(command, depth = 0) {
@@ -383,8 +394,10 @@ function approvalsStoreRefusal(project, payload) {
         wrapped = true;
       }
       // The one exception is `hook handoff-check`, the parent's own command (delegation.md, Parent): it takes no host payload, only prints a
-      // saved verdict or checks the text on stdin. Every other word after `hook`, and none, is a host event.
-      if (call?.args[0] === 'hook' && call.args[1] !== 'handoff-check') return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
+      // saved verdict or checks the text on stdin. Only in its exact shape (HANDOFF_CHECK_ONLY), and never for a subagent, which could
+      // check a text in another agent's name. Every other word after `hook`, and none, is a host event.
+      const handoffCheck = call?.args[1] === 'handoff-check' && !wrapped && !isSubagentCall(payload) && HANDOFF_CHECK_ONLY.test(command);
+      if (call?.args[0] === 'hook' && !handoffCheck) return 'blocked: go-getter hook <event> is run by the host with the host\'s own payload; an agent running it could forge what the host reports';
       if (call?.args[0] === 'approvals' && ['add', 'allow', 'revoke'].includes(call.args[1])) return `blocked: go-getter approvals ${call.args[1]} changes what an agent may do without asking, so a person runs it; ask the user to run it themselves`;
       // The one plan approval is a person's (decision 0155 item 1): an agent that approved its own plan would start every step.
       if (call?.args[0] === 'plan' && call.args[1] === 'approve') return 'blocked: a person approves a drafted plan (decision 0155); ask the user to run: ! go-getter plan approve <plan>';
