@@ -11,7 +11,7 @@ import { activeRun } from '../src/runs/record.mjs';
 import { evaluatePreTool, evaluatePostTool } from '../src/hook.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
-const steps = '### 1 First — [x]\nClass: implement · Effort: low · Needs: none · Check: `true`\nDo: a.\nDone-when: a.\n\n### 2 Second — [ ]\nClass: implement · Effort: low · Needs: 1 · Check: `true`\nDo: b.\nDone-when: b.\n';
+const steps = '### 1 First — [x]\nClass: implement · Effort: low · Needs: none · Check: `true`\nDo: a.\nDone-when: a.\n\n### 2 Second — [ ]\nClass: implement · Effort: low · Needs: 1 · Check: `true`\nScope: src/\nDo: b.\nDone-when: b.\n';
 const PLAN = `# P — plan\n\n**Status legend**: x\n\n${steps}`;
 
 function setup() {
