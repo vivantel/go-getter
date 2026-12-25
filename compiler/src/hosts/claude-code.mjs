@@ -5,6 +5,14 @@ import { setEvent } from './hook-events.mjs';
 
 const HOOK_FILE = '.claude/settings.json';
 const READ_ONLY_TOOLS = 'Read, Grep, Glob';
+// A headless session of `plan drive` gets only the tools of its work: a top-level session otherwise carries every tool and skill of
+// the host in each request.
+const HEADLESS_READ_TOOLS = 'Read,Glob,Grep';
+const HEADLESS_WORK_TOOLS = 'Read,Write,Edit,Glob,Grep,Bash';
+// What a session writes to the prompt cache lives 5 minutes or an hour here, and the hour costs 60% more to write.
+const SHORT_CACHE_ENV = { FORCE_PROMPT_CACHING_5M: '1' };
+const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]ools$/.test(a) && !/^--allowed-?[tT]ools$/.test(args[i - 1] ?? ''));
+const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 export default {
   describe: () => ({ host: 'claude-code', kind: 'adapter', hookFile: HOOK_FILE, instructionFile: 'CLAUDE.md', selfPlugin: true, owned: ['.claude/agents/', HOOK_FILE, 'CLAUDE.md'], shared: [HOOK_FILE] }),
@@ -48,6 +56,40 @@ export default {
     }
     if (!decision.deny) return { answer: { code: 0, stdout: '', stderr: '' } };
     return { answer: { code: 2, stdout: '', stderr: decision.reason } };
+  },
+
+  // { role } -> { file }: where the definition of an agent role lives, from the project root.
+  agentFile: ({ role }) => ({ file: `.claude/agents/${role}.md` }),
+
+  // One headless session, as a command to start (runs/drive.mjs starts it; nothing runs here).
+  // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, extraArgs } -> { command, args, env }.
+  // `shared` is the layer the sessions of a wave have in common: it goes into the system prompt, which this host caches to its end,
+  // so a sibling with the same layer reads it from the cache. `env` is added to the caller's environment.
+  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, extraArgs = [] }) {
+    return {
+      command: 'claude',
+      args: ['-p', prompt, '--output-format', 'stream-json', '--verbose', ...(roleDefined ? ['--agent', role] : []), '--disable-slash-commands',
+        ...(shared ? ['--append-system-prompt', shared] : []),
+        ...(readOnly ? ['--tools', HEADLESS_READ_TOOLS, '--permission-mode', 'default', '--allowedTools', HEADLESS_READ_TOOLS] : ['--tools', HEADLESS_WORK_TOOLS, '--permission-mode', 'acceptEdits']),
+        ...(addDir ? ['--add-dir', addDir] : []),
+        // The caller's extra arguments, without a tool allowance for a read-only session: a reviewer keeps the read tools it was given.
+        ...(readOnly ? withoutAllowedTools(extraArgs) : extraArgs)],
+      env: shortCache ? SHORT_CACHE_ENV : {},
+    };
+  },
+
+  // One line of a headless session's output -> { first: { cacheRead } } at its first reply (its prompt prefix is in the cache from
+  // then on), { result: { text, tokens, usd } } at its end (every model it used, its subagents included), or {}.
+  sessionEvent({ line }) {
+    const o = parse(line);
+    if (!o) return {};
+    if (typeof o.result === 'string') {
+      const models = Object.values(o.modelUsage ?? {});
+      const tokens = models.reduce((n, m) => n + (m.inputTokens ?? 0) + (m.outputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0), 0);
+      return { result: { text: o.result, tokens, usd: o.total_cost_usd ?? 0 } };
+    }
+    if (o.type === 'assistant') return { first: { cacheRead: o.message?.usage?.cache_read_input_tokens ?? null } };
+    return {};
   },
 
   // { result: { mcp, output } } -> { answer }: the result is replaced in place (fact 0031).

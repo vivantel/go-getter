@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { handoffResult, reviewVerdict, importantFindings, sessionUsage, verdictFirst, isHeavy } from '../src/runs/drive.mjs';
+import { handoffResult, reviewVerdict, importantFindings, verdictFirst, isHeavy } from '../src/runs/drive.mjs';
+import { hostOp, headlessHosts } from '../src/hosts/registry.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
 const step = (id, title, cls, needs, check, scope, executor) => `### ${id} ${title} — [ ]\nClass: ${cls} · Effort: low · Needs: ${needs} · Check: \`${check}\`\nScope: ${scope}\nRun: Wave ${id} · Cluster: c${id} · Owns: ${scope} · Executor: ${executor}\nDo: make it.\nDone-when: the Check passes.\n`;
@@ -53,13 +54,13 @@ function setup(extraEnv = {}, { plan = PLAN, files = {} } = {}) {
   git('config', 'user.email', 'owner@example.invalid');
   git('add', '.');
   git('commit', '-qm', 'docs: a plan');
-  const env = { ...process.env, GO_GETTER_HOME: path.join(base, 'home'), GO_GETTER_DRIVE_CLAUDE: fake, ...extraEnv };
+  const env = { ...process.env, GO_GETTER_HOME: path.join(base, 'home'), GO_GETTER_DRIVE_BIN: fake, ...extraEnv };
   return {
     dir, git,
     read: (p) => readFileSync(path.join(dir, p), 'utf8'),
     events: () => (existsSync(path.join(base, 'events.log')) ? readFileSync(path.join(base, 'events.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     calls: () => (existsSync(path.join(base, 'calls.log')) ? readFileSync(path.join(base, 'calls.log'), 'utf8').trim().split('\n') : []),
-    drive: (...args) => spawnSync(process.execPath, [cli, 'plan', 'drive', 'docs/plans/p.md', ...args], { cwd: dir, env, encoding: 'utf8' }),
+    drive: (...args) => spawnSync(process.execPath, [cli, 'plan', 'drive', 'docs/plans/p.md', ...(args.includes('--host') ? [] : ['--host', 'claude-code']), ...args], { cwd: dir, env, encoding: 'utf8' }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
   };
 }
@@ -67,7 +68,7 @@ function setup(extraEnv = {}, { plan = PLAN, files = {} } = {}) {
 test('a drive runs each group in one session, commits, checks, reviews, and ends the run', () => {
   const s = setup();
   try {
-    const r = s.drive('--claude-arg', '--model', '--claude-arg', 'sonnet');
+    const r = s.drive('--host-arg', '--model', '--host-arg', 'sonnet');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.match(r.stdout, /drive: finished; steps done: (1, 2|2, 1), 3; 3 model sessions, 30 tokens, \$0\.03/, 'no second worker: two steps finishing at once do not meet in git');
     assert.equal(s.git('branch', '--show-current'), 'run/p', 'the default branch is left before any work');
@@ -78,7 +79,7 @@ test('a drive runs each group in one session, commits, checks, reviews, and ends
     assert.equal(s.git('status', '--porcelain'), '', 'everything is committed');
     const calls = s.calls();
     assert.deepEqual(calls.map((c) => c.split(' ')[0]).sort(), ['reviewer', 'worker', 'worker']);
-    assert.ok(calls.every((c) => c.includes('"--model","sonnet"')), '--claude-arg reaches every session');
+    assert.ok(calls.every((c) => c.includes('"--model","sonnet"')), '--host-arg reaches every session');
     assert.ok(calls.filter((c) => c.startsWith('worker')).every((c) => c.includes('"--tools","Read,Write,Edit,Glob,Grep,Bash"')), 'a worker gets the tools of its work only');
     assert.ok(calls.at(-1).includes('"--tools","Read,Glob,Grep"'), 'a reviewer gets read tools only');
     assert.ok(calls.at(-1).startsWith('reviewer'), 'the reviewer runs after the steps it reads');
@@ -124,7 +125,10 @@ test('the replies are read by their first word and their fields', () => {
   assert.equal(isHeavy('Goal: x'), false);
   assert.equal(isHeavy('Goal: x\nLimits: 8 GB free memory, one build at once'), true, 'a heavy step keeps the long cache: it may sit in one command past 5 minutes');
   assert.deepEqual(importantFindings('PASS\na:1, nit, x\nb:2, important, y'), ['b:2, important, y']);
-  assert.deepEqual(sessionUsage({ total_cost_usd: 1.5, modelUsage: { a: { inputTokens: 1, outputTokens: 1 }, b: { cacheReadInputTokens: 5, cacheCreationInputTokens: 3 } } }), { tokens: 10, usd: 1.5 });
+  const line = JSON.stringify({ type: 'result', result: 'ok', total_cost_usd: 1.5, modelUsage: { a: { inputTokens: 1, outputTokens: 1 }, b: { cacheReadInputTokens: 5, cacheCreationInputTokens: 3 } } });
+  assert.deepEqual(hostOp('claude-code', 'sessionEvent', { line }), { result: { text: 'ok', tokens: 10, usd: 1.5 } });
+  assert.deepEqual(hostOp('claude-code', 'sessionEvent', { line: JSON.stringify({ type: 'assistant', message: { usage: { cache_read_input_tokens: 7 } } }) }), { first: { cacheRead: 7 } });
+  assert.deepEqual(hostOp('claude-code', 'sessionEvent', { line: 'not json' }), {});
 });
 
 // Six steps: 2 is blocked by its worker, 3 needs 2; 4 is the owner's, 5 needs 4; 1 and 6 need nothing.
@@ -172,6 +176,26 @@ test('workers get the shared files in the system prompt and their own in the pro
     assert.ok(wave1.slice(1).every((e) => e.at >= firstReply), 'the siblings start at the first worker\'s first reply, not before');
     assert.match(r.stdout, /first request read 123 tokens from cache after [\d.]+ s/);
     assert.match(r.stdout, /^meter: interruptions 0, items 0, steps done 6, steps waiting 0$/m);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('how a session is started is the host\'s: a host without headless sessions is refused by name, before any work', () => {
+  assert.deepEqual(headlessHosts(), ['claude-code']);
+  assert.deepEqual(hostOp('opencode', 'headlessSession', { role: 'implementer', prompt: 'x' }), { missing: 'headlessSession' });
+  const reviewer = hostOp('claude-code', 'headlessSession', { role: 'reviewer', roleDefined: true, prompt: 'p', readOnly: true, shortCache: true, extraArgs: ['--allowedTools', 'Bash(*)', '--model', 'x'] });
+  assert.equal(reviewer.command, 'claude');
+  assert.ok(!reviewer.args.includes('Bash(*)') && reviewer.args.includes('x'), 'a read-only session takes no tool allowance from the caller');
+  assert.deepEqual(reviewer.env, { FORCE_PROMPT_CACHING_5M: '1' });
+  assert.deepEqual(hostOp('claude-code', 'headlessSession', { role: 'implementer', prompt: 'p' }).env, {}, 'a long-lived session keeps the host default');
+  const s = setup();
+  try {
+    const r = s.drive('--host', 'opencode');
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /host opencode has no headless session that a script can start; hosts that have one: claude-code/);
+    assert.equal(s.calls().length, 0);
+    assert.equal(s.git('branch', '--show-current'), 'main', 'nothing was touched');
   } finally {
     s.cleanup();
   }

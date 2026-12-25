@@ -25,7 +25,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan] | drive [plan] [--max-concurrent <n>] [--claude-arg <arg>]...`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan] | drive [plan] [--host <id>] [--max-concurrent <n>] [--host-arg <arg>]...`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -214,11 +214,12 @@ async function planFinishStep(rest) {
 // `plan brief <step> [plan] [--json]`: the delegation brief of one step, a head shared by its cluster and a tail of its own.
 // `plan wave [plan] [--json]`: the waves of the steps that are not done, with the groups, their executor, routed model and mode
 // (runs/wave.mjs), and under `held` the steps a run would stop on, each with the reason. Both only read, and print the plan's path from its repository root, never an absolute one.
-// `plan drive [plan] [--max-concurrent <n>] [--claude-arg <arg>]...`: a prototype that runs the plan's loop as a script (runs/drive.mjs).
+// `plan drive [plan] [--host <id>] [--max-concurrent <n>] [--host-arg <arg>]...`: a prototype that runs the plan's loop as a script (runs/drive.mjs).
 async function planDrive(rest) {
-  const o = { claudeArgs: [], maxConcurrent: 3, positional: [] };
+  const o = { hostArgs: [], maxConcurrent: 3, positional: [], host: null };
   for (let i = 0; i < rest.length; i += 1) {
-    if (rest[i] === '--claude-arg' && rest[i + 1] !== undefined) o.claudeArgs.push(rest[++i]);
+    if (rest[i] === '--host-arg' && rest[i + 1] !== undefined) o.hostArgs.push(rest[++i]);
+    else if (rest[i] === '--host' && rest[i + 1] !== undefined) o.host = rest[++i];
     else if (rest[i] === '--max-concurrent' && /^[1-9]\d*$/.test(rest[i + 1] ?? '')) o.maxConcurrent = Number(rest[++i]);
     else if (rest[i].startsWith('--')) o.bad = true;
     else o.positional.push(rest[i]);
@@ -231,7 +232,11 @@ async function planDrive(rest) {
     const { drive, driveReport } = await import('../runs/drive.mjs');
     const file = realpathSync(resolvePlan(process.cwd(), o.positional[0]));
     const project = repoRoot(path.dirname(file));
-    const result = await drive({ project, file, cliPath: process.argv[1], claude: process.env.GO_GETTER_DRIVE_CLAUDE || 'claude', claudeArgs: o.claudeArgs, maxConcurrent: o.maxConcurrent });
+    // The host whose sessions do the work: the one named, else the first host this project is set up for that a script can start.
+    const { headlessHosts } = await import('../hosts/registry.mjs');
+    const { detect } = await import('../detect.mjs');
+    const host = o.host ?? detect(project).hostAgents.find((h) => headlessHosts().includes(h)) ?? detect(project).hostAgents[0] ?? null;
+    const result = await drive({ project, file, cliPath: process.argv[1], host, bin: process.env.GO_GETTER_DRIVE_BIN || null, hostArgs: o.hostArgs, maxConcurrent: o.maxConcurrent });
     console.log(driveReport(result));
     return result.ok ? 0 : 1;
   } catch (e) {

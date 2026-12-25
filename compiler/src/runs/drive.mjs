@@ -5,8 +5,9 @@
 // with exit 1 and the reason: there is no judgment between steps, by design.
 //
 // It calls this package's own commands (plan run, wave, brief, finish-step, review-packet, stop), so each rule stays in one place.
-// Limits of the prototype: the workers are Claude Code headless sessions (`claude -p --agent <role>`), they share one checkout, nothing
-// is pushed and no pull request is opened.
+// How a session is started and read is the host's (hosts/<host>.mjs: agentFile, headlessSession, sessionEvent); nothing here names a
+// host. A host without those operations cannot be driven, and the drive says so.
+// Limits of the prototype: the workers share one checkout, nothing is pushed and no pull request is opened.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -14,10 +15,9 @@ import { tmpdir } from 'node:os';
 import { readPlan, stemOf } from '../plan.mjs';
 import { cleanGitEnv, defaultBranch } from '../git-env.mjs';
 import { REVIEW_FORMAT } from './brief-format.mjs';
+import { hostOp, headlessHosts } from '../hosts/registry.mjs';
 
 const REVIEW_ASK = 'Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed.';
-const READ_TOOLS = 'Read,Glob,Grep';
-const WORK_TOOLS = 'Read,Write,Edit,Glob,Grep,Bash';
 const NO_COMMIT = 'Do not commit and do not mark the step: the driver of this run commits your files and runs the Check. Other workers write other paths of this checkout at the same time; leave their files alone.';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -35,23 +35,19 @@ function exec(cmd, args, { cwd, env = process.env } = {}) {
   });
 }
 
-// The caller's extra arguments without any `--allowedTools <list>`: a reviewer keeps the read-only tools the drive gives it.
-const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]ools$/.test(a) && !/^--allowed-?[tT]ools$/.test(args[i - 1] ?? ''));
-
 // One headless session, read as it streams: `onFirst(usage)` fires at its first reply (the moment its prompt prefix is in the cache,
 // so siblings that share the prefix may start), and the session's result object is the last line that holds one.
-function streamSession(cmd, args, { cwd, onFirst, env = process.env }) {
+function streamSession(cmd, args, { cwd, onFirst, env = process.env, read }) {
   return new Promise((resolve) => {
     let buffer = '';
     let stderr = '';
     let result = null;
     let first = false;
-    const fire = (usage) => { if (!first) { first = true; onFirst?.(usage ?? null); } };
+    const fire = (at) => { if (!first) { first = true; onFirst?.(at ?? null); } };
     const take = (line) => {
-      const o = parse(line);
-      if (!o) return;
-      if (o.type === 'assistant') fire(o.message?.usage);
-      if (typeof o.result === 'string') result = o;
+      const event = read(line);
+      if (event.first) fire(event.first);
+      if (event.result) result = event.result;
     };
     const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => {
@@ -82,10 +78,9 @@ export function namedFiles(project, tail, { own = [], skip = [] } = {}) {
 }
 const GIVEN = 'The driver of this run read these files for you just now. They are current: do not read them again.';
 export const fileBlock = (project, files) => (files.length ? `${GIVEN}\n\n${files.map((f) => `===== ${f} =====\n${readFileSync(path.join(project, f), 'utf8').trimEnd()}`).join('\n\n')}` : '');
-// What a session writes to the prompt cache lives 5 minutes or an hour, and the hour costs 60% more to write. A worker that makes a
-// request every few seconds for a minute never reads anything older than that, so it takes the short one; a step the plan marks as
-// heavy (a `Limits:` that is not `none`) may sit in one command for longer than 5 minutes, and keeps the host's default.
-const SHORT_CACHE = { FORCE_PROMPT_CACHING_5M: '1' };
+// Where a host has a short and a long prompt-cache lifetime, the long one costs more to write. A worker that makes a request every
+// few seconds for a minute never reads anything older than that, so it asks for the short one; a step the plan marks as heavy (a
+// `Limits:` that is not `none`) may sit in one command for longer, and keeps the host's default.
 export const isHeavy = (tail) => { const limits = /^Limits:\s*(.+)$/m.exec(String(tail ?? ''))?.[1]?.trim(); return Boolean(limits) && !/^none\b/i.test(limits); };
 // While a wave with a shared layer runs, a session that only reads that layer is sent this often, so that the next wave still finds it.
 const PING_MS = Number(process.env.GO_GETTER_DRIVE_PING_MS) || 4 * 60 * 1000;
@@ -107,13 +102,6 @@ export function verdictFirst(text) {
 }
 export const importantFindings = (text) => String(text ?? '').split('\n').filter((l) => /,\s*important\s*,/i.test(l));
 
-// Tokens and cost of one headless session, from the JSON it prints: every model it used, its subagents included.
-export function sessionUsage(result) {
-  const models = Object.values(result?.modelUsage ?? {});
-  const tokens = models.reduce((n, m) => n + (m.inputTokens ?? 0) + (m.outputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0), 0);
-  return { tokens, usd: result?.total_cost_usd ?? 0 };
-}
-
 // The review packet as text, so that the reviewer starts with it and makes no call to fetch it; a file too large to hand over is named.
 const MAX_PACKET_CHARS = 300_000;
 function packetBlock(out) {
@@ -127,7 +115,7 @@ function packetBlock(out) {
   return parts.length ? `${parts.join('\n\n')}\n\n=====\n\n` : '';
 }
 
-export async function drive({ project, file, cliPath, claude = 'claude', claudeArgs = [], maxConcurrent = 3, log = (line) => console.error(line) }) {
+export async function drive({ project, file, cliPath, host, bin = null, hostArgs = [], maxConcurrent = 3, log = (line) => console.error(line) }) {
   const rel = path.relative(project, file).split(path.sep).join('/');
   const stem = stemOf(file);
   const cli = (...args) => exec(process.execPath, [cliPath, ...args], { cwd: project });
@@ -137,6 +125,8 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
     log(`drive: stopped: ${reason}`);
     return { ok: false, reason, done, sessions };
   };
+  if (!headlessHosts().includes(host)) return stop(`host ${host ?? '(none detected)'} has no headless session that a script can start; hosts that have one: ${headlessHosts().join(', ') || 'none'}`);
+  const roleDefined = (role) => existsSync(path.join(project, hostOp(host, 'agentFile', { role }).file));
 
   // A step is never committed on the default branch (finish-step refuses there), so the drive leaves it before anything else.
   const branch = git(project, 'branch', '--show-current');
@@ -155,23 +145,18 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
 
   // One headless session; its text reply, or null when it did not run to an end.
   const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst, longLived = false, expectHit = false, quiet = false }) => {
-    const hasRole = existsSync(path.join(project, '.claude', 'agents', `${role}.md`));
-    // A worker session gets only the tools of its work: a top-level session otherwise carries every tool and skill of the host in each
-    // request, which made a driven worker cost more than the same worker as a subagent.
-    // The shared layer goes into the system prompt: the host caches up to its end, so siblings with the same layer read it from cache.
-    const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', ...(hasRole ? ['--agent', role] : []), '--disable-slash-commands', ...(shared ? ['--append-system-prompt', shared] : []),
-      ...(readOnly ? ['--tools', READ_TOOLS, '--permission-mode', 'default', '--allowedTools', READ_TOOLS] : ['--tools', WORK_TOOLS, '--permission-mode', 'acceptEdits']),
-      ...(addDir ? ['--add-dir', addDir] : []), ...(readOnly ? withoutAllowedTools(claudeArgs) : claudeArgs)];
+    const call = hostOp(host, 'headlessSession', { role, roleDefined: roleDefined(role), prompt, shared, readOnly, addDir, shortCache: !longLived, extraArgs: hostArgs });
     const started = Date.now();
     let firstRead = null;
     let firstAfter = null;
-    const r = await streamSession(claude, args, { cwd: project, env: longLived ? process.env : { ...process.env, ...SHORT_CACHE }, onFirst: (u) => { firstRead = u?.cache_read_input_tokens ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
-    const usage = sessionUsage(r.result);
+    const r = await streamSession(bin ?? call.command, call.args, { cwd: project, env: { ...process.env, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
+      onFirst: (at) => { firstRead = at?.cacheRead ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
+    const usage = { tokens: r.result?.tokens ?? 0, usd: r.result?.usd ?? 0 };
     // A worker that started after a sibling's first reply and read nothing from the cache lost the shared layer: said, never assumed.
     const missed = expectHit && firstRead === 0;
     sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, firstRead, firstAfter, missed, ping: quiet, ...usage });
     if (!quiet) log(`drive: ${role} ${label}: exit ${r.code}, ${usage.tokens} tokens, $${usage.usd.toFixed(2)}${missed ? '; it MISSED the shared layer in the cache' : ''}`);
-    return r.code === 0 && r.result ? r.result.result : null;
+    return r.code === 0 && r.result ? r.result.text : null;
   };
 
   const briefOf = async (id) => parse((await cli('plan', 'brief', id, rel, '--json')).stdout);
@@ -207,7 +192,7 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
     const mine = fileBlock(project, [...new Set(briefs.flatMap((b) => namedFiles(project, b.tail, { own, skip: [rel, ...sharedFiles] })))]);
     if (gate) await gate;
     const role = group.executor ?? 'implementer';
-    const hasRole = existsSync(path.join(project, '.claude', 'agents', `${role}.md`));
+    const hasRole = roleDefined(role);
     const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}`;
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
