@@ -61,7 +61,7 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 - calls: used/budget
 - leftovers: shells, monitors, watches, jobs, slots as `path@HEAD sha`
 - hand-resolved: files with hand-resolved conflicts, or none
-- question: (BLOCKED only) id, options, recommendation, what proceeds
+- question: (BLOCKED only) id, options, recommendation, what proceeds meanwhile
 - detail: a path or none
 - next: the one thing to try
 
@@ -83,7 +83,7 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 
 Required for a hand-resolved merge and any change outside docs, inline work included (`Data:`: see Data steps). A reviewer is fresh, read-only (read, search, list; no shell, so it works from files), never a fork or the author.
 
-`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes `spec.md`, `diff.patch`, `rules.md` (applicable guardrails and decisions). Pass `--out`: the default under `.go-getter/state/` may be denied. Give the reviewer those paths only; withhold your cause and conclusion. It names the depth: `light`/`standard` one reviewer; `deep` (large diff, or `Data:`) 3 reviewers on disjoint slices at once, then one cross-slice pass. Hand-resolved merge: give the squash diff and the combined diff, after checking mechanically that no added line holds a conflict marker and the file list equals the union of the pull requests' lists.
+`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes the files the reviewer reads: `spec.md`, `diff.patch`, `rules.md` (applicable guardrails and decisions). Pass `--out`: the default under `.go-getter/state/` may be denied. Give the reviewer those paths only; withhold your cause and conclusion. It names the depth: `light`/`standard` one reviewer; `deep` (large diff, or `Data:`) 3 reviewers on disjoint slices at once, then one cross-slice pass. Hand-resolved merge: give the squash diff and the combined diff, after checking mechanically that no added line holds a conflict marker and the file list equals the union of the pull requests' lists.
 
 Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed (you check that one). Reply `PASS | NOTES | BLOCK`, then `file:line, important|nit, finding`, at most 15 lines. A second round only after an `important` finding (high or mid): one respawn fixes it, a new reviewer reads the change since the first round with the earlier findings (`--since <sha> --findings <file>`). A second BLOCK leaves the task BLOCKED. The verdict goes in the pull request body via `--why` of `go-getter pr` or `ship`, not `gh pr edit`; no verdict word counts as NOTES.
 

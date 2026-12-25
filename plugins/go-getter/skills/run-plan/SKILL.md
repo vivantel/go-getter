@@ -53,11 +53,11 @@ Never skip a ready step by judgment: do it, or classify it with its cause. A CI-
 
 ## Never ask mid-run
 
-Never ask a question mid-run or end a progress message with one. Long-lead actions are asked at the start (Setup); everything else waits for the next stop, deduplicated, blocking first. Owner questions (only: product call, reopened decision, device check, missing secret, owner-only merge, low disk) join the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops as `owner`; `default` proceeds on the recommendation and records the alternative for reversal; `fyi` informs. Recommendation plus a safe way on = `default`, never `blocking`.
+Never ask a question mid-run or end a progress message with one. Long-lead actions are asked at the start (Setup); everything else waits for the next stop, deduplicated, blocking first. Owner questions (only: product call, reopened decision, device check, missing secret, owner-only merge, low disk) join the queue: `go-getter plan queue add --class blocking|default|fyi --question ... [--option ...] [--recommend ...] [--proceeds ...]`. `blocking` stops as `owner`; `default` proceeds on the recommendation and records the alternative so the owner can reverse it; `fyi` informs. Recommendation plus a safe way on = `default`, never `blocking`.
 
 ## At a stop
 
-The queue (`go-getter plan queue list`) is asked once at a stop: each item as text first (question, recommendation, options, effect, what proceeds), then the host's question tool, shaped per `../../shared/ask-protocol.md`: blocking first, recommendation first with each option's effect, at most four per call, until empty; `default` items last, one round with keep-all. An answer given at the question tool you record yourself (`go-getter plan queue answer <id> <choice>`); never hand the person that command for an answer they gave. Continue the loop if an answer unblocks a step. No owner present: leave the queue in State, name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
+The queue (`go-getter plan queue list`) is asked once at a stop: each item as text first (question, recommendation, options, effect, what proceeds meanwhile), then the host's question tool, shaped per `../../shared/ask-protocol.md`: blocking first, recommendation first with each option's effect, at most four per call, until empty; `default` items last, one round with a keep-all-defaults option. An answer given at the question tool you record yourself (`go-getter plan queue answer <id> <choice>`); never hand the person that command for an answer they gave. Continue the loop if an answer unblocks a step. No owner present: leave the queue in State, name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
 
 ## Finish
 
@@ -73,7 +73,7 @@ The queue (`go-getter plan queue list`) is asked once at a stop: each item as te
 - `deviations:` "wanted X, got Y, because Z", else `none`.
 - `next:` agent-ready steps; owner actions (where, lead time); time-gated (date); blocked (on what); the command to continue: `go-getter plan run <plan>`.
 - `evidence:` pull request, CI state; each claim `verified at <sha> by <command>` or `not re-run since <sha>`; each failure new or pre-existing, with proof.
-- `agents:` warmers and siblings, cache tokens read vs written (or `not visible`), review verdicts and actions.
+- `agents:` warmers and siblings, cache tokens read vs written (or `not visible`), review verdicts and what was done about each.
 - `slots:` each slot of `pool status --mine` released, or kept with why.
 - `owner:` the queue's section, removed items, free disk.
 - Meter: `asks: <n> (<avoidable>/<necessary>), interruptions: <n>, queued: <n>, steps: <n>, proven: <n named scenarios>`, then the project's ledger line, if any.
