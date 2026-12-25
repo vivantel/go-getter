@@ -1,30 +1,30 @@
 # Delegation: decide, brief, budget, hand off, review
 
-Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral: where a host has its own setting for a rule (a turn cap, a cache lifetime), use it. The numbers are defaults; the last section says how a project changes each.
+For runs that use other agents (`run-plan` runs a plan, `roadmap` lays one out). Host-neutral: use a host's own setting (turn cap, cache lifetime) where it has one. Numbers are defaults; the last section says how a project changes them.
 
 ## Decide
 
-1. For a plan, `go-getter plan wave [plan]` decides: it prints each wave's groups (one agent each), `inline` or `delegate`, and `warm`. A step under `held` is never spawned; `go-getter plan run` alone decides stops and the next step. Other work is inline when the brief plus the handoff cost more than the work, or it needs context only you hold.
-2. One agent per cluster (steps that share files or context). You do shared, lock and generated files first.
-3. Agents at once: 5 by default (the `max-concurrent` answer overrides), reviewers and warmers included, each in its own slot and its own build cache directory, logged in a tracking file. You acquire the slots and name them in the brief. Never start an agent that waits on another.
-4. A serial resource (push, CI run, merge) has one user: you. Agents prepare; they never push, never wait on CI and never spawn a writing agent: below an agent, only read-only explorers. Start watches with `go-getter watch --until done`.
-5. Executor and model: delegate to the agent role of the step's class (a plan's `Executor:`), without naming a model, so that a routing hook picks it; an explicit model skips that routing. If no hook routes, pass the `delegateModel` of `go-getter route --class <class> --host <host>`. When it answers `action: human`, spawn nothing and queue the step for the owner (a step without `Data:` may still be done inline). When it says cost-routing is not adopted, delegate without a model for a step without `Data:`, and queue a `Data:` step for the owner. `general`, or a role the host does not have, is a general agent routed by the step's class. Escalate with `go-getter route --escalate --class <class> --from <tier> --attempts <escalations made so far> --host <host> [--data-class <class>]` (the last for a `Data:` step) and pass its `delegateModel`; escalate only up to the router's maximum, then queue it for the owner. A step with `Data:` follows Data steps below instead of the hook.
+1. For a plan `go-getter plan wave [plan]` decides: per wave its groups (one agent each), `inline` or `delegate`, and `warm`. A step under `held` is never spawned; `go-getter plan run` alone decides stops and the next step. Other work is inline when brief plus handoff cost more than the work, or it needs context only you hold.
+2. One agent per cluster (shared files or context). You do shared, lock and generated files first.
+3. Agents at once: 5 by default (the `max-concurrent` answer overrides), reviewers and warmers included, each with its own slot and build cache directory, logged in a tracking file. You acquire slots and name them in briefs. No agent waits on another.
+4. Serial resources (push, CI run, merge) are yours alone. Agents never push, never wait on CI and never spawn a writing agent; below them only read-only explorers. Watch with `go-getter watch --until done`.
+5. Delegate to the step class's role (a plan's `Executor:`) without naming a model, so a routing hook picks it; an explicit model skips routing. No hook: pass the `delegateModel` of `go-getter route --class <class> --host <host>`. `action: human`, spawn nothing and queue the step for the owner (without `Data:` it may be done inline). Cost-routing not adopted: delegate without a model, except queue a `Data:` step for the owner. `general`, or a role the host lacks: a general agent routed by class. Escalate with `go-getter route --escalate --class <class> --from <tier> --attempts <escalations so far> --host <host> [--data-class <class>]` (that flag for `Data:`), pass its `delegateModel`; escalate only up to the router's maximum, then queue it for the owner. `Data:` steps follow the next section, not the hook.
 
 ## Data steps
 
-No model reads the content of a `Data:` step (its files, its diff, output quoting them) unless it is among the `options` of `go-getter route --class <class> --data-class <class> --host <host>`. The highest `Data:` on a branch counts for the whole branch.
+No model reads a `Data:` step's content (files, diff, output quoting them) unless it is among the `options` of `go-getter route --class <class> --data-class <class> --host <host>`. A branch takes its highest `Data:`.
 
-- Delegating a `Data:` step: a hook does not see the step, so always run that command with `--data-class` and pass its `delegateModel`. No `delegateModel`, or a null `delegateModel`, means spawn nothing and queue the step for the owner.
-- Inline: do a `Data:` step inline only when your own model is among those `options`.
-- Review: run `go-getter route --class review --data-class <class> --host <host>` and pass its `delegateModel`, with the same answer for none.
-- Your own reading: `go-getter:conform` and `go-getter:attribute` read the diff, so run them yourself only when your model is among the `options`. Otherwise the routed reviewer also checks conformance, the title and `--why` come from the handoffs, and you write the diff to its scratch file by redirect without reading it.
-- Pull request gates: open it with `--no-conform --no-review`, since those gates run on a model not checked for the class; the routed review stands in.
+- Delegate: the hook does not see the step, so `Data:` is always routed with that command and `--data-class`; pass its `delegateModel`. None, or a null `delegateModel`: spawn nothing, queue for the owner.
+- Inline: a `Data:` step inline only when your own model is among those `options`.
+- Review: `go-getter route --class review --data-class <class> --host <host>`, same rule.
+- Your reading: `go-getter:conform` and `go-getter:attribute` read the diff, so run them only when your model is among the `options`. Else the routed reviewer checks conformance, title and `--why` come from the handoffs, and you redirect the diff to its scratch file unread.
+- Open the pull request with `--no-conform --no-review` (those gates run on an unchecked model); the routed review stands in.
 
 ## Brief
 
-`go-getter plan brief <step> [plan]` prints a step's brief: a head (Read, Budget, Stop-if, Return), a separator line, then the step's tail. The head is the same bytes for every step of a plan. The generated definitions of the agent roles that write hold the head, so send such an agent the tail only; any other worker gets the whole brief, and a reviewer gets the Review section instead. Paths, never pasted content.
+`go-getter plan brief <step> [plan]` prints a head (Read, Budget, Stop-if, Return), a separator, the step's tail. The head is identical for all steps of a plan. Writing roles' generated definitions hold it: send them the tail only; other workers get the whole brief; a reviewer gets the Review section instead. Paths, never pasted content.
 
-The head's budget is 40 tool calls; write `Budget: 60 tool calls` in the tail for a step that builds a compiled language. Add `Slot:` to the tail. A brief with a heavy task and no Limits is incomplete: add them. For work that is no plan step, fill in this tail, `none` when empty:
+Budget: 40 tool calls; write `Budget: 60 tool calls` for a compiled-language build. Add `Slot:`. A brief with a heavy task and no Limits is incomplete. For work that is no plan step fill this tail, `none` when empty:
 
 ```
 Goal: <one sentence>
@@ -39,20 +39,20 @@ Limits: <for a heavy task, never `none`: minimum available memory, minimum free 
 ## Conduct
 
 - Grep, then read ranges; batch independent calls; pipe output through tail or grep.
-- The failing check first, seen failing for the stated reason. For a bug fix, revert the fix once to see the check fail again. Never skip a check that proves a scenario; no sleep-based waits in new tests.
-- Run only the area's checks; the full suite runs once, at the end of the run or in CI. A suspected flake is rerun once, then reported.
-- Fix at the layer that owns the fact; no workaround, guard or display-layer patch. Fix siblings of the same state inside Own; report those outside.
-- A slot reused for an existing branch: check the branch, a clean tree and no unpushed commits, then merge or reset to the remote branch. Never push to the default branch, never force-push.
-- Smallest diff inside Own. Never edit a requirement, test or check to make it pass; a scenario that contradicts a decision is a recorded gap. Invent no secrets, sources or decisions.
+- Failing check first, seen failing for the stated reason; for a bug fix revert once to see it fail again. Never skip a check that proves a scenario; no sleep-based waits in new tests.
+- Run only the area's checks (the full suite once, at the end or in CI). Rerun a suspected flake once, then report.
+- Fix at the layer owning the fact: no workaround, guard or display-layer patch. Fix same-state siblings inside Own; report those outside.
+- Reusing a slot for an existing branch: check branch, clean tree, no unpushed commits, then merge or reset to the remote. Never push to the default branch or force-push.
+- Smallest diff inside Own. Never edit a requirement, test or check to make it pass; a scenario contradicting a decision is a recorded gap. Invent no secrets, sources or decisions.
 - At budget with a failing check: commit what passes where allowed, list uncommitted files, hand off. Never wait on a timer.
-- Log each resource when created (temp file, build cache directory, container, volume, image, port, background shell, monitor, watch, scheduled job, background agent) and dispose of your own before handing off.
-- An owner-only decision: stop that task, continue the other clusters, hand off BLOCKED with a question.
+- Log each resource at creation (temp file, build cache, container, volume, image, port, shell, monitor, watch, scheduled job, background agent); dispose of yours before handing off.
+- Owner-only decision: stop that task, continue the other clusters, hand off BLOCKED with a question.
 
 ## Handoff
 
-At most 12 lines, one field per line as `field: value`, `none` when empty, result first; no recap, narration, log or diff inline. Detail goes in a file named in `detail`.
+At most 12 lines, one field per line as `field: value`, `none` when empty, result first; no recap, narration, log or inline diff. Detail goes in the `detail` file.
 
-- result: DONE | PARTIAL (some Done-when met) | BLOCKED, the reason in at most 10 words; a fallback or changed approach as `wanted X, got Y`
+- result: DONE | PARTIAL (some Done-when met) | BLOCKED, reason in at most 10 words; a fallback or changed approach as `wanted X, got Y`
 - proven: `command=exit` per check
 - failing: command, file:line, one-line error
 - ruled out: one clause each
@@ -60,59 +60,59 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 - commits: shas
 - calls: used/budget
 - leftovers: shells, monitors, watches, jobs, slots as `path@HEAD sha`
-- hand-resolved: files whose merge conflict was resolved by hand, or none
-- question: (BLOCKED only) id, options, recommendation, what proceeds meanwhile
+- hand-resolved: files with hand-resolved conflicts, or none
+- question: (BLOCKED only) id, options, recommendation, what proceeds
 - detail: a path or none
 - next: the one thing to try
 
 ## Parent
 
-- In a run a host hook checks the handoff of a writing role or a reviewer (other roles answer freely), only when it runs in the checkout that opened the run: one that lacks `result`, `proven` or `next`, or runs over 12 lines (15 for a reviewer), is sent back once where the host allows it, then accepted with a warning. `go-getter hook handoff-check --agent <id>` prints the verdict line and the path of the saved text. From another checkout or slot, or on a host that checks nothing, nothing is checked or saved: read the handoff itself and apply the same limits.
+- In a run a host hook checks a writing role's or reviewer's handoff, only in the checkout that opened the run: missing `result`, `proven` or `next`, or over 12 lines (reviewer 15), is returned once where the host can, then accepted with a warning. `go-getter hook handoff-check --agent <id>` prints the verdict line and the saved text's path. From another checkout or slot, or a host that checks nothing, nothing is saved: read the handoff itself and apply the same limits.
 - Accept `proven` lines. Read `detail` or the saved text only when a claim fails or is contradicted, never transcripts. Re-run one command only for a claim the next step rests on.
-- Respawn: a fresh agent, the original brief plus the last handoff, nothing else, in the handoff's slot only if its HEAD equals the handoff's sha. At most 2 respawns per task, then the task is BLOCKED (the brief or the design is wrong): continue the rest and queue it.
+- Respawn: a fresh agent, the brief plus the last handoff, nothing else, in its slot only if HEAD equals the handoff's sha. At most 2 respawns per task, then BLOCKED (brief or design is wrong): queue it, continue the rest.
 - Owner questions go to the run's queue (`go-getter plan queue add`), never to the owner mid-run.
 
 ## Fork or fresh
 
-- Fork only after compacting yourself to the plan, its State and one cluster's context. Otherwise use fresh agents.
-- `plan wave` marks a group `warm` when three or more delegated groups of a wave share an executor and a model. Spawn one warmer in the background first and, after its first tool call, the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. A warmer and its siblings share one model, effort, tool set and instruction file, so the prefix is byte-identical; keep the warmer working until they have started.
+- Fork only after compacting to the plan, its State and one cluster's context; else fresh agents.
+- `warm` = three or more delegated groups of a wave share executor and model: one warmer in the background, after its first tool call the rest in one turn (up to the cap, within the host's cache lifetime; queue the excess). Warmer and siblings share model, effort, tools and instructions, so the prefix is byte-identical; keep the warmer working until they start.
 - Compact between clusters, not inside one.
-- Choose the cache lifetime per brief, not per role: 1 hour where the host offers it and any gap between the worker's requests is over 5 minutes (a build, a test, a wait), else 5 minutes. An unknown lifetime counts as 5 minutes.
+- Cache lifetime per brief, not per role: 1 hour (where offered) if any gap between the worker's requests is over 5 minutes (build, test, wait), else 5 minutes. Unknown counts as 5 minutes.
 
 ## Review
 
-Required for a hand-resolved merge and for any change outside docs, inline work included. A `Data:` step is reviewed as Data steps says. A reviewer is fresh, read-only (read, search, list; no shell, so it works from files), never a fork and never the author.
+Required for a hand-resolved merge and any change outside docs, inline work included (`Data:`: see Data steps). A reviewer is fresh, read-only (read, search, list; no shell), never a fork or the author.
 
-`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes the files it reads: `spec.md`, `diff.patch` and `rules.md` (the guardrails and decisions that can apply). Pass `--out`: an agent may be denied the default directory under `.go-getter/state/`. Give the reviewer those paths only; withhold your cause and conclusion. It also names the depth: `light` and `standard` take one reviewer; `deep` (a large diff, or a step with `Data:`) takes 3 reviewers in disjoint slices at once, then one cross-slice pass. For a hand-resolved merge give two diffs, the squash diff and the combined diff, and check mechanically first that no added line holds a conflict marker and the file list equals the union of the pull requests' file lists.
+`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes `spec.md`, `diff.patch`, `rules.md` (applicable guardrails and decisions). Pass `--out`: the default under `.go-getter/state/` may be denied. Give those paths only; withhold your cause and conclusion. It names the depth: `light`/`standard` one reviewer; `deep` (large diff, or `Data:`) 3 reviewers on disjoint slices at once, then one cross-slice pass. Hand-resolved merge: give the squash diff and the combined diff, after checking mechanically that no added line holds a conflict marker and the file list equals the union of the pull requests' lists.
 
-Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed (you check that one). Reply `PASS | NOTES | BLOCK`, then `file:line, important|nit, finding`, at most 15 lines. A second round happens only after an `important` finding (high or mid): one respawn fixes it, then a new reviewer reads the change since the first round and the earlier findings (`--since <sha> --findings <file>`). A second BLOCK leaves the task BLOCKED. The verdict goes in the pull request body, passed in the `--why` of `go-getter pr` or `ship` rather than by `gh pr edit`; a missing verdict word counts as NOTES.
+Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed (you check that one). Reply `PASS | NOTES | BLOCK`, then `file:line, important|nit, finding`, at most 15 lines. A second round only after an `important` finding (high or mid): one respawn fixes it, a new reviewer reads the change since the first round with the earlier findings (`--since <sha> --findings <file>`). A second BLOCK leaves the task BLOCKED. The verdict goes in the pull request body via `--why` of `go-getter pr` or `ship`, not `gh pr edit`; no verdict word counts as NOTES.
 
 ## Resources
 
-Before a heavy task (a build, a test run, a container start), check free disk, memory and load against the brief's Limits and against the number of processors. With Limits allowing one heavy task at a time, the holder writes `heavy: <agent>` in the tracking file and removes it when done. Over a limit: remove this run's own directories, do lighter work first (never sleep), and if nothing is left queue a blocking item and stop that task. Work the project assigns to CI goes to CI.
+Before a heavy task (build, test run, container start) check free disk, memory and load against the brief's Limits and the processor count. With one heavy task allowed, the holder writes `heavy: <agent>` in the tracking file and removes it when done. Over a limit: remove this run's own directories, do lighter work first (never sleep); nothing left: queue `blocking`, stop that task. Work the project assigns to CI goes to CI.
 
 ## Context
 
-`go-getter plan run` returns the `context` stop at a step boundary: on the measured size of your context where the project set `context-tokens`, else on your own tool calls since the last fresh start against `context-calls` (default 150); never on a change of area. A session that stays alive across a known, short wait (a watch) may send one cheap request every cache lifetime minus two minutes to keep the cache; never for workers or for a session that may not resume.
+`go-getter plan run` returns `context` at a step boundary: measured size where `context-tokens` is set, else your own tool calls since the last fresh start against `context-calls` (default 150); never a change of area. A session kept alive across a known short wait may send one cheap request every cache lifetime minus two minutes; never for workers or a session that may not resume.
 
 ## Cleanup
 
-The creator disposes of its own resources; before your report you dispose of what the tracking file still lists: temp files and build cache directories removed; containers, volumes and images removed; every background shell, monitor, watch, scheduled wakeup or job and background agent stopped; slots released after their work is pushed (agents never push: you do), found with `go-getter pool status --mine` rather than from memory, since a slot taken after the report still belongs to the session and is closed by the same check before it answers "done"; a BLOCKED group never pushed is reset to the remote, its diff files kept, then released (release refuses unsaved work; force only on the owner's word). Then no process or port of the run remains. Remove nothing the file does not list, keep the slot's primary build cache, never touch another session's resources. Report what remains and why.
+Before your report, dispose of everything the tracking file still lists: remove temp files, build caches, containers, volumes, images; stop background shells, monitors, watches, wakeups, jobs and agents; release slots after pushing their work (agents never push: you do), found with `go-getter pool status --mine`, not memory: a slot taken after the report still belongs to the session and is closed by the same check before it answers "done". A BLOCKED group never pushed: keep its diff files, reset to the remote, release (release refuses unsaved work; force only on the owner's word). No process or port remains. Remove nothing unlisted, keep the slot's primary build cache, never touch another session's resources. Report what remains and why.
 
 ## What stays with the project
 
-The rules above are defaults. What differs per project is an answer or a project artifact, never an edit to this file.
+What differs per project is an answer or project artifact, never an edit here.
 
-| Project-specific | Default | How a project overrides it |
+| Project-specific | Default | Override |
 | --- | --- | --- |
-| Agent cap | 3 | the `max-concurrent` answer |
-| Guardrail names and bounds | none assumed | its own `docs/guardrails/`, which bind over this file |
-| Slots and their scripts | `go-getter pool` | the `slot-tool` answer |
-| Merge path | per the `landing` answer | `landing` (`ship`, `pr-only`, `manual`) |
-| CI log | `go-getter watch` | the `ci-log` answer (`watch`, `run-log`) |
-| Ledger line in the report | none | the project instructions name the command |
-| Roles and models | the roster's role for the class, the router's model | the roster decision, cost-routing answers, a routing hook |
-| Context limit | 150 calls | the `context-calls` answer, or `context-tokens` (measured size) |
+| Agent cap | 5 | `max-concurrent` |
+| Guardrail names and bounds | none assumed | `docs/guardrails/`, binding over this file |
+| Slots | `go-getter pool` | `slot-tool` |
+| Merge path | per `landing` | `landing` (`ship`, `pr-only`, `manual`) |
+| CI log | `go-getter watch` | `ci-log` (`watch`, `run-log`) |
+| Report ledger line | none | project instructions name the command |
+| Roles and models | roster role for the class, router's model | roster decision, cost-routing answers, routing hook |
+| Context limit | 150 calls | `context-calls` or `context-tokens` |
 | Disk floor | 2048 MB | `disk-floor-mb` |
 
-The tool-call budgets, the handoff length, the respawn limit and the review reply length have no answer of their own; a project states another number in its instructions.
+Tool-call budgets, handoff length, respawn limit and review reply length have no answer of their own; a project states another number in its instructions.
