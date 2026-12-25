@@ -221,12 +221,16 @@ test('a held step is never spawned and `plan run` stays the authority for stops'
   for (const f of ['SKILL.md', 'delegation.md']) assert.match(read(f), /`held`[^.]*never spawned[\s\S]*`(go-getter )?plan run`[^.]*(stops|next)/, f);
 });
 
-test('a writing agent has one return format and is told where delegation.md is', () => {
+test('a writing agent has one return format and holds its rules, so it reads neither delegation.md nor the plan', () => {
   const out = agentOutputs(root, ['claude-code']);
   const of = (role) => out[`.claude/agents/${role}.md`].content;
   for (const role of ['implementer', 'tester']) {
     assert.doesNotMatch(of(role), /Reply with the result, then the evidence/, `${role}: the head's Return line is the one format`);
-    assert.match(of(role), /shared\/delegation\.md/, `${role}: the path of delegation.md`);
+    assert.match(of(role), /^Read: [^\n]*Not delegation\.md[^\n]*and not the plan/m, `${role}: no read of delegation.md or of the plan`);
+    assert.doesNotMatch(of(role), /shared\/delegation\.md/, `${role}: no path to a file it does not read`);
+    assert.match(of(role), /^Shell: [^\n]*refused with no reason given is not a stop/m, `${role}: a plain refusal is not a stop`);
+    assert.match(of(role), /^Stop-if: [^\n]*a denial that names a guardrail or hook, a second refusal/m, `${role}: what stops it`);
+    for (const field of ['result', 'proven', 'next']) assert.match(of(role), new RegExp(`^Return: [^\\n]*\\b${field}\\b`, 'm'), `${role}: the handoff field ${field}, which the stop hook requires`);
     assert.match(of(role), /Escalation: /, role);
   }
   assert.match(of('explorer'), /Handoff: .*evidence/, 'a role without the head keeps the roster format');

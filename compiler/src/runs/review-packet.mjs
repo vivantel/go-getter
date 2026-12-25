@@ -37,7 +37,7 @@ import { readManifest } from '../manifest.mjs';
 //   deep      a step carries Data (the change handles classed data), or more than DEEP_ABOVE_LINES changed lines
 //   standard  everything between
 export const LIGHT_BELOW_LINES = 150;
-export const DEEP_ABOVE_LINES = 1000;
+export const DEEP_ABOVE_LINES = 3000;
 export function reviewDepth(changedLines, hasData) {
   if (hasData || changedLines > DEEP_ABOVE_LINES) return 'deep';
   return changedLines < LIGHT_BELOW_LINES ? 'light' : 'standard';

@@ -46,7 +46,7 @@ export function openRun(project, file, o = {}, hooks = {}) {
   if (bad.length) throw new Error(`--grant takes approvable command shapes (${APPROVABLE.join(', ')}, mcp:<server>:<tool>), not ${bad.join(', ')}; tags, releases, publishing and history rewrites always need a human`);
   // The spend cap is read from the telemetry log (runs/next.mjs), so a cap with recording off would never bind.
   const spendCapUsd = loadPolicy(project)?.spendCapUsd ?? null;
-  if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off; turn on telemetry-recording (metadata-log) or remove the cap`);
+  if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off. To turn it on, write a file holding {"acceptedBy":"<who>","answers":{"recording":"metadata-log","retention":"30","export":"none"}}, run \`go-getter render-pack telemetry --answers <that file>\` and commit what it writes under docs/; or remove the cap`);
   // A host with no spend reader cannot bind the cap (decision 0144): say so plainly and start anyway.
   const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
   const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });

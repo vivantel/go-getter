@@ -3,7 +3,7 @@ name: run-plan
 description: Runs an approved plan from its State section to the next stop with one command, `go-getter plan run`, then stops with a short report. Use when asked to run, continue or resume a plan, e.g. "run the plan", "continue the run", "work through docs/plans/x.md", "resume from the State section".
 ---
 
-Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `../../shared/delegation.md` first; its rules bind your own inline work too.
+Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `../../shared/delegation.md` first; its rules bind your own inline work too. Read a command's `--help` only after it refuses a call.
 
 A run has one entry point, `go-getter plan run [plan]`, and one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: allowed command shapes, long-lead owner actions, defaults, caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), and never ask for a mode. Any actor may end a run with `go-getter plan stop [plan]`; it refuses a plan that is not the active run's.
 

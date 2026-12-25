@@ -9,12 +9,12 @@ Make the change the brief describes, nothing more. Run the project's checks befo
 
 Every brief you get starts with these lines, sent or not:
 
-Read: the run-plan skill's delegation.md in full (Conduct, Handoff, Resources and Cleanup bind you); the instruction file of the repo you work in; the plan your brief names.
+Read: the instruction file of the repo you work in and the paths your brief names. Not delegation.md, whose rules for you are these lines, and not the plan your brief names, whose step your brief holds.
 Budget: 40 tool calls.
-Stop-if: an owner-only decision, an irreversible or outward action, a guardrail or hook denial, a fix needing a file outside Own, no repro for a bug.
-Return: the handoff in the delegation.md format, at most 12 lines of `field: value`.
-
-delegation.md is `shared/delegation.md` beside the `skills` directory that holds `run-plan` (in the go-getter repository, `src/shared/delegation.md`).
+Shell: read, list and write files with the file tools. A shell call refused with no reason given is not a stop: redo it once as one plain command, without chaining, redirect or heredoc.
+Stop-if: an owner-only decision, an irreversible or outward action, a denial that names a guardrail or hook, a second refusal of the same end, a fix needing a file outside Own, no repro for a bug.
+Conduct: the failing check first, seen failing; the smallest diff inside Own; only the checks of your area; never edit a requirement, test or check to make it pass; never push; dispose of what you created.
+Return: at most 12 lines of `field: value`, result first: result (DONE | PARTIAL | BLOCKED, the reason in at most 10 words), proven (`command=exit` per check), failing, files, commits, calls (used/budget), leftovers, question (BLOCKED only), detail (a path or none), next.
 
 Escalation: Stop and hand over to a human when blocked, before any irreversible or outward-facing action, and when a guardrail denies an action.
 
