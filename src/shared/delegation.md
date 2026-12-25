@@ -76,7 +76,8 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 ## Fork or fresh
 
 - Fork only after compacting yourself to the plan, its State and one cluster's context. Otherwise use fresh agents.
-- `plan wave` marks a group `warm` when three or more delegated groups of a wave share an executor and a model. Spawn one warmer in the background first and, after its first tool call, the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. A warmer and its siblings share one model, effort, tool set and instruction file, so the prefix is byte-identical; keep the warmer working until they have started.
+- `plan wave` marks a group `warm` when three or more delegated groups of a wave share an executor and a model. Spawn one warmer in the background first and, after its first tool call, the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. They share one model, effort, tool set and instruction file, so the prefix is byte-identical.
+- Wait for agents with one blocking call, not by wake-ups: each re-reads your whole context.
 - Compact between clusters, not inside one.
 - Choose the cache lifetime per brief, not per role: 1 hour where the host offers it and any gap between the worker's requests is over 5 minutes (a build, a test, a wait), else 5 minutes. An unknown lifetime counts as 5 minutes.
 
