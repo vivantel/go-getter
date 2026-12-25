@@ -2,7 +2,7 @@
 // one session per group, the files committed, the Check run by finish-step, the review written, and a stop that names its reason.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, chmodSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, chmodSync, existsSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,13 +23,14 @@ const reviewer = a.includes('Read,Glob,Grep');
 const sys = a.includes('--append-system-prompt') ? a[a.indexOf('--append-system-prompt') + 1] : '';
 const log = (o) => fs.appendFileSync(path.join(__dirname, 'events.log'), JSON.stringify({ at: Date.now(), pid: process.pid, ...o }) + '\\n');
 fs.appendFileSync(path.join(__dirname, 'calls.log'), (reviewer ? 'reviewer' : 'worker') + ' ' + JSON.stringify(a.filter((x) => x !== prompt && x !== sys)) + '\\n');
-log({ event: 'start', reviewer, short: process.env.FORCE_PROMPT_CACHING_5M === '1', ping: /single word ok/.test(prompt), own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
+log({ event: 'start', cwd: process.cwd(), reviewer, short: process.env.FORCE_PROMPT_CACHING_5M === '1', ping: /single word ok/.test(prompt), own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
 console.log(JSON.stringify({ type: 'assistant', message: { usage: { cache_read_input_tokens: 123 } } }));
 log({ event: 'first' });
 if (process.env.FAKE_PING_SLOW && /single word ok/.test(prompt)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_PING_SLOW));
 if (process.env.FAKE_SLOW) { const until = Date.now() + Number(process.env.FAKE_SLOW); while (Date.now() < until); }
 let result;
 const blockedPath = process.env.FAKE_BLOCK && prompt.includes('Own: ' + process.env.FAKE_BLOCK);
+if (blockedPath && process.env.FAKE_LEAVE) { fs.mkdirSync(process.env.FAKE_BLOCK, { recursive: true }); fs.writeFileSync(path.join(process.env.FAKE_BLOCK, 'half.txt'), 'half'); }
 if (reviewer) result = process.env.FAKE_REVIEW || 'PASS\\nnone';
 else if (process.env.FAKE_MODE === 'blocked' || blockedPath) result = 'result: BLOCKED, a file outside Own is needed\\nproven: none\\nnext: ask the owner';
 else if (/single word ok/.test(prompt)) result = 'ok';
@@ -244,6 +245,42 @@ test('the branch is pushed and its pull request opened when the delivery unit is
     assert.equal(calls.filter((c) => c === 'pr create').length, 1);
     assert.ok(!calls.includes('pr merge'));
     assert.equal(s.git('ls-remote', 'origin', 'refs/heads/run/p').split('\t')[0], s.git('rev-parse', 'HEAD'), 'every commit is on the remote');
+  } finally {
+    s.cleanup();
+  }
+});
+
+// The pool of the project, as its tests force it: slots beside the checkout, in <dir>-wt.
+const POOL = { GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: '{"size":3,"warm":0}' };
+const leases = (s) => readdirSync(path.join(s.dir, '.go-getter/pool/leases')).filter((f) => f.endsWith('.json'));
+
+test('where the project uses slots, each worker has a worktree of its own, freed once its work is picked up', () => {
+  const s = setup(POOL);
+  try {
+    const r = s.drive();
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const workers = s.events().filter((e) => e.event === 'start' && !e.reviewer);
+    assert.equal(new Set(workers.map((e) => e.cwd)).size, 2);
+    assert.ok(workers.every((e) => path.dirname(e.cwd) === `${s.dir}-wt`), 'no worker works in the drive\'s checkout');
+    assert.ok(s.calls().filter((c) => c.startsWith('worker')).every((c) => c.includes('--exclude-dynamic-system-prompt-sections')), 'else two directories share no cached prefix');
+    for (const d of ['a', 'b']) assert.equal(s.read(`src/${d}/made.txt`), 'x\n');
+    assert.equal(s.git('status', '--porcelain'), '');
+    assert.deepEqual(leases(s), [], 'every slot is released');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a slot holding the files of a parked step is kept and named', () => {
+  const s = setup({ ...POOL, FAKE_BLOCK: 'src/b/', FAKE_LEAVE: '1' });
+  try {
+    const r = s.drive();
+    assert.equal(r.status, 1, r.stdout);
+    const kept = /\(its files are in ([^)]+)\)/.exec(r.stdout)?.[1];
+    assert.ok(kept, r.stdout);
+    assert.equal(readFileSync(path.join(kept, 'src/b/half.txt'), 'utf8'), 'half');
+    assert.ok(!existsSync(path.join(s.dir, 'src/b/half.txt')), 'the drive\'s checkout stays clean of it');
+    assert.equal(leases(s).length, 1);
   } finally {
     s.cleanup();
   }

@@ -11,6 +11,9 @@ const HEADLESS_READ_TOOLS = 'Read,Glob,Grep';
 const HEADLESS_WORK_TOOLS = 'Read,Write,Edit,Glob,Grep,Bash';
 // What a session writes to the prompt cache lives 5 minutes or an hour here, and the hour costs 60% more to write.
 const SHORT_CACHE_ENV = { FORCE_PROMPT_CACHING_5M: '1' };
+// The system prompt names the working directory and the memory paths, so sessions in different worktrees share no cached prefix unless
+// those sections are moved out of it (https://code.claude.com/docs/en/prompt-caching, "Cache scope").
+const PORTABLE_PROMPT = '--exclude-dynamic-system-prompt-sections';
 const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]ools$/.test(a) && !/^--allowed-?[tT]ools$/.test(args[i - 1] ?? ''));
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
@@ -62,14 +65,15 @@ export default {
   agentFile: ({ role }) => ({ file: `.claude/agents/${role}.md` }),
 
   // One headless session, as a command to start (runs/drive.mjs starts it; nothing runs here).
-  // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, extraArgs } -> { command, args, env, stdin?, sharedCached }.
+  // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, separateDirs, extraArgs } -> { command, args, env, stdin?, sharedCached }.
   // `shared` is the layer the sessions of a wave have in common: it goes into the system prompt, which this host caches to its end,
   // so a sibling with the same layer reads it from the cache. `env` is added to the caller's environment.
-  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, extraArgs = [] }) {
+  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, separateDirs = false, extraArgs = [] }) {
     return {
       command: 'claude',
       args: ['-p', prompt, '--output-format', 'stream-json', '--verbose', ...(roleDefined ? ['--agent', role] : []), '--disable-slash-commands',
         ...(shared ? ['--append-system-prompt', shared] : []),
+        ...(separateDirs ? [PORTABLE_PROMPT] : []),
         ...(readOnly ? ['--tools', HEADLESS_READ_TOOLS, '--permission-mode', 'default', '--allowedTools', HEADLESS_READ_TOOLS] : ['--tools', HEADLESS_WORK_TOOLS, '--permission-mode', 'acceptEdits']),
         ...(addDir ? ['--add-dir', addDir] : []),
         // The caller's extra arguments, without a tool allowance for a read-only session: a reviewer keeps the read tools it was given.

@@ -9,7 +9,8 @@
 // host. A host that writes no result line gets its result added up from its events. A host without those operations cannot be driven, and the drive says so.
 // After each wave the work is pushed and the pull request opened with `go-getter pr`, which holds until the project's `delivery` unit is
 // complete; a drive never merges.
-// Limits of the prototype: the workers share one checkout.
+// Where the project uses the worktree pool, each worker works in a slot of its own and its commits are picked into this checkout; else the
+// workers share this checkout.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -17,10 +18,15 @@ import { tmpdir } from 'node:os';
 import { readPlan, stemOf } from '../plan.mjs';
 import { cleanGitEnv, defaultBranch } from '../git-env.mjs';
 import { REVIEW_FORMAT } from './brief-format.mjs';
+import { runParams } from './params.mjs';
+import { poolConfig } from '../pool/config.mjs';
+import { mainCheckout } from '../pool/state.mjs';
 import { hostOp, headlessHosts } from '../hosts/registry.mjs';
 
 const REVIEW_ASK = 'Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed.';
-const NO_COMMIT = 'Do not commit and do not mark the step: the driver of this run commits your files and runs the Check. Other workers write other paths of this checkout at the same time; leave their files alone.';
+const LEFT_TO_DRIVER = 'Do not commit and do not mark the step: the driver of this run commits your files and runs the Check.';
+const NO_COMMIT = `${LEFT_TO_DRIVER} Other workers write other paths of this checkout at the same time; leave their files alone.`;
+const OWN_TREE = `${LEFT_TO_DRIVER} You work in a worktree of your own.`;
 // A worker's brief stops at a decision only the owner can take. One that can be undone is no such stop here: the worker says what it took.
 const CHOICE_ASK = 'A choice that can be undone later by changing files is no reason to stop: take the option you recommend, go on, and add one line per such choice to your reply: `choice: <the question> | recommended: <the option you took>`. An irreversible or outward action is still a stop.';
 
@@ -142,7 +148,8 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     return { ok: false, reason, done, sessions };
   };
   if (!headlessHosts().includes(host)) return stop(`host ${host ?? '(none detected)'} has no headless session that a script can start; hosts that have one: ${headlessHosts().join(', ') || 'none'}`);
-  const roleDefined = (role) => existsSync(path.join(project, hostOp(host, 'agentFile', { role }).file));
+  const roleDefined = (role, cwd = project) => existsSync(path.join(cwd, hostOp(host, 'agentFile', { role }).file));
+  const slots = runParams(project)['slot-tool'] === 'pool' && poolConfig(mainCheckout(project)).enabled;
 
   // A step is never committed on the default branch (finish-step refuses there), so the drive leaves it before anything else.
   const branch = git(project, 'branch', '--show-current');
@@ -164,12 +171,12 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   const whyNot = () => (failure ? `: ${failure}` : '');
 
   // One headless session; its text reply, or null when it did not run to an end.
-  const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst, longLived = false, expectHit = false, quiet = false }) => {
-    const call = hostOp(host, 'headlessSession', { role, roleDefined: roleDefined(role), prompt, shared, readOnly, addDir, shortCache: !longLived, extraArgs: hostArgs });
+  const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst, longLived = false, expectHit = false, quiet = false, cwd = project }) => {
+    const call = hostOp(host, 'headlessSession', { role, roleDefined: roleDefined(role, cwd), prompt, shared, readOnly, addDir, separateDirs: slots, shortCache: !longLived, extraArgs: hostArgs });
     const started = Date.now();
     let firstRead = null;
     let firstAfter = null;
-    const r = await streamSession(bin ?? call.command, call.args, { cwd: project, stdin: call.stdin, env: { ...process.env, PWD: project, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
+    const r = await streamSession(bin ?? call.command, call.args, { cwd, stdin: call.stdin, env: { ...process.env, PWD: cwd, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
       onFirst: (at) => { firstRead = at?.cacheRead ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
     const spent = r.result ?? r.usage;
     const usage = { tokens: spent?.tokens ?? 0, usd: spent?.usd ?? 0 };
@@ -192,19 +199,44 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   const oneAtATime = (fn) => { const next = queue.then(fn, fn); queue = next.catch(() => {}); return next; };
 
   // Commit what a step's worker wrote under its Own paths, then let finish-step run the Check and do the bookkeeping.
-  const finish = (id, own, subject) => oneAtATime(() => finishNow(id, own, subject));
-  const finishNow = async (id, own, subject) => {
-    const paths = own.filter((p) => existsSync(path.join(project, p)));
-    if (paths.length) {
-      try {
-        git(project, 'add', '-A', '--', ...paths);
-        if (git(project, 'diff', '--cached', '--name-only')) git(project, 'commit', '-q', '-m', subject);
-      } catch (e) {
-        return { ok: false, why: firstLine(e.stderr ?? e.message) };
+  // A worker in a slot: the commit is made there and picked into this checkout, where the Check runs.
+  const finish = (id, own, subject, slot) => oneAtATime(() => finishNow(id, own, subject, slot));
+  const finishNow = async (id, own, subject, slot) => {
+    const at = slot?.path ?? project;
+    try {
+      const paths = own.filter((p) => existsSync(path.join(at, p)));
+      if (paths.length) {
+        git(at, 'add', '-A', '--', ...paths);
+        if (git(at, 'diff', '--cached', '--name-only')) git(at, 'commit', '-q', '-m', subject);
       }
+      const commits = slot ? git(at, 'rev-list', '--reverse', `${slot.from}..HEAD`) : '';
+      if (commits) {
+        try { git(project, 'cherry-pick', ...commits.split('\n')); } catch (e) { git(project, 'cherry-pick', '--abort'); throw e; }
+        slot.from = git(at, 'rev-parse', 'HEAD');
+      }
+    } catch (e) {
+      return { ok: false, why: firstLine(e.stderr ?? e.message) };
     }
     const f = await cli('plan', 'finish-step', id, rel, '--no-push');
     return f.code === 0 ? { ok: true } : { ok: false, why: `${firstLine(f.stderr)}\n${f.stdout.trim().split('\n').slice(-20).join('\n')}` };
+  };
+
+  // A slot of the pool at this checkout's HEAD, detached: no branch is made, and `from` is the last commit this checkout already has.
+  const takeSlot = async (group) => {
+    const got = await cli('pool', 'acquire', '--session', `drive-${stem}-${group.steps.join('-')}-${process.pid}`, '--json');
+    const slot = got.code === 0 ? parse(got.stdout) : null;
+    if (!slot) return { why: firstLine(got.stderr) || `pool acquire exited ${got.code}` };
+    slot.from = await oneAtATime(() => git(project, 'rev-parse', 'HEAD'));
+    git(slot.path, 'checkout', '-q', '--detach', slot.from);
+    return slot;
+  };
+  // Freed only when nothing would be lost; else it stays claimed and its path is returned.
+  const freeSlot = async (slot) => {
+    if (!git(slot.path, 'status', '--porcelain') && git(slot.path, 'rev-parse', 'HEAD') === slot.from) {
+      git(slot.path, 'checkout', '-q', '--detach', slot.base);
+      if ((await cli('pool', 'release', slot.slot, '--expect', '-')).code === 0) return null;
+    }
+    return slot.path;
   };
 
   // A group of work steps: one worker for the group; one more, with what went wrong, when it is BLOCKED or its Check is red.
@@ -214,12 +246,28 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     const own = briefs.flatMap((b) => ownOf(b.tail));
     const mine = fileBlock(project, [...new Set(briefs.flatMap((b) => namedFiles(project, b.tail, { own, skip: [rel, ...sharedFiles] })))]);
     if (gate) await gate;
+    if (!slots) return attempts(group, { mine, shared, onFirst, expectHit });
+    const slot = await takeSlot(group);
+    if (slot.why) return `step ${group.steps.join(', ')}: no worktree slot: ${slot.why}`;
+    let trouble = null;
+    let kept = null;
+    try {
+      trouble = await attempts(group, { mine, shared, onFirst, expectHit, slot });
+    } finally {
+      kept = await freeSlot(slot);
+    }
+    if (kept) log(`drive: step ${group.steps.join(', ')}: ${slot.slot} keeps files that are nowhere else: ${kept}`);
+    return trouble && kept ? `${trouble} (its files are in ${kept})` : trouble;
+  };
+
+  const attempts = async (group, { mine, shared, onFirst, expectHit, slot = null }) => {
+    const { briefs } = group;
     const role = group.executor ?? 'implementer';
-    const hasRole = roleDefined(role);
-    const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}\n${CHOICE_ASK}`;
+    const hasRole = roleDefined(role, slot?.path);
+    const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${slot ? OWN_TREE : NO_COMMIT}\n${CHOICE_ASK}`;
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const reply = await session({ role, shared, onFirst, expectHit: expectHit || attempt > 0, longLived: briefs.some((b) => isHeavy(b.tail)), label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
+      const reply = await session({ role, cwd: slot?.path, shared, onFirst, expectHit: expectHit || attempt > 0, longLived: briefs.some((b) => isHeavy(b.tail)), label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
       if (reply === null) { trouble = `the worker session did not finish${whyNot()}`; continue; }
       // Kept in the owner queue as a `default` item: the run goes on, and the person can reverse it afterwards.
       for (const c of choicesOf(reply)) await cli('plan', 'queue', 'add', '--class', 'default', '--step', briefs[0].id, '--question', c.question, '--recommend', c.recommendation, '--proceeds', 'done as recommended');
@@ -227,7 +275,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
       trouble = null;
       for (const b of briefs) {
         const step = stepOf(b.id);
-        const f = await finish(b.id, ownOf(b.tail), `feat(${stem}): step ${b.id} ${step?.title ?? ''}`.trim());
+        const f = await finish(b.id, ownOf(b.tail), `feat(${stem}): step ${b.id} ${step?.title ?? ''}`.trim(), slot);
         if (!f.ok) { trouble = `finish-step ${b.id} failed:\n${f.why}`; break; }
         if (!done.includes(b.id)) done.push(b.id);
       }
