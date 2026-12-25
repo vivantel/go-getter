@@ -41,7 +41,7 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 
 Every stop has a class, named by what unblocks it, and a verdict:
 
-- `owner` (WAITING-OWNER): a person's decision or action: `human-needed`, `plan-unapproved`, `spend-cap`, a blocking queue item, an unsafe branch.
+- `owner` (WAITING-OWNER): a person's decision or action: `human-needed`, `plan-unapproved`, `spend-cap`, a blocking queue item, an unsafe branch. Unapproved: question-tool `plan approval-question`'s output, then `plan run`.
 - `time` (WAITING-TIME): a step's `Window:` date or the run's timeout.
 - `blocked` (BLOCKED): more agent work first: `needs-open`, `red-attempts`.
 - `external` (WAITING-EXTERNAL): a party outside the diff: `external-red`.

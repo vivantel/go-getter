@@ -25,7 +25,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | approval-question [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan]`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -450,6 +450,16 @@ export default async function planCommand({ args, shared, io }) {
       return 0;
     } catch (e) {
       console.error(`plan draft: ${e.message.split('\n')[0]}`);
+      return 1;
+    }
+  }
+  if (sub === 'approval-question') {
+    try {
+      const { approvalQuestion } = await import('../plan-question.mjs');
+      console.log(JSON.stringify(approvalQuestion(resolvePlan(process.cwd(), rest[0])), null, 2));
+      return 0;
+    } catch (e) {
+      console.error(`plan approval-question: ${e.message.split('\n')[0]}`);
       return 1;
     }
   }

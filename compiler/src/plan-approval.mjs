@@ -137,10 +137,10 @@ export function approvalRefusal(file, env = process.env) {
   const name = path.basename(file);
   const s = approvalStatus(file, env);
   if (s.state === 'approved') return null;
-  if (s.state === 'stale' && s.unreadable) return `the approval record of this plan cannot be read; a person runs: ! go-getter plan approve ${name}`;
+  if (s.state === 'stale' && s.unreadable) return `the approval record of this plan cannot be read; ask them (go-getter plan approval-question ${name}), or a person runs: ! go-getter plan approve ${name}`;
   if (s.state === 'stale') {
     const parts = [s.changed.length ? `step ${s.changed.join(', ')} changed` : '', s.removed.length ? `step ${s.removed.join(', ')} removed` : ''].filter(Boolean).join(' and ');
-    return `approval out of date: ${parts} since the plan was approved on ${s.entry.approvedAt ?? 'an unknown date'}; a person runs: ! go-getter plan approve ${name}`;
+    return `approval out of date: ${parts} since the plan was approved on ${s.entry.approvedAt ?? 'an unknown date'}; ask them (go-getter plan approval-question ${name}), or a person runs: ! go-getter plan approve ${name}`;
   }
-  return `the plan has no approval recorded by a person (an Approval line in the file is only a note, and a plan approved only that way, such as an old draft, needs approving again); a person runs: ! go-getter plan approve ${name}`;
+  return `the plan has no approval recorded by a person (an Approval line in the file is only a note, and a plan approved only that way, such as an old draft, needs approving again); ask them (go-getter plan approval-question ${name}), or a person runs: ! go-getter plan approve ${name}`;
 }
