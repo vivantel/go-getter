@@ -317,11 +317,14 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     };
     // Keep the shared layer warm while a long wave runs: a later wave, or a second worker, reads it for a tenth of what writing it costs.
     const pingRole = workers[0]?.executor ?? 'implementer';
-    const ping = warm ? setInterval(() => { session({ role: pingRole, shared, quiet: true, label: 'keep the shared layer warm', prompt: 'Reply with the single word ok and do nothing else.' }); }, PING_MS) : null;
+    const pings = [];
+    const ping = warm ? setInterval(() => { pings.push(session({ role: pingRole, shared, quiet: true, label: 'keep the shared layer warm', prompt: 'Reply with the single word ok and do nothing else.' })); }, PING_MS) : null;
     try {
       await Promise.all(Array.from({ length: Math.max(1, Math.min(maxConcurrent, order.length)) }, one));
     } finally {
       if (ping) clearInterval(ping);
+      // A ping still in flight is a paid session: it is in the report, so the drive waits for it.
+      await Promise.all(pings);
     }
   }
 

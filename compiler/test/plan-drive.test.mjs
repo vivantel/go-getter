@@ -26,6 +26,7 @@ fs.appendFileSync(path.join(__dirname, 'calls.log'), (reviewer ? 'reviewer' : 'w
 log({ event: 'start', reviewer, short: process.env.FORCE_PROMPT_CACHING_5M === '1', ping: /single word ok/.test(prompt), own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
 console.log(JSON.stringify({ type: 'assistant', message: { usage: { cache_read_input_tokens: 123 } } }));
 log({ event: 'first' });
+if (process.env.FAKE_PING_SLOW && /single word ok/.test(prompt)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_PING_SLOW));
 if (process.env.FAKE_SLOW) { const until = Date.now() + Number(process.env.FAKE_SLOW); while (Date.now() < until); }
 let result;
 const blockedPath = process.env.FAKE_BLOCK && prompt.includes('Own: ' + process.env.FAKE_BLOCK);
@@ -176,6 +177,19 @@ test('workers get the shared files in the system prompt and their own in the pro
     assert.ok(wave1.slice(1).every((e) => e.at >= firstReply), 'the siblings start at the first worker\'s first reply, not before');
     assert.match(r.stdout, /first request read 123 tokens from cache after [\d.]+ s/);
     assert.match(r.stdout, /^meter: interruptions 0, items 0, steps done 6, steps waiting 0$/m);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a keep-warm session still in flight when its wave ends is waited for and counted', () => {
+  const s = setup({ FAKE_SLOW: '400', FAKE_PING_SLOW: '1500', GO_GETTER_DRIVE_PING_MS: '150' }, { plan: HITL.replace('Owner: human', 'Owner: agent'), files: { 'docs/spec-a.md': `${'the spec. '.repeat(900)}\n` } });
+  try {
+    const r = s.drive('--max-concurrent', '4');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const started = s.events().filter((e) => e.event === 'start' && e.ping).length;
+    assert.ok(started >= 1);
+    assert.equal(Number(/^keep-warm pings: (\d+), /m.exec(r.stdout)?.[1]), started, 'every ping that was started is in the report');
   } finally {
     s.cleanup();
   }
