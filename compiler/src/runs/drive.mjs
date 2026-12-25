@@ -19,6 +19,8 @@ import { hostOp, headlessHosts } from '../hosts/registry.mjs';
 
 const REVIEW_ASK = 'Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed.';
 const NO_COMMIT = 'Do not commit and do not mark the step: the driver of this run commits your files and runs the Check. Other workers write other paths of this checkout at the same time; leave their files alone.';
+// A worker's brief stops at a decision only the owner can take. One that can be undone is no such stop here: the worker says what it took.
+const CHOICE_ASK = 'A choice that can be undone later by changing files is no reason to stop: take the option you recommend, go on, and add one line per such choice to your reply: `choice: <the question> | recommended: <the option you took>`. An irreversible or outward action is still a stop.';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
@@ -111,6 +113,7 @@ export function verdictFirst(text) {
   const at = lines.findIndex((l) => /^\W*(PASS|NOTES|BLOCK)\b/.test(l));
   return at < 0 ? `NOTES\n${lines.join('\n')}` : [lines[at].replace(/^\W+/, '').replace(/^(PASS|NOTES|BLOCK)[*_`]+/, '$1'), ...lines.slice(at + 1)].join('\n');
 }
+export const choicesOf = (text) => [...String(text ?? '').matchAll(/^\s*(?:[-*]\s+)?choice:\s*([^|\n]+?)\s*\|\s*recommended:\s*(.+?)\s*$/gim)].map(([, question, recommendation]) => ({ question, recommendation }));
 export const importantFindings = (text) => String(text ?? '').split('\n').filter((l) => /,\s*important\s*,/i.test(l));
 
 // The review packet as text, so that the reviewer starts with it and makes no call to fetch it; a file too large to hand over is named.
@@ -211,11 +214,13 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     if (gate) await gate;
     const role = group.executor ?? 'implementer';
     const hasRole = roleDefined(role);
-    const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}`;
+    const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}\n${CHOICE_ASK}`;
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const reply = await session({ role, shared, onFirst, expectHit: expectHit || attempt > 0, longLived: briefs.some((b) => isHeavy(b.tail)), label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
       if (reply === null) { trouble = `the worker session did not finish${whyNot()}`; continue; }
+      // Kept in the owner queue as a `default` item: the run goes on, and the person can reverse it afterwards.
+      for (const c of choicesOf(reply)) await cli('plan', 'queue', 'add', '--class', 'default', '--step', briefs[0].id, '--question', c.question, '--recommend', c.recommendation, '--proceeds', 'done as recommended');
       if (handoffResult(reply) === 'BLOCKED') { trouble = reply; continue; }
       trouble = null;
       for (const b of briefs) {
@@ -350,26 +355,29 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     ...[...parked].map(([step, reason]) => ({ step, kind: 'parked by the drive', reason, blocks: behind(step) })),
   ];
   const waiting = new Set(items.flatMap((x) => [x.step, ...x.blocks]));
+  // Read before the run is ended: what was decided on a recommendation, by a worker or by the preflight, and is still unanswered.
+  const choices = (parse((await cli('plan', 'queue', 'list', '--json')).stdout) ?? []).filter((i) => i.class === 'default' && !i.answer);
   const meter = { interruptions: items.length ? 1 : 0, items: items.length, done: done.length, waiting: waiting.size };
   if (!items.length) {
     await cli('plan', 'stop', rel);
-    return { ok: true, done, sessions, items, meter };
+    return { ok: true, done, sessions, items, meter, choices };
   }
   for (const x of items.filter((y) => y.kind === 'parked by the drive')) {
     await cli('plan', 'queue', 'add', '--class', 'blocking', '--step', x.step, '--question', `step ${x.step} did not finish: ${firstLine(x.reason)}`, '--proceeds', 'every step that does not need it was run');
   }
   await cli('plan', 'state', rel);
   log(`drive: stopped once, for ${items.length} item${items.length > 1 ? 's' : ''}`);
-  return { ok: false, reason: `${items.length} item${items.length > 1 ? 's' : ''} need${items.length > 1 ? '' : 's'} a person`, done, sessions, items, meter, plan: rel };
+  return { ok: false, reason: `${items.length} item${items.length > 1 ? 's' : ''} need${items.length > 1 ? '' : 's'} a person`, done, sessions, items, meter, choices, plan: rel };
 }
 
-export function driveReport({ ok, reason, done, sessions, items = [], meter = null, plan = '' }) {
+export function driveReport({ ok, reason, done, sessions, items = [], meter = null, plan = '', choices = [] }) {
   const tokens = sessions.reduce((n, s) => n + s.tokens, 0);
   const usd = sessions.reduce((n, s) => n + s.usd, 0);
   return [
     ...sessions.filter((s) => !s.ping).map((s) => `${s.role} ${s.label}: ${s.seconds} s, ${s.tokens} tokens, $${s.usd.toFixed(2)}${s.firstRead === null || s.firstRead === undefined ? '' : `, first request read ${s.firstRead} tokens from cache after ${s.firstAfter} s`}${s.missed ? ', MISSED the shared layer' : ''}${s.exit ? `, exit ${s.exit}` : ''}`),
     ...(sessions.some((s) => s.ping) ? [`keep-warm pings: ${sessions.filter((s) => s.ping).length}, ${sessions.filter((s) => s.ping).reduce((n, s) => n + s.tokens, 0)} tokens, $${sessions.filter((s) => s.ping).reduce((n, s) => n + s.usd, 0).toFixed(2)}`] : []),
     ...(items.length ? [`needs you: ${items.length} item${items.length > 1 ? 's' : ''}, in one stop`, ...items.map((x) => `- step ${x.step} (${x.kind}): ${String(x.reason).trim().split('\n')[0]}${x.blocks.length ? `; keeps step${x.blocks.length > 1 ? 's' : ''} ${x.blocks.join(', ')} from running` : ''}`), `continue with: go-getter plan drive ${plan}`] : []),
+    ...(choices.length ? [`decided on a recommendation, reverse any you disagree with:`, ...choices.map((c) => `- ${c.step ? `step ${c.step}: ` : ''}${c.question} -> ${c.recommendation}`)] : []),
     `drive: ${ok ? 'finished' : `stopped (${reason})`}; steps done: ${done.length ? done.join(', ') : 'none'}; ${sessions.filter((s) => !s.ping).length} model sessions, ${tokens} tokens, $${usd.toFixed(2)}`,
     ...(meter ? [`meter: interruptions ${meter.interruptions}, items ${meter.items}, steps done ${meter.done}, steps waiting ${meter.waiting}`] : []),
   ].join('\n');

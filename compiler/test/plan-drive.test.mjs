@@ -36,6 +36,7 @@ else if (/single word ok/.test(prompt)) result = 'ok';
 else {
   for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
   result = 'result: DONE\\nproven: true=0\\nnext: none';
+  if (process.env.FAKE_CHOICE && prompt.includes('a choice that can be undone'.slice(2))) result += '\\nchoice: which name for the file? | recommended: made.txt';
 }
 console.log(JSON.stringify({ type: 'result', result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
 `;
@@ -201,6 +202,19 @@ test('a step likely to raise a question is run before the others of its wave', (
     const r = s.drive('--max-concurrent', '1');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.deepEqual(s.events().filter((e) => e.event === 'start' && !e.reviewer).map((e) => e.own), ['src/b/', 'src/a/'], 'step 2 has no Done-when, so it goes first');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a reversible choice proceeds on its recommendation and is listed afterwards', () => {
+  const s = setup({ FAKE_CHOICE: '1' });
+  try {
+    const r = s.drive();
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /drive: finished; steps done: [123, ]+;/, 'nothing waits for the choice');
+    assert.match(r.stdout, /^decided on a recommendation, reverse any you disagree with:$/m);
+    assert.match(r.stdout, /^- step [12]: which name for the file\? -> made\.txt$/m);
   } finally {
     s.cleanup();
   }
