@@ -252,6 +252,7 @@ test('long adversarial commands are judged quickly', () => {
       `| env ${'-/env '.repeat(28)}x`,
       `| env ${'A=/env '.repeat(28)}x`,
       `| env ${' '.repeat(20000)}x`,
+      '|'.repeat(40000),
     ]) {
       const start = Date.now();
       ask(`echo $(x) ${tail}`);
