@@ -237,7 +237,7 @@ const SUBSTITUTION = /\$\(|`|[<>]\(/;
 const SHELL_NAME = /(?<![\w.-])(?:(?:ba|da|z|k|a|mk|rba|fi|c|tc)?sh|su|flock|script|busybox|python[23]?|node|perl|ruby|SHELL\}?)(?![\w.-])/;
 const C_FLAG = /(?<!\S)-(?=[A-Za-z]*[ce])[A-Za-z]+(?!\S)/; // -c, and the -e of an interpreter
 // Text fed to a shell through a pipe (also behind `env` and the like), from /dev/stdin, or split by `env -S`.
-const FED_SHELL = /\|&?\s*(?:(?:\S*\/)?(?:env|sudo|command|exec|nohup)\s+(?:(?:-\S+|\w+=\S*)\s+)*)*(?:\S*\/)?(?:ba|da|z|k)?sh(?![\w.-])|(?<![\w./-])(?:source|\.)\s+\/(?:dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)|(?<![\w.-])env\s+(?:-\S+\s+)*(?:-[A-Za-z]*S|--split-string)/;
+const FED_SHELL = /\|&?\s*(?:(?:\S*\/)?(?:env|sudo|command|exec|nohup)\s(?:[^|;&\n]*\s)?)?(?:\S*\/)?(?:ba|da|z|k)?sh(?![\w.-])|(?<![\w./-])(?:source|\.)\s+\/(?:dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)|(?<![\w.-])env\s+(?:-\S+\s+)*(?:-[A-Za-z]*S|--split-string)/;
 // `then` anywhere after the first `first` of the same simple command. Linear, unlike one pattern with a gap between the two.
 const follows = (text, first, then) => {
   for (const part of text.split(/[\n;|&]/)) {
