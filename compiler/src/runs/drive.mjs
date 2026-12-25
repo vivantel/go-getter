@@ -101,7 +101,8 @@ const GIVEN = 'The driver of this run read these files for you just now. They ar
 export const fileBlock = (project, files) => (files.length ? `${GIVEN}\n\n${files.map((f) => `===== ${f} =====\n${readFileSync(path.join(project, f), 'utf8').trimEnd()}`).join('\n\n')}` : '');
 // Where a host has a short and a long prompt-cache lifetime, the long one costs more to write. A worker that makes a request every
 // few seconds for a minute never reads anything older than that, so it asks for the short one; a step the plan marks as heavy (a
-// `Limits:` that is not `none`) may sit in one command for longer, and keeps the host's default.
+// `Limits:` that is not `none`) may sit in one command for longer, and keeps the host's default (on some accounts also the short one:
+// see the host adapter).
 export const isHeavy = (tail) => { const limits = /^Limits:\s*(.+)$/m.exec(String(tail ?? ''))?.[1]?.trim(); return Boolean(limits) && !/^none\b/i.test(limits); };
 // While a wave with a shared layer runs, a session that only reads that layer is sent this often, so that the next wave still finds it.
 const PING_MS = Number(process.env.GO_GETTER_DRIVE_PING_MS) || 4 * 60 * 1000;

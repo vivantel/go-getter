@@ -10,6 +10,9 @@ const READ_ONLY_TOOLS = 'Read, Grep, Glob';
 const HEADLESS_READ_TOOLS = 'Read,Glob,Grep';
 const HEADLESS_WORK_TOOLS = 'Read,Write,Edit,Glob,Grep,Bash';
 // What a session writes to the prompt cache lives 5 minutes or an hour here, and the hour costs 60% more to write.
+// https://code.claude.com/docs/en/prompt-caching ("Cache lifetime"): FORCE_PROMPT_CACHING_5M=1 forces five minutes for the main
+// conversation and for everything else, over any other control. Without it a `-p` run counts as a main conversation: one hour on a
+// subscription within its included usage, five minutes with an API key, a cloud provider or usage credits.
 const SHORT_CACHE_ENV = { FORCE_PROMPT_CACHING_5M: '1' };
 // The system prompt names the working directory and the memory paths, so sessions in different worktrees share no cached prefix unless
 // those sections are moved out of it (https://code.claude.com/docs/en/prompt-caching, "Cache scope").
