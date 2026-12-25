@@ -18,7 +18,7 @@ import { settlePending, addPendingApproval, approvePending } from './telemetry/a
 import { recordApproval } from './telemetry/record.mjs';
 import { namedFix, addPendingBlock, settleBlocks } from './telemetry/block-outcome.mjs';
 import { cleanGitEnv, defaultBranch } from './git-env.mjs';
-import { goGetterCommand, goGetterCall } from './invocation.mjs';
+import { goGetterCommand, goGetterCall, parseSimpleCommand } from './invocation.mjs';
 import { shellOperands, commandWords, unwrapWords } from './shell.mjs';
 import { parseRunArgs, sharedApproved } from './secrets/use.mjs';
 import { approved as personallyApproved, addPending, storeDir, relativeSecretPath, addPendingShape, takePendingShape, addShape, shapeApproved, addSessionGrant, revokeSessionGrant } from './secrets/approvals.mjs';
@@ -229,6 +229,75 @@ function shellText(payload) {
   if (!Array.isArray(command)) return typeof command === 'string' ? command : undefined;
   if (/^-\w*c$/.test(command[1] ?? '')) return String(command.at(-1));
   return command.map((w) => `'${String(w).replace(/'/g, `'\\''`)}'`).join(' ');
+}
+
+// A guarded thing named inside a substitution or wrapper is refused, not read (there is deliberately no shell grammar here: every
+// attempt to model one let through something). The rule only adds refusals to what the checks above and below decide.
+const SUBSTITUTION = /\$\(|`|[<>]\(/;
+const SHELL_NAME = /(?<![\w.-])(?:(?:ba|da|z|k|a|mk|rba|fi|c|tc)?sh|su|flock|script|busybox|python[23]?|node|perl|ruby|SHELL\}?)(?![\w.-])/;
+const C_FLAG = /(?<!\S)-[A-Za-z]*[ce][A-Za-z]*(?!\S)/; // -c, and the -e of an interpreter
+// Text fed to a shell through a pipe, a here-string or a heredoc.
+const FED_SHELL = /\|\s*(?:(?:\/usr)?\/bin\/)?(?:ba|da|z|k)?sh(?![\w.-])|(?<![\w.-])(?:ba|da|z|k)?sh(?![\w.-])[^\n;|&]*<</;
+// Matched on the text with quotes and backslashes removed, so a split spelling (`go'-getter'`) is still a name.
+const GUARDED = [
+  /go-getter(?:\.mjs)?(?:[@#]\S*)?(?:\s+(?:-\S+|\d*>&?\S+))*\s+(?:hook|approvals\s+(?:add|allow|revoke)|plan\s+(?:approve|queue\s+answer|run|next|start)|run\s+start)(?![\w-])/,
+  /(?<![\w.-])claude\s(?:[^\n;|&]*\s)?(?:-c|-r|--continue|--resume|--session-id|--fork-session)(?![\w-])/,
+  /(?:(?<![\w-])(?:rm|mv|cp|tee|truncate|dd|ln|touch|chmod|chown|patch|rsync|unlink|shred|install|sed\s+-i|perl\s+-\w*i)\s[^\n;|&]*|>\s*\S*)docs\/(?:guardrails|decisions)(?![\w-])/,
+];
+const guardedName = (text) => {
+  const bare = text.replace(/\\\n/g, '').replace(/\$(?=['"])/g, '').replace(/['"\\]/g, '');
+  return GUARDED.map((re) => re.exec(bare)?.[0]).find(Boolean);
+};
+const isWrapped = (text) => {
+  const bare = text.replace(/['"\\]/g, '');
+  return SUBSTITUTION.test(text) || FED_SHELL.test(bare) || /(?<![\w.-])eval\s/.test(bare) || (C_FLAG.test(bare) && SHELL_NAME.test(bare));
+};
+// Programs that only print or record their arguments.
+const inertWords = ([program, sub]) => ['echo', 'grep', 'rg'].includes(program) || (program === 'git' && ['commit', 'log', 'grep', 'show', 'diff'].includes(sub));
+// Two exact heredoc shapes whose quoted-delimiter body is only text: a commit message, and a file written by `cat`.
+const HEREDOC = /^\s*(?:(?:git add [\w./ -]+&& )?git commit(?: (?:-a|-s|--amend|--no-verify))* -a?m "\$\((cat )|cat >>? ?[\w./~-]+ )<<'(\w+)'$/;
+function inertText(command) {
+  const [first, ...lines] = command.trim().split('\n');
+  const head = HEREDOC.exec(first);
+  if (head) {
+    const end = lines.indexOf(head[2]);
+    return end >= 0 && lines.slice(end + 1).join('\n').trim() === (head[1] ? ')"' : '');
+  }
+  const parsed = parseSimpleCommand(command);
+  return parsed.simple && inertWords(parsed.words);
+}
+
+const PLAIN_WORD = /^[\w@%+=:,./~#-]+$/;
+function wrappedRefusal(payload) {
+  if (TOOLS[toolName(payload)?.toLowerCase()] !== 'shell') return null;
+  const input = toolInput(payload);
+  let command = typeof input === 'string' ? input : input?.command ?? input?.cmd;
+  let argv = false;
+  if (Array.isArray(command)) {
+    const words = command.map(String);
+    // plain words mean the same as a command line; `[shell, -c, script]` is how a host sends a command line
+    if (words.every((w) => PLAIN_WORD.test(w))) command = words.join(' ');
+    else if (words.length === 3 && /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/.test(words[0]) && /^-l?c$/.test(words[1])) command = words[2];
+    else if (inertWords(words)) return null;
+    else {
+      command = words.join(' ');
+      argv = true;
+    }
+  }
+  if (typeof command !== 'string' || !(argv || (isWrapped(command) && !inertText(command)))) return null;
+  const name = guardedName(command);
+  return name ? `blocked: "${name.slice(0, 80)}" is named inside a substitution, a -c or eval string, or an argument array, which the guard does not read; run it directly as a command of its own (no $(...), backticks, sh -c or wrapper), where it is judged as usual. If it is only text (a message, a search), put it in a file (git commit -F <file>) or use the file read or search tool.` : null;
+}
+
+// The scripts an argv call may hand to a shell: each is judged as a command too, not only the last element.
+function argvScripts(payload) {
+  const input = toolInput(payload);
+  const command = input?.command ?? input?.cmd;
+  if (TOOLS[toolName(payload)?.toLowerCase()] !== 'shell' || !Array.isArray(command)) return [];
+  const words = command.map(String);
+  if (!words.some((w) => C_FLAG.test(w)) || !words.some((w) => SHELL_NAME.test(path.basename(w)))) return [];
+  const judged = shellCommand(payload);
+  return words.slice(1).filter((w) => !w.startsWith('-') && w !== judged);
 }
 
 // The worktree a command moves into first (`cd <dir> && ...`) when it is a worktree of this repository and the command
@@ -644,7 +713,12 @@ export function evaluatePreTool(project, payload, host) {
   } catch {
     // ignore
   }
-  const result = decidePreTool(project, payload, host);
+  let result = decidePreTool(project, payload, host);
+  for (const script of argvScripts(payload)) {
+    if (result.deny) break;
+    const inner = decidePreTool(project, { ...payload, tool_input: { command: script } }, host);
+    if (inner.deny || (inner.ask && !result.ask)) result = inner;
+  }
   settleBlocks(project, { session, command, allowed: !result.deny, host }); // what an earlier denial led to
   if (result.deny) recordDenial(project, result);
   if (result.deny || result.ask) {
@@ -788,6 +862,8 @@ function decidePreTool(project, payload, host) {
   let exempt;
   const forged = approvalsStoreRefusal(project, payload);
   if (forged) return { deny: true, reason: forged };
+  const hidden = wrappedRefusal(payload);
+  if (hidden) return { deny: true, reason: hidden };
   const policy = policyWriteRefusal(project, payload, host);
   if (policy) return policy;
   const enforcement = collectEnforcement(project);
