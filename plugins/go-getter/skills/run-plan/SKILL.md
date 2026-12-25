@@ -5,13 +5,13 @@ description: Runs an approved plan from its State section to the next stop with 
 
 Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `../../shared/delegation.md` first; its rules bind your own inline work too.
 
-A run has one entry point, `go-getter plan run [plan]`, and one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: allowed command shapes, long-lead owner actions, defaults, caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), Any actor may end a run with `go-getter plan stop [plan]`.
+A run has one entry point, `go-getter plan run [plan]`, and one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: allowed command shapes, long-lead owner actions, defaults, caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), and never ask for a mode. Any actor may end a run with `go-getter plan stop [plan]`; it refuses a plan that is not the active run's.
 
 Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter plan wave` groups them; below that agent only read-only explorers. An agent never spawns a writing agent.
 
 ## Setup
 
-1. `git fetch origin`. Pick the branch, first match: the argument; the `branch:` header line of the plan on the one non-default `origin/*` branch that holds the plan; the header on the default branch; else a new branch `<type>/<slug>` of the project's pattern, only if no commit touches the plan's State. Two or more candidates, or State commits and no branch: queue a `blocking` item listing them (`go-getter plan queue add --class blocking ...`) and stop as `owner`. Name the branch.
+1. `git fetch origin`. Pick the branch, first match: the argument; the `branch:` header line of the plan on the one non-default `origin/*` branch that holds the plan; the header on the default branch; else a new branch `<type>/<slug>` of the project's pattern, only if no commit touches the plan's State. Two or more candidates, or State commits and no branch: queue a `blocking` item listing them (`go-getter plan queue add --class blocking ...`) and stop as `owner`. Say which branch you chose.
 2. Take a working directory with the project's `slot-tool` answer (`pool`: reuse the branch's slot, else acquire one; `worktree`: `go-getter worktree new`; `none`: the current checkout). A slot that is claimed is never taken. Merge `origin/<branch>` if it exists, else cut from the default branch; then merge the default branch. Only the branch's copy of the plan is state.
 3. In the directory read the project instructions, the plan and its State section, the only resume point. If State is absent, `go-getter plan state` writes it. A plan with no `branch:` header gets one in the first commit.
 4. Check free disk against `disk-floor-mb` before a build; below it, queue a `blocking` item and stop that work.
@@ -41,7 +41,7 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 
 Every stop has a class, named by what unblocks it, and a verdict:
 
-- `owner` (WAITING-OWNER): a person's decision or action: `human-needed`, `plan-unapproved`, `spend-cap`, a blocking queue item, an unsafe branch. Unapproved: put the output of `go-getter plan approval-question <plan>`, unchanged, to the question tool, then `plan run` again. Else `! go-getter plan approve`.
+- `owner` (WAITING-OWNER): a person's decision or action: `human-needed`, `plan-unapproved`, `spend-cap`, a blocking queue item, an unsafe branch. Unapproved: ask what `plan approval-question <plan>` prints, as is.
 - `time` (WAITING-TIME): a step's `Window:` date or the run's timeout.
 - `blocked` (BLOCKED): more agent work first: `needs-open`, `red-attempts`.
 - `external` (WAITING-EXTERNAL): a party outside the diff: `external-red`.
