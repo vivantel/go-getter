@@ -57,23 +57,8 @@ Never ask a question in the middle of a run and never end a progress message wit
 
 The queue (`go-getter plan queue list`) is asked once at a stop, each item as text first (question, recommendation, options, effect, what proceeds meanwhile) and then with the host's question tool, shaped as `../../shared/ask-protocol.md` says: blocking items first, each with its recommendation first and the effect of each option, at most four per call, looped until the queue is empty; `default` items last in one round with a keep-all-defaults option. An answer the person gives at the question tool you record yourself with `go-getter plan queue answer <id> <choice>`; never hand the person that command for an answer they already gave. Answered, continue the loop if it unblocks a step. No owner present: leave the queue in State and name it in the report. Hand over only gated actions, as approval requests, never a to-do list.
 
-## Finish
+## Finish and report
 
-1. Run the project's `finish-checks` (`step-check`: the changed steps' Checks; `step-and-suite`: also the full test command), then the docs and plan checks the project names.
-2. Merge the default branch, push, open or update the one pull request, then `go-getter plan state` with: done, proven, open, owner, and the exact first step of the next session; commit and push.
-3. Watch CI as in the Loop; fix. Land only a green pull request, per `landing`.
-4. Clean up what the run created (see `../../shared/delegation.md`). Read `go-getter pool status --mine` and release each listed slot under its lease name (`go-getter pool release <slot> --expect <branch>`) once its work is pushed; a slot with unsaved or unpushed work stays and is named in the report. A slot taken after the report belongs to the session: close it with the same check before the session answers "done". Then `go-getter plan stop` if the range is finished. No process or open port of the run remains.
-
-## Report (at most 20 lines)
-
-- `verdict:` DONE (every step done), CONTINUE (`phase` or `context`), WAITING-TIME <date>, WAITING-OWNER <actions>, WAITING-EXTERNAL <cause>, BLOCKED <cause>; join two that hold with `+`.
-- `stopped by:` the class and first cause.
-- `deviations:` each "wanted X, got Y, because Z", else `none`.
-- `next:` agent-ready steps; owner actions (where, lead time); time-gated (date); blocked (on what); then the command to continue: `go-getter plan run <plan>`.
-- `evidence:` pull request link and CI state; each claim `verified at <sha> by <command>` or `not re-run since <sha>`; each failure new or pre-existing, with proof.
-- `agents:` which spawns were warmers and which siblings, cache tokens read against written (or `not visible`), review verdicts and what was done about each.
-- `slots:` each slot of `pool status --mine` released, or kept with the reason.
-- `owner:` the queue's section, removed items, free disk.
-- Meter: `asks: <n> (<avoidable>/<necessary>), interruptions: <n>, queued: <n>, steps: <n>, proven: <n named scenarios>`. After it, the project's ledger line, if the project defines one.
+When the range is done, and at every stop before you answer, read `finish.md`, beside this file, and follow it: the checks and the pull request, the cleanup and slot release, and the report's fields.
 
 Parameters the project answers rather than you: `slot-tool`, `landing`, `ci-log`, `finish-checks`, `commit-subject`, `attribution`, `ci-repo-ask`, `disk-floor-mb`, `context-calls`, `context-tokens`, `delivery`, `empty-run`.

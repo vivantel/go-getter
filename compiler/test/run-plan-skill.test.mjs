@@ -13,7 +13,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const dir = path.join(root, 'src/skills/run-plan');
 // The delegation rules are shared by `run-plan` and `roadmap`, so they live with the other shared files.
 const shared = path.join(root, 'src/shared');
-const read = (f) => readFileSync(path.join(f === 'delegation.md' ? shared : dir, f), 'utf8');
+const file = (f) => readFileSync(path.join(f === 'delegation.md' ? shared : dir, f), 'utf8');
+// The skill is SKILL.md and the part it reads at the end of a run, `finish.md`: a rule holds in either.
+const read = (f) => (f === 'SKILL.md' ? `${file(f)}\n${file('finish.md')}` : file(f));
 const HOST_TOOLS = /\b(AskUserQuestion|ask_user|request_user_input|TodoWrite|TaskStop|Agent tool|subagent_type)\b/;
 
 test('run-plan and delegation.md exist, with the skill front matter', () => {
@@ -133,6 +135,11 @@ test('delegation.md names `plan brief` and gives the tail as a fill-in template'
 });
 
 // Step 9 of docs/plans/run-plan-efficiency.md (akasha): the skill uses the commands instead of prose procedures, and gets shorter.
+test('the end of a run is in finish.md, and SKILL.md says when to read it', () => {
+  assert.match(file('SKILL.md'), /at every stop before you answer, read `finish\.md`/);
+  for (const heading of ['## Finish', '## Report']) assert.match(file('finish.md'), new RegExp(`^${heading}`, 'm'));
+});
+
 test('the skill names each command that replaced a prose procedure', () => {
   const skill = read('SKILL.md');
   for (const name of ['plan finish-step', 'plan brief', 'plan wave', 'plan review-packet', 'handoff-check', 'context-tokens']) {
