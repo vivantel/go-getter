@@ -40,7 +40,7 @@ const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]oo
 
 // One headless session, read as it streams: `onFirst(usage)` fires at its first reply (the moment its prompt prefix is in the cache,
 // so siblings that share the prefix may start), and the session's result object is the last line that holds one.
-function streamSession(cmd, args, { cwd, onFirst }) {
+function streamSession(cmd, args, { cwd, onFirst, env = process.env }) {
   return new Promise((resolve) => {
     let buffer = '';
     let stderr = '';
@@ -53,7 +53,7 @@ function streamSession(cmd, args, { cwd, onFirst }) {
       if (o.type === 'assistant') fire(o.message?.usage);
       if (typeof o.result === 'string') result = o;
     };
-    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => {
       buffer += d;
       const lines = buffer.split('\n');
@@ -82,6 +82,14 @@ export function namedFiles(project, tail, { own = [], skip = [] } = {}) {
 }
 const GIVEN = 'The driver of this run read these files for you just now. They are current: do not read them again.';
 export const fileBlock = (project, files) => (files.length ? `${GIVEN}\n\n${files.map((f) => `===== ${f} =====\n${readFileSync(path.join(project, f), 'utf8').trimEnd()}`).join('\n\n')}` : '');
+// What a session writes to the prompt cache lives 5 minutes or an hour, and the hour costs 60% more to write. A worker that makes a
+// request every few seconds for a minute never reads anything older than that, so it takes the short one; a step the plan marks as
+// heavy (a `Limits:` that is not `none`) may sit in one command for longer than 5 minutes, and keeps the host's default.
+const SHORT_CACHE = { FORCE_PROMPT_CACHING_5M: '1' };
+export const isHeavy = (tail) => { const limits = /^Limits:\s*(.+)$/m.exec(String(tail ?? ''))?.[1]?.trim(); return Boolean(limits) && !/^none\b/i.test(limits); };
+// While a wave with a shared layer runs, a session that only reads that layer is sent this often, so that the next wave still finds it.
+const PING_MS = Number(process.env.GO_GETTER_DRIVE_PING_MS) || 4 * 60 * 1000;
+
 // Below this size a shared layer is not worth a sibling's wait for the first worker's reply.
 const WARM_MIN_CHARS = 8000;
 
@@ -146,7 +154,7 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
   if (opened.code !== 0 && !first) return stop(firstLine(opened.stderr) || `plan run exited ${opened.code}`);
 
   // One headless session; its text reply, or null when it did not run to an end.
-  const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst }) => {
+  const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst, longLived = false, expectHit = false, quiet = false }) => {
     const hasRole = existsSync(path.join(project, '.claude', 'agents', `${role}.md`));
     // A worker session gets only the tools of its work: a top-level session otherwise carries every tool and skill of the host in each
     // request, which made a driven worker cost more than the same worker as a subagent.
@@ -157,10 +165,12 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
     const started = Date.now();
     let firstRead = null;
     let firstAfter = null;
-    const r = await streamSession(claude, args, { cwd: project, onFirst: (u) => { firstRead = u?.cache_read_input_tokens ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
+    const r = await streamSession(claude, args, { cwd: project, env: longLived ? process.env : { ...process.env, ...SHORT_CACHE }, onFirst: (u) => { firstRead = u?.cache_read_input_tokens ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
     const usage = sessionUsage(r.result);
-    sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, firstRead, firstAfter, ...usage });
-    log(`drive: ${role} ${label}: exit ${r.code}, ${usage.tokens} tokens, $${usage.usd.toFixed(2)}`);
+    // A worker that started after a sibling's first reply and read nothing from the cache lost the shared layer: said, never assumed.
+    const missed = expectHit && firstRead === 0;
+    sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, firstRead, firstAfter, missed, ping: quiet, ...usage });
+    if (!quiet) log(`drive: ${role} ${label}: exit ${r.code}, ${usage.tokens} tokens, $${usage.usd.toFixed(2)}${missed ? '; it MISSED the shared layer in the cache' : ''}`);
     return r.code === 0 && r.result ? r.result.result : null;
   };
 
@@ -190,7 +200,7 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
   };
 
   // A group of work steps: one worker for the group; one more, with what went wrong, when it is BLOCKED or its Check is red.
-  const work = async (group, { shared = '', sharedFiles = [], gate = null, onFirst } = {}) => {
+  const work = async (group, { shared = '', sharedFiles = [], gate = null, onFirst, expectHit = false } = {}) => {
     const briefs = group.briefs;
     if (briefs.some((b) => !b.tail)) return `no brief for step ${group.steps.join(', ')}`;
     const own = briefs.flatMap((b) => ownOf(b.tail));
@@ -201,7 +211,7 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
     const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}`;
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const reply = await session({ role, shared, onFirst, label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
+      const reply = await session({ role, shared, onFirst, expectHit: expectHit || attempt > 0, longLived: briefs.some((b) => isHeavy(b.tail)), label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
       if (reply === null) { trouble = 'the worker session did not finish'; continue; }
       if (handoffResult(reply) === 'BLOCKED') { trouble = reply; continue; }
       trouble = null;
@@ -297,11 +307,18 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
         const g = order[index];
         if (!g) return;
         const trouble = isReview(g) ? await review(g)
-          : await work(g, { shared, sharedFiles, gate: warm && index > 0 ? warmed : null, onFirst: index === 0 ? release : undefined }).finally(index === 0 ? release : () => {});
+          : await work(g, { shared, sharedFiles, gate: warm && index > 0 ? warmed : null, onFirst: index === 0 ? release : undefined, expectHit: warm && index > 0 }).finally(index === 0 ? release : () => {});
         if (trouble) for (const id of g.steps) parked.set(id, trouble);
       }
     };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(maxConcurrent, order.length)) }, one));
+    // Keep the shared layer warm while a long wave runs: a later wave, or a second worker, reads it for a tenth of what writing it costs.
+    const pingRole = workers[0]?.executor ?? 'implementer';
+    const ping = warm ? setInterval(() => { session({ role: pingRole, shared, quiet: true, label: 'keep the shared layer warm', prompt: 'Reply with the single word ok and do nothing else.' }); }, PING_MS) : null;
+    try {
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(maxConcurrent, order.length)) }, one));
+    } finally {
+      if (ping) clearInterval(ping);
+    }
   }
 
   // What waits for a person: the steps the plan holds for one, and the steps parked on the way. Each with what it keeps from running.
@@ -338,9 +355,10 @@ export function driveReport({ ok, reason, done, sessions, items = [], meter = nu
   const tokens = sessions.reduce((n, s) => n + s.tokens, 0);
   const usd = sessions.reduce((n, s) => n + s.usd, 0);
   return [
-    ...sessions.map((s) => `${s.role} ${s.label}: ${s.seconds} s, ${s.tokens} tokens, $${s.usd.toFixed(2)}${s.firstRead === null || s.firstRead === undefined ? '' : `, first request read ${s.firstRead} tokens from cache after ${s.firstAfter} s`}${s.exit ? `, exit ${s.exit}` : ''}`),
+    ...sessions.filter((s) => !s.ping).map((s) => `${s.role} ${s.label}: ${s.seconds} s, ${s.tokens} tokens, $${s.usd.toFixed(2)}${s.firstRead === null || s.firstRead === undefined ? '' : `, first request read ${s.firstRead} tokens from cache after ${s.firstAfter} s`}${s.missed ? ', MISSED the shared layer' : ''}${s.exit ? `, exit ${s.exit}` : ''}`),
+    ...(sessions.some((s) => s.ping) ? [`keep-warm pings: ${sessions.filter((s) => s.ping).length}, ${sessions.filter((s) => s.ping).reduce((n, s) => n + s.tokens, 0)} tokens, $${sessions.filter((s) => s.ping).reduce((n, s) => n + s.usd, 0).toFixed(2)}`] : []),
     ...(items.length ? [`needs you: ${items.length} item${items.length > 1 ? 's' : ''}, in one stop`, ...items.map((x) => `- step ${x.step} (${x.kind}): ${String(x.reason).trim().split('\n')[0]}${x.blocks.length ? `; keeps step${x.blocks.length > 1 ? 's' : ''} ${x.blocks.join(', ')} from running` : ''}`), `continue with: go-getter plan drive ${plan}`] : []),
-    `drive: ${ok ? 'finished' : `stopped (${reason})`}; steps done: ${done.length ? done.join(', ') : 'none'}; ${sessions.length} model sessions, ${tokens} tokens, $${usd.toFixed(2)}`,
+    `drive: ${ok ? 'finished' : `stopped (${reason})`}; steps done: ${done.length ? done.join(', ') : 'none'}; ${sessions.filter((s) => !s.ping).length} model sessions, ${tokens} tokens, $${usd.toFixed(2)}`,
     ...(meter ? [`meter: interruptions ${meter.interruptions}, items ${meter.items}, steps done ${meter.done}, steps waiting ${meter.waiting}`] : []),
   ].join('\n');
 }

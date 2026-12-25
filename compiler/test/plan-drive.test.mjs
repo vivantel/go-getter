@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { handoffResult, reviewVerdict, importantFindings, sessionUsage, verdictFirst } from '../src/runs/drive.mjs';
+import { handoffResult, reviewVerdict, importantFindings, sessionUsage, verdictFirst, isHeavy } from '../src/runs/drive.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
 const step = (id, title, cls, needs, check, scope, executor) => `### ${id} ${title} — [ ]\nClass: ${cls} · Effort: low · Needs: ${needs} · Check: \`${check}\`\nScope: ${scope}\nRun: Wave ${id} · Cluster: c${id} · Owns: ${scope} · Executor: ${executor}\nDo: make it.\nDone-when: the Check passes.\n`;
@@ -22,7 +22,7 @@ const reviewer = a.includes('Read,Glob,Grep');
 const sys = a.includes('--append-system-prompt') ? a[a.indexOf('--append-system-prompt') + 1] : '';
 const log = (o) => fs.appendFileSync(path.join(__dirname, 'events.log'), JSON.stringify({ at: Date.now(), pid: process.pid, ...o }) + '\\n');
 fs.appendFileSync(path.join(__dirname, 'calls.log'), (reviewer ? 'reviewer' : 'worker') + ' ' + JSON.stringify(a.filter((x) => x !== prompt && x !== sys)) + '\\n');
-log({ event: 'start', reviewer, own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
+log({ event: 'start', reviewer, short: process.env.FORCE_PROMPT_CACHING_5M === '1', ping: /single word ok/.test(prompt), own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
 console.log(JSON.stringify({ type: 'assistant', message: { usage: { cache_read_input_tokens: 123 } } }));
 log({ event: 'first' });
 if (process.env.FAKE_SLOW) { const until = Date.now() + Number(process.env.FAKE_SLOW); while (Date.now() < until); }
@@ -30,6 +30,7 @@ let result;
 const blockedPath = process.env.FAKE_BLOCK && prompt.includes('Own: ' + process.env.FAKE_BLOCK);
 if (reviewer) result = process.env.FAKE_REVIEW || 'PASS\\nnone';
 else if (process.env.FAKE_MODE === 'blocked' || blockedPath) result = 'result: BLOCKED, a file outside Own is needed\\nproven: none\\nnext: ask the owner';
+else if (/single word ok/.test(prompt)) result = 'ok';
 else {
   for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
   result = 'result: DONE\\nproven: true=0\\nnext: none';
@@ -119,6 +120,9 @@ test('the replies are read by their first word and their fields', () => {
   assert.equal(reviewVerdict('I have read it all.\n\nNOTES\na:1, nit, x'), 'NOTES', 'a sentence before the verdict is passed over');
   assert.equal(verdictFirst('I have read it all.\n\n**PASS**\nnone'), 'PASS\nnone', 'the verdict file starts at the verdict word, which a Check reads');
   assert.equal(verdictFirst('fine'), 'NOTES\nfine');
+  assert.equal(isHeavy('Goal: x\nLimits: none'), false);
+  assert.equal(isHeavy('Goal: x'), false);
+  assert.equal(isHeavy('Goal: x\nLimits: 8 GB free memory, one build at once'), true, 'a heavy step keeps the long cache: it may sit in one command past 5 minutes');
   assert.deepEqual(importantFindings('PASS\na:1, nit, x\nb:2, important, y'), ['b:2, important, y']);
   assert.deepEqual(sessionUsage({ total_cost_usd: 1.5, modelUsage: { a: { inputTokens: 1, outputTokens: 1 }, b: { cacheReadInputTokens: 5, cacheCreationInputTokens: 3 } } }), { tokens: 10, usd: 1.5 });
 });
@@ -150,12 +154,17 @@ test('what needs a person is parked and asked once, while every step that does n
 });
 
 test('workers get the shared files in the system prompt and their own in the prompt; with a layer worth it, one starts first', () => {
-  const s = setup({ FAKE_SLOW: '300' }, { plan: HITL.replace('Owner: human', 'Owner: agent'), files: { 'docs/spec-a.md': `${'the spec. '.repeat(900)}\n`, 'AGENTS.md': 'Project rules.\n' } });
+  const s = setup({ FAKE_SLOW: '300', GO_GETTER_DRIVE_PING_MS: '120' }, { plan: HITL.replace('Owner: human', 'Owner: agent'), files: { 'docs/spec-a.md': `${'the spec. '.repeat(900)}\n`, 'AGENTS.md': 'Project rules.\n' } });
   try {
     const r = s.drive('--max-concurrent', '4');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-    const starts = s.events().filter((e) => e.event === 'start');
+    const starts = s.events().filter((e) => e.event === 'start' && !e.ping);
     const wave1 = starts.slice(0, 4);
+    assert.ok(starts.every((e) => e.short), 'a worker of a step that is not heavy writes the 5-minute cache');
+    const pings = s.events().filter((e) => e.event === 'start' && e.ping);
+    assert.ok(pings.length >= 1 && pings.every((e) => e.sys === wave1[0].sys), 'a wave longer than the ping interval gets a session that reads the same shared layer');
+    assert.match(r.stdout, /^keep-warm pings: \d+, /m);
+    assert.match(r.stdout, /; 6 model sessions, /, 'a ping is not counted as a session of work');
     assert.ok(wave1.every((e) => e.sysHasAgents && e.sys > 8000), 'the instruction file and the file every step names are the shared layer');
     assert.equal(new Set(wave1.map((e) => e.sys)).size, 1, 'the same bytes for every worker of the wave');
     assert.ok(wave1.every((e) => !e.promptHasSpec), 'a shared file is not repeated in the prompt');
