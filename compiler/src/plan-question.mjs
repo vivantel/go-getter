@@ -24,7 +24,7 @@ const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2
 // A step id is shown as it is, so it must look like one.
 const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
 const shown = (value, max) => {
-  const line = String(value ?? '').replace(new RegExp(UNSHOWABLE, 'gu'), ' ').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+  const line = String(value ?? '').replace(new RegExp(UNSHOWABLE, 'gu'), ' ').replace(/"/g, "'").replace(/\s+/g, ' ').trim().replace(/\.$/, '');
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 const listed = (items, max, none = 'none') => (items.length ? `${items.slice(0, max).join('; ')}${items.length > max ? `; and ${items.length - max} more` : ''}` : none);
