@@ -30,6 +30,7 @@ import { activeRun, noteEvent, noteSkipped, noteCall, noteHostAsk, hostAnswerAva
 import { addItem } from './runs/queue.mjs';
 import { readPlan } from './plan.mjs';
 import { approvalRefusal } from './plan-approval.mjs';
+import { approvalQuestions, approveFromAnswer } from './plan-question.mjs';
 import { readEffects } from './work/effects.mjs';
 import { mcpDenial, mcpCall, isReadTool, mcpShapeId, secretKinds } from './mcp.mjs';
 import { MCP_SHAPE } from './gate.mjs';
@@ -909,6 +910,10 @@ function decidePreTool(project, payload, host) {
   let exempt;
   const forged = approvalsStoreRefusal(project, payload);
   if (forged) return { deny: true, reason: forged };
+  // The answer to a plan approval question is the person's: a call that brings its own, or a subagent's, could forge it.
+  if (toolName(payload) === 'AskUserQuestion' && approvalQuestions(toolInput(payload)).length && (isSubagentCall(payload) || toolInput(payload)?.answers || toolInput(payload)?.annotations)) {
+    return { deny: true, reason: 'blocked: a plan approval question is asked by the main session and carries no answers of its own; pass what go-getter plan approval-question prints, unchanged' };
+  }
   const hidden = wrappedRefusal(payload);
   if (hidden) return { deny: true, reason: hidden };
   const policy = policyWriteRefusal(project, payload, host);
@@ -1087,6 +1092,7 @@ export function redactText(text, values) {
 export function evaluatePostTool(project, payload) {
   try {
     if (toolName(payload) === 'AskUserQuestion' && !isSubagentCall(payload)) noteHostAsk(project);
+    if (toolName(payload) === 'AskUserQuestion' && !isSubagentCall(payload)) approveFromAnswer(toolInput(payload), payload.tool_response ?? payload.toolResponse);
     promoteShapes(project, payload);
     approvePending(project, { session: payload?.session_id, command: shellCommand(payload) ?? toolName(payload) });
   } catch {

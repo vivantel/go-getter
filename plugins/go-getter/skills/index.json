@@ -254,6 +254,7 @@
         "cli/compiler/src/packs.mjs",
         "cli/compiler/src/plan-approval.mjs",
         "cli/compiler/src/plan-draft.mjs",
+        "cli/compiler/src/plan-question.mjs",
         "cli/compiler/src/plan-stale.mjs",
         "cli/compiler/src/plan.mjs",
         "cli/compiler/src/plugin-pin.mjs",

@@ -34,6 +34,7 @@ export const SUBCOMMANDS = {
     row('plan', 'issue', 'Create, comment on or close the GitHub issue of a step.', 'create|comment|close <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned]', [DRY, { name: '--text', meaning: 'body of the comment or issue' }, { name: '--stdin', meaning: 'read the body from standard input' }, { name: '--reason', meaning: 'close reason: completed or not-planned' }]),
     row('plan', 'draft', 'Draft a plan from a goal with a planner and a reviewer command.', '"<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>]', [{ name: '--planner', meaning: 'command that writes the draft' }, { name: '--reviewer', meaning: 'command that reviews it' }, { name: '--risk', meaning: 'risk file read by the reviewer' }]),
     row('plan', 'approve', 'Approve a drafted plan.', '[plan]'),
+    row('plan', 'approval-question', 'Print the question whose answer at the question tool approves a plan.', '[plan]'),
   ],
   run: [
     dep('run', 'start', 'Open a run on a plan.', '<plan> [--through N] [--hours H] [--grant <id>]...', [{ name: '--through', meaning: 'last step number the run may reach' }, { name: '--hours', meaning: 'wall-clock cap' }, { name: '--grant', meaning: 'a grant id the run may use' }], 'plan run'),
