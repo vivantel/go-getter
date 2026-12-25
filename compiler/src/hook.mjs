@@ -10,7 +10,7 @@ import { FIELDS } from './telemetry/schema.mjs';
 import { patternsOf } from './checks/builtin/deny-path.mjs';
 import { adoptedData, packageCapabilities } from './governance.mjs';
 import { driftNudge } from './manifest.mjs';
-import { matchGated, gateArgs, isRegexExtra, isApprovable } from './gate.mjs';
+import { matchGated, gateArgs, isRegexExtra, isApprovable, GATED_TOOLS } from './gate.mjs';
 import { stateCheck } from './gate-state.mjs';
 import { listWorktrees } from './worktree.mjs';
 import { stopKey, stopReason, logStop } from './gate-stop.mjs';
@@ -235,58 +235,105 @@ function shellText(payload) {
 // attempt to model one let through something). The rule only adds refusals to what the checks above and below decide.
 const SUBSTITUTION = /\$\(|`|[<>]\(/;
 const SHELL_NAME = /(?<![\w.-])(?:(?:ba|da|z|k|a|mk|rba|fi|c|tc)?sh|su|flock|script|busybox|python[23]?|node|perl|ruby|SHELL\}?)(?![\w.-])/;
-const C_FLAG = /(?<!\S)-[A-Za-z]*[ce][A-Za-z]*(?!\S)/; // -c, and the -e of an interpreter
-// Text fed to a shell through a pipe, a here-string or a heredoc.
-const FED_SHELL = /\|\s*(?:(?:\/usr)?\/bin\/)?(?:ba|da|z|k)?sh(?![\w.-])|(?<![\w.-])(?:ba|da|z|k)?sh(?![\w.-])[^\n;|&]*<</;
-// Matched on the text with quotes and backslashes removed, so a split spelling (`go'-getter'`) is still a name.
+const C_FLAG = /(?<!\S)-(?=[A-Za-z]*[ce])[A-Za-z]+(?!\S)/; // -c, and the -e of an interpreter
+// Text fed to a shell through a pipe (also behind `env` and the like), from /dev/stdin, or split by `env -S`.
+const FED_SHELL = /\|&?\s*(?:(?:\S*\/)?(?:env|sudo|command|exec|nohup)\s+(?:(?:-\S+|\w+=\S*)\s+)*)*(?:\S*\/)?(?:ba|da|z|k)?sh(?![\w.-])|(?<![\w./-])(?:source|\.)\s+\/(?:dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)|(?<![\w.-])env\s+(?:-\S+\s+)*(?:-[A-Za-z]*S|--split-string)/;
+// `then` anywhere after the first `first` of the same simple command. Linear, unlike one pattern with a gap between the two.
+const follows = (text, first, then) => {
+  for (const part of text.split(/[\n;|&]/)) {
+    const head = first.exec(part);
+    const tail = head && then.exec(part.slice(head.index + head[0].length));
+    if (tail) return `${head[0]}${tail.input.slice(0, tail.index)}${tail[0]}`;
+  }
+  return null;
+};
+// Matched on the text with quotes and backslashes removed, so a split spelling (`go'-getter'`) is still a name. No pattern may
+// backtrack more than linearly: a slow guard is one a host times out.
+const unquote = (text) => text.replace(/\\\n/g, '').replace(/\$(?=['"])/g, '').replace(/['"\\]/g, '');
 const GUARDED = [
-  /go-getter(?:\.mjs)?(?:[@#]\S*)?(?:\s+(?:-\S+|\d*>&?\S+))*\s+(?:hook|approvals\s+(?:add|allow|revoke)|plan\s+(?:approve|queue\s+answer|run|next|start)|run\s+start)(?![\w-])/,
-  /(?<![\w.-])claude\s(?:[^\n;|&]*\s)?(?:-c|-r|--continue|--resume|--session-id|--fork-session)(?![\w-])/,
-  /(?:(?<![\w-])(?:rm|mv|cp|tee|truncate|dd|ln|touch|chmod|chown|patch|rsync|unlink|shred|install|sed\s+-i|perl\s+-\w*i)\s[^\n;|&]*|>\s*\S*)docs\/(?:guardrails|decisions)(?![\w-])/,
+  (t) => /go-getter(?:\.mjs)?(?:[@#]\S*)?(?:\s+(?:-\S+|\d*>\S+))*\s+(?:hook|approvals\s+(?:add|allow|revoke)|plan\s+(?:approve|queue\s+answer|run|next|start)|run\s+start)(?![\w-])/.exec(t)?.[0],
+  (t) => follows(t, /(?<![\w.-])claude(?=\s)/, /(?<!\S)(?:-c|-r|--continue|--resume|--session-id|--fork-session)(?![\w-])/),
+  (t) => follows(t, /(?<![\w-])(?:rm|mv|cp|tee|truncate|dd|ln|touch|chmod|chown|patch|rsync|unlink|shred|install|sed\s+-i|perl\s+-\w*i)(?=\s)/, /docs\/(?:guardrails|decisions)(?![\w-])/),
+  (t) => />\s*[^\s>]*docs\/(?:guardrails|decisions)(?![\w-])/.exec(t)?.[0],
 ];
 const guardedName = (text) => {
-  const bare = text.replace(/\\\n/g, '').replace(/\$(?=['"])/g, '').replace(/['"\\]/g, '');
-  return GUARDED.map((re) => re.exec(bare)?.[0]).find(Boolean);
+  const bare = unquote(text);
+  for (const find of GUARDED) {
+    const name = find(bare);
+    if (name) return name;
+  }
+  return null;
 };
 const isWrapped = (text) => {
-  const bare = text.replace(/['"\\]/g, '');
-  return SUBSTITUTION.test(text) || FED_SHELL.test(bare) || /(?<![\w.-])eval\s/.test(bare) || (C_FLAG.test(bare) && SHELL_NAME.test(bare));
+  const bare = unquote(text);
+  return SUBSTITUTION.test(text) || FED_SHELL.test(bare) || Boolean(follows(bare, /(?<![\w.-])(?:ba|da|z|k)?sh(?![\w.-])/, /<</)) || /(?<![\w.-])eval\s/.test(bare) || (C_FLAG.test(bare) && SHELL_NAME.test(bare));
 };
 // Programs that only print or record their arguments.
 const inertWords = ([program, sub]) => ['echo', 'grep', 'rg'].includes(program) || (program === 'git' && ['commit', 'log', 'grep', 'show', 'diff'].includes(sub));
-// Two exact heredoc shapes whose quoted-delimiter body is only text: a commit message, and a file written by `cat`.
-const HEREDOC = /^\s*(?:(?:git add [\w./ -]+&& )?git commit(?: (?:-a|-s|--amend|--no-verify))* -a?m "\$\((cat )|cat >>? ?[\w./~-]+ )<<'(\w+)'$/;
+// Exact heredoc shapes whose quoted-delimiter body is only text: a commit message, a pull request body, a file written by `cat`.
+const HEREDOC = /^\s*(?:(?<sub>(?:(?:git add [\w./ -]+&& )?git commit(?: (?:-a|-s|--amend|--no-verify))* -a?m|gh pr create(?: (?:--draft|--fill|(?:--title|-t|--base|--head) (?:"[^"$`\\]*"|'[^']*'|[\w./:-]+)))* (?:--body|-b)) "\$\(cat )<<'(?<a>\w+)'|cat >>? ?[\w./~-]+ <<'(?<b>\w+)'|cat <<'(?<c>\w+)' >>? ?[\w./~-]+)$/;
 function inertText(command) {
   const [first, ...lines] = command.trim().split('\n');
-  const head = HEREDOC.exec(first);
+  const head = HEREDOC.exec(first)?.groups;
   if (head) {
-    const end = lines.indexOf(head[2]);
-    return end >= 0 && lines.slice(end + 1).join('\n').trim() === (head[1] ? ')"' : '');
+    const end = lines.indexOf(head.a ?? head.b ?? head.c);
+    return end >= 0 && lines.slice(end + 1).join('\n').trim() === (head.sub ? ')"' : '');
   }
   const parsed = parseSimpleCommand(command);
   return parsed.simple && inertWords(parsed.words);
 }
 
 const PLAIN_WORD = /^[\w@%+=:,./~#-]+$/;
-function wrappedRefusal(payload) {
+// The text of a shell call that holds a substitution or wrapper, or is an argument array the shell reading cannot vouch for; else null.
+function wrappedText(payload) {
   if (TOOLS[toolName(payload)?.toLowerCase()] !== 'shell') return null;
   const input = toolInput(payload);
   let command = typeof input === 'string' ? input : input?.command ?? input?.cmd;
-  let argv = false;
   if (Array.isArray(command)) {
     const words = command.map(String);
     // plain words mean the same as a command line; `[shell, -c, script]` is how a host sends a command line
     if (words.every((w) => PLAIN_WORD.test(w))) command = words.join(' ');
     else if (words.length === 3 && /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/.test(words[0]) && /^-l?c$/.test(words[1])) command = words[2];
-    else if (inertWords(words)) return null;
-    else {
-      command = words.join(' ');
-      argv = true;
+    else return inertWords(words) ? null : words.join(' ');
+  }
+  return typeof command === 'string' && isWrapped(command) && !inertText(command) ? command : null;
+}
+
+const RUN_DIRECTLY = 'inside a substitution, a -c or eval string, or an argument array, which the guard does not read; run it directly as a command of its own (no $(...), backticks, sh -c or wrapper), where it is judged as usual. If it is only text (a message, a search), put it in a file (git commit -F <file>) or use the file read or search tool.';
+
+function wrappedRefusal(payload) {
+  const command = wrappedText(payload);
+  const name = command && guardedName(command);
+  return name ? `blocked: "${name.slice(0, 80)}" is named ${RUN_DIRECTLY}` : null;
+}
+
+// The gate on wrapped text: with the quoting gone, every word that can start a gated command is matched as the start of one.
+// A person is asked where the host can ask; elsewhere the call is refused.
+function wrappedGate(entry, payload, host) {
+  const command = host && wrappedText(payload);
+  if (!command) return null;
+  const args = gateArgs(entry.parsed.args);
+  const extras = args.extra.filter((x) => !isRegexExtra(x)).map((x) => x.trim().split(/\s+/)[0]);
+  const heads = args.extra.some(isRegexExtra) ? null : new Set([...GATED_TOOLS, ...extras]);
+  const bare = unquote(command);
+  let hit = args.goGetter.find((sub) => new RegExp(`go-getter(?:\\.mjs)?\\s+${sub.split(' ').join('\\s+')}(?![\\w-])`).test(bare));
+  if (hit) hit = `go-getter ${hit}`;
+  const seen = new Set();
+  for (const part of bare.replace(/[,[\]{}]/g, ' ').split(/[\n;|&()<>`]|\$\(/)) {
+    if (hit) break;
+    const words = part.split(/\s+/).filter(Boolean).map((w) => w.replace(/^(?:-S|--split-string=)/, ''));
+    for (let i = 0; i < words.length && !hit; i++) {
+      if (heads && !heads.has(words[i].split('/').pop())) continue;
+      const candidate = words.slice(i, i + 200).join(' ').slice(0, 2000);
+      if (seen.has(candidate)) continue;
+      seen.add(candidate);
+      if (matchGated(candidate, args).length) hit = candidate;
     }
   }
-  if (typeof command !== 'string' || !(argv || (isWrapped(command) && !inertText(command)))) return null;
-  const name = guardedName(command);
-  return name ? `blocked: "${name.slice(0, 80)}" is named inside a substitution, a -c or eval string, or an argument array, which the guard does not read; run it directly as a command of its own (no $(...), backticks, sh -c or wrapper), where it is judged as usual. If it is only text (a message, a search), put it in a file (git commit -F <file>) or use the file read or search tool.` : null;
+  if (!hit) return null;
+  const text = hit.slice(0, 80);
+  if (canPrompt(host)) return { deny: false, ask: true, guardrail: entry.guardrail, approvalAction: 'wrapped-command', reason: `go-getter: "${text}" is a gated command ${RUN_DIRECTLY} Approve this call as it is?` };
+  return { deny: true, guardrail: entry.guardrail, reason: `blocked by guardrail ${entry.guardrail}: "${text}" is a gated command named ${RUN_DIRECTLY}` };
 }
 
 // The scripts an argv call may hand to a shell: each is judged as a command too, not only the last element.
@@ -956,6 +1003,11 @@ function decidePreTool(project, payload, host) {
       if (hit && exempt?.call && hit === exempt.call.path && modeOf(hit, patterns, exempt.modes) !== 'sink' && hits.every((h) => h === hit || allowed(h))) return firstUse(project, exempt.call, host, e.guardrail);
       if (hit) return { deny: true, guardrail: e.guardrail, reason: `blocked by guardrail ${e.guardrail}: ${toolName(payload) ?? 'tool call'} names "${hit}", a denied path` };
     }
+  }
+  // Last, so it only ever adds a stop to a call everything above let through.
+  for (const e of enforcement) {
+    const stop = e.tier === 2 && e.parsed?.kind === 'builtin' && e.parsed.id === 'gate-command' && wrappedGate(e, payload, host);
+    if (stop) return stop;
   }
   return { deny: false };
 }

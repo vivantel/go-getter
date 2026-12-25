@@ -26,7 +26,7 @@ function withProject(fn) {
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   const call = (tool_name, host) => (command) => evaluatePreTool(dir, { tool_name, tool_input: { command } }, host);
   try {
-    fn({ ask: call('Bash', 'claude-code'), argv: call('shell', 'codex') });
+    fn({ ask: call('Bash', 'claude-code'), argv: call('shell', 'codex'), codex: call('shell', 'codex') });
   } finally {
     process.env.PATH = saved;
     rmSync(base, { recursive: true, force: true });
@@ -169,5 +169,90 @@ test('a heredoc shape that is not exactly inert gets no exemption', () => {
       `git commit -m "$(cat <<'EOF'\nx\nEOF\n)"; echo $(${HOOK})`,
       `cat > notes.md <<'EOF'\nx\nEOF\necho $(${HOOK})`,
     ]);
+  });
+});
+
+const GATED = [
+  'echo "$(git push --force)"',
+  "eval 'git push --force'",
+  "echo 'git push --force' | sh",
+  'x="$(git push -f origin main)"',
+  'echo "$(npm publish)"',
+  'echo "$(rm -rf /)"',
+  'echo "$(gh pr merge 1)"',
+  'echo "$(env FOO=1 /usr/bin/git push)"',
+  "env -S'git push --force'",
+  'echo "$(go-getter ship --why x)"',
+];
+
+test('a gated command inside a wrapper is refused where the host cannot ask, and asked where it can', () => {
+  withProject(({ ask, argv, codex }) => {
+    denied(codex, GATED, /run it directly/);
+    denied(codex, ['echo `git -C . reset --hard`']);
+    denied(argv, [
+      ['node', '-e', "require('child_process').execSync('git push --force')"],
+      ['node', '-e', "require('child_process').execFileSync('git', ['push', '--force'])"],
+      ['fish', '-c', 'rm -rf /'],
+    ]);
+    for (const command of GATED) {
+      const d = ask(command);
+      assert.ok(d.ask || d.deny, `${command} is stopped`);
+    }
+    passes(codex, [
+      'echo "$(git status)"',
+      'echo "$(rm -rf /tmp/x)"',
+      'bash -c "npm test"',
+      "git commit -m 'git push --force'",
+      "grep -rn 'git push --force' docs",
+    ]);
+  });
+});
+
+test('other ways of feeding a shell are wrappers too', () => {
+  withProject(({ ask }) => {
+    denied(ask, [
+      `echo '${HOOK}' |& bash`,
+      `echo '${HOOK}' | env bash`,
+      `echo '${HOOK}' | /usr/bin/env -i bash`,
+      `echo '${HOOK}' | source /dev/stdin`,
+      `. /dev/stdin <<< '${HOOK}'`,
+      `env -S '${HOOK}'`,
+      `env -i -S'${HOOK}'`,
+    ]);
+  });
+});
+
+test('a pull request body or a file written from a quoted heredoc is only text', () => {
+  withProject(({ ask }) => {
+    const body = `$(x) \`${HOOK}\``;
+    for (const command of [
+      `gh pr create --title "fix: guard" --body "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+      `gh pr create --draft --base main --body "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+      `cat <<'EOF' > notes.md\n${body}\nEOF`,
+      `cat <<'EOF' >> notes.md\n${body}\nEOF`,
+    ]) assert.doesNotMatch(ask(command).reason ?? '', /run it directly/, command);
+    denied(ask, [
+      `gh pr create --title "$(${HOOK})" --body "$(cat <<'EOF'\nx\nEOF\n)"`,
+      `cat <<'EOF' > >(sh)\n${HOOK}\nEOF`,
+      `cat <<'EOF' > notes.md\nx\nEOF\necho $(${HOOK})`,
+      `cat <<'EOF' > notes.md | sh\n${HOOK}\nEOF`,
+    ]);
+  });
+});
+
+test('long adversarial commands are judged quickly', () => {
+  withProject(({ ask }) => {
+    for (const tail of [
+      `go-getter${' >&a'.repeat(28)}`,
+      'claude '.repeat(5000),
+      'rm '.repeat(5000),
+      'sh '.repeat(5000),
+      '>'.repeat(20000),
+      `-${'c'.repeat(30000)}!`,
+    ]) {
+      const start = Date.now();
+      ask(`echo $(x) ${tail}`);
+      assert.ok(Date.now() - start < 10000, `${tail.slice(0, 20)} took ${Date.now() - start} ms`);
+    }
   });
 });
