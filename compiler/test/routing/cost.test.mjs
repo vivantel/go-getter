@@ -183,3 +183,14 @@ test('fast/strong groups start at the strongest member tier and effort', () => {
   assert.equal(startTier(policy, 'explore'), 'small');
   assert.deepEqual(TIERS, ['small', 'medium', 'large']);
 });
+
+test('a light or standard review takes the medium tier; a deep one, or one with no depth, keeps the start tier', () => {
+  const tier = (depth, extra = {}) => route({ taskClass: 'review', depth, ...extra }).tier;
+  assert.deepEqual([tier('light'), tier('standard'), tier('deep'), tier(null)], ['medium', 'medium', 'large', 'large']);
+  // A high failure rate of the medium tier makes the large one cheaper in expectation; the depth still names medium.
+  assert.equal(tier('standard', { failureRates: { small: 0.99, medium: 0.99, large: 0 } }), 'medium');
+  assert.equal(tier('standard', { sessionModel: 'large-1', step: { sessionTokens: 1000, handoffTokens: 200000, cache: 'warm' } }), 'medium', 'a stronger session does not take it over');
+  assert.equal(route({ taskClass: 'implement', depth: 'standard' }).tier, 'medium', 'depth is about reviews only');
+  assert.equal(route({ taskClass: 'review', depth: 'standard', models: [small, large] }).tier, 'large', 'no medium model: the next one up');
+  assert.equal(route({ taskClass: 'review', depth: 'standard', policy: { ...policy, startTiers: { review: 'small' } } }).tier, 'small', 'a lower start tier is not raised');
+});

@@ -227,6 +227,7 @@ draft-plan-approval-at-the-question-tool,"A plan is approved by the person's ans
 draft-plan-autonomy,"Autonomy is a property of an approved plan, started and stopped with plan commands; go-getter run is a deprecated alias","coordination, hooks, enforcement",superseded
 draft-release-request-survives-merges,"A release request is bound to the version it asks for, not to the default branch head","hooks, enforcement, security",draft
 draft-single-run-flow,"A plan is run by one loop, plan next; autonomy is the run record and the human decisions are settled once, in advance, on a start sheet","coordination, hooks, enforcement",active
+draft-standard-review-on-medium,"A light or standard review runs on the medium tier; a deep one keeps the review start tier","practice-packs, model-routing, cost",draft
 draft-verbs-the-verb-system-is-nouns-actions-and-recipes,"The verb system is a closed set of nouns, atomic noun-action verbs, and recipes that compose them","architecture, compiler, enforcement",draft
 draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess","practice-packs, harness, guardrail, coordination",active
 draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active
