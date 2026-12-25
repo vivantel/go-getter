@@ -2,7 +2,7 @@
 // one session per group, the files committed, the Check run by finish-step, the review written, and a stop that names its reason.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, chmodSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ else {
 console.log(JSON.stringify({ type: 'result', result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
 `;
 
-function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE } = {}) {
+function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE, origin = false } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'gg-drive-')));
   const dir = path.join(base, 'proj');
   mkdirSync(path.join(dir, 'docs/plans'), { recursive: true });
@@ -57,8 +57,21 @@ function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE } =
   git('add', '.');
   git('commit', '-qm', 'docs: a plan');
   const env = { ...process.env, GO_GETTER_HOME: path.join(base, 'home'), GO_GETTER_DRIVE_BIN: fake, ...extraEnv };
+  const gh = path.join(base, 'gh-state.json');
+  if (origin) {
+    // A bare remote with a default branch, and the fake `gh` of the ship tests with green CI, first on PATH.
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(base, 'remote.git')]);
+    git('remote', 'add', 'origin', path.join(base, 'remote.git'));
+    git('push', '-q', '-u', 'origin', 'main');
+    git('remote', 'set-head', 'origin', '-a');
+    mkdirSync(path.join(base, 'bin'));
+    symlinkSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'support/fake-gh.mjs'), path.join(base, 'bin', 'gh'));
+    writeFileSync(gh, JSON.stringify({ checks: [{ name: 't', bucket: 'pass' }] }));
+    Object.assign(env, { PATH: `${path.join(base, 'bin')}:${process.env.PATH}`, GH_FAKE_STATE: gh, GO_GETTER_SHIP_NO_CI_GRACE_MS: '0' });
+  }
   return {
-    dir, git,
+    dir, git, base,
+    gh: () => JSON.parse(readFileSync(gh, 'utf8')),
     read: (p) => readFileSync(path.join(dir, p), 'utf8'),
     events: () => (existsSync(path.join(base, 'events.log')) ? readFileSync(path.join(base, 'events.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     calls: () => (existsSync(path.join(base, 'calls.log')) ? readFileSync(path.join(base, 'calls.log'), 'utf8').trim().split('\n') : []),
@@ -215,6 +228,22 @@ test('a reversible choice proceeds on its recommendation and is listed afterward
     assert.match(r.stdout, /drive: finished; steps done: [123, ]+;/, 'nothing waits for the choice');
     assert.match(r.stdout, /^decided on a recommendation, reverse any you disagree with:$/m);
     assert.match(r.stdout, /^- step [12]: which name for the file\? -> made\.txt$/m);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('the branch is pushed and its pull request opened when the delivery unit is complete, and never merged', () => {
+  const s = setup({}, { origin: true });
+  try {
+    const r = s.drive();
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, /pr: held: delivery is per-phase/, 'the first wave does not complete the unit');
+    assert.match(r.stdout, /^pr: opened https:/m);
+    const calls = s.gh().calls.map((c) => c.slice(0, 2).join(' '));
+    assert.equal(calls.filter((c) => c === 'pr create').length, 1);
+    assert.ok(!calls.includes('pr merge'));
+    assert.equal(s.git('ls-remote', 'origin', 'refs/heads/run/p').split('\t')[0], s.git('rev-parse', 'HEAD'), 'every commit is on the remote');
   } finally {
     s.cleanup();
   }

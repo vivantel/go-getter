@@ -7,7 +7,9 @@
 // It calls this package's own commands (plan run, wave, brief, finish-step, review-packet, stop), so each rule stays in one place.
 // How a session is started and read is the host's (hosts/<host>.mjs: agentFile, headlessSession, sessionEvent); nothing here names a
 // host. A host that writes no result line gets its result added up from its events. A host without those operations cannot be driven, and the drive says so.
-// Limits of the prototype: the workers share one checkout, nothing is pushed and no pull request is opened.
+// After each wave the work is pushed and the pull request opened with `go-getter pr`, which holds until the project's `delivery` unit is
+// complete; a drive never merges.
+// Limits of the prototype: the workers share one checkout.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -281,6 +283,24 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     return null;
   };
 
+  // Delivery: `go-getter pr` is the one way a branch is pushed and its pull request opened, and inside a run it holds until the unit
+  // of the `delivery` answer is complete. Its model gates are off (the drive has its reviews) and it never merges.
+  let delivery = null;
+  let delivered = 0;
+  const deliver = async () => {
+    delivered = done.length;
+    try { git(project, 'remote', 'get-url', 'origin'); } catch { return; }
+    const dirty = git(project, 'status', '--porcelain').split('\n').filter(Boolean);
+    if (dirty.length) {
+      delivery = { ok: false, line: `not delivered: the checkout has ${dirty.length} uncommitted path${dirty.length > 1 ? 's' : ''} (${dirty[0]}), which would be committed with it; commit or remove them, then: go-getter pr` };
+    } else {
+      const r = await cli('pr', '--no-review', '--no-conform', '--title', `feat(${stem}): ${readPlan(file).feature?.title ?? stem}`, '--why', `Steps of ${rel} whose Checks passed, delivered by go-getter plan drive.`);
+      const said = r.stdout.split('\n').findLast((l) => /^pr: (held|opened)/.test(l));
+      delivery = r.code === 0 ? { ok: true, line: said ?? 'pr: done' } : { ok: false, line: `not delivered: ${firstLine(r.stderr) || `pr exited ${r.code}`}; fix that, then: go-getter pr` };
+    }
+    log(`drive: ${delivery.line}`);
+  };
+
   const isReview = (group) => group.executor === 'reviewer' || group.steps.every((id) => stepOf(id)?.class === 'review');
   // A step that needs a person is parked with its reason and everything else goes on: the person is asked once, for all of them.
   const parked = new Map();
@@ -336,6 +356,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
       // A ping still in flight is a paid session: it is in the report, so the drive waits for it.
       await Promise.all(pings);
     }
+    if (done.length > delivered) await deliver();
   }
 
   // What waits for a person: the steps the plan holds for one, and the steps parked on the way. Each with what it keeps from running.
@@ -360,17 +381,18 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   const meter = { interruptions: items.length ? 1 : 0, items: items.length, done: done.length, waiting: waiting.size };
   if (!items.length) {
     await cli('plan', 'stop', rel);
-    return { ok: true, done, sessions, items, meter, choices };
+    const failed = delivery && !delivery.ok ? { reason: 'the steps are done and the pull request is not open' } : null;
+    return { ok: !failed, ...failed, done, sessions, items, meter, choices, delivery };
   }
   for (const x of items.filter((y) => y.kind === 'parked by the drive')) {
     await cli('plan', 'queue', 'add', '--class', 'blocking', '--step', x.step, '--question', `step ${x.step} did not finish: ${firstLine(x.reason)}`, '--proceeds', 'every step that does not need it was run');
   }
   await cli('plan', 'state', rel);
   log(`drive: stopped once, for ${items.length} item${items.length > 1 ? 's' : ''}`);
-  return { ok: false, reason: `${items.length} item${items.length > 1 ? 's' : ''} need${items.length > 1 ? '' : 's'} a person`, done, sessions, items, meter, choices, plan: rel };
+  return { ok: false, reason: `${items.length} item${items.length > 1 ? 's' : ''} need${items.length > 1 ? '' : 's'} a person`, done, sessions, items, meter, choices, delivery, plan: rel };
 }
 
-export function driveReport({ ok, reason, done, sessions, items = [], meter = null, plan = '', choices = [] }) {
+export function driveReport({ ok, reason, done, sessions, items = [], meter = null, plan = '', choices = [], delivery = null }) {
   const tokens = sessions.reduce((n, s) => n + s.tokens, 0);
   const usd = sessions.reduce((n, s) => n + s.usd, 0);
   return [
@@ -378,6 +400,7 @@ export function driveReport({ ok, reason, done, sessions, items = [], meter = nu
     ...(sessions.some((s) => s.ping) ? [`keep-warm pings: ${sessions.filter((s) => s.ping).length}, ${sessions.filter((s) => s.ping).reduce((n, s) => n + s.tokens, 0)} tokens, $${sessions.filter((s) => s.ping).reduce((n, s) => n + s.usd, 0).toFixed(2)}`] : []),
     ...(items.length ? [`needs you: ${items.length} item${items.length > 1 ? 's' : ''}, in one stop`, ...items.map((x) => `- step ${x.step} (${x.kind}): ${String(x.reason).trim().split('\n')[0]}${x.blocks.length ? `; keeps step${x.blocks.length > 1 ? 's' : ''} ${x.blocks.join(', ')} from running` : ''}`), `continue with: go-getter plan drive ${plan}`] : []),
     ...(choices.length ? [`decided on a recommendation, reverse any you disagree with:`, ...choices.map((c) => `- ${c.step ? `step ${c.step}: ` : ''}${c.question} -> ${c.recommendation}`)] : []),
+    ...(delivery ? [delivery.line] : []),
     `drive: ${ok ? 'finished' : `stopped (${reason})`}; steps done: ${done.length ? done.join(', ') : 'none'}; ${sessions.filter((s) => !s.ping).length} model sessions, ${tokens} tokens, $${usd.toFixed(2)}`,
     ...(meter ? [`meter: interruptions ${meter.interruptions}, items ${meter.items}, steps done ${meter.done}, steps waiting ${meter.waiting}`] : []),
   ].join('\n');
