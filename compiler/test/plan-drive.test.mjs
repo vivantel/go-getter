@@ -39,14 +39,14 @@ else {
 console.log(JSON.stringify({ type: 'result', result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
 `;
 
-function setup(extraEnv = {}, { plan = PLAN, files = {} } = {}) {
+function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'gg-drive-')));
   const dir = path.join(base, 'proj');
   mkdirSync(path.join(dir, 'docs/plans'), { recursive: true });
   writeFileSync(path.join(dir, 'docs/plans/p.md'), plan);
   for (const [name, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); }
   const fake = path.join(base, 'fake-claude');
-  writeFileSync(fake, FAKE);
+  writeFileSync(fake, script);
   chmodSync(fake, 0o755);
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
@@ -182,8 +182,8 @@ test('workers get the shared files in the system prompt and their own in the pro
 });
 
 test('how a session is started is the host\'s: a host without headless sessions is refused by name, before any work', () => {
-  assert.deepEqual(headlessHosts(), ['claude-code']);
-  assert.deepEqual(hostOp('opencode', 'headlessSession', { role: 'implementer', prompt: 'x' }), { missing: 'headlessSession' });
+  assert.deepEqual(headlessHosts(), ['claude-code', 'opencode']);
+  assert.deepEqual(hostOp('kilo', 'headlessSession', { role: 'implementer', prompt: 'x' }), { missing: 'headlessSession' });
   const reviewer = hostOp('claude-code', 'headlessSession', { role: 'reviewer', roleDefined: true, prompt: 'p', readOnly: true, shortCache: true, extraArgs: ['--allowedTools', 'Bash(*)', '--model', 'x'] });
   assert.equal(reviewer.command, 'claude');
   assert.ok(!reviewer.args.includes('Bash(*)') && reviewer.args.includes('x'), 'a read-only session takes no tool allowance from the caller');
@@ -191,11 +191,77 @@ test('how a session is started is the host\'s: a host without headless sessions 
   assert.deepEqual(hostOp('claude-code', 'headlessSession', { role: 'implementer', prompt: 'p' }).env, {}, 'a long-lived session keeps the host default');
   const s = setup();
   try {
-    const r = s.drive('--host', 'opencode');
+    const r = s.drive('--host', 'kilo');
     assert.equal(r.status, 1);
-    assert.match(r.stdout, /host opencode has no headless session that a script can start; hosts that have one: claude-code/);
+    assert.match(r.stdout, /host kilo has no headless session that a script can start; hosts that have one: claude-code, opencode/);
     assert.equal(s.calls().length, 0);
     assert.equal(s.git('branch', '--show-current'), 'main', 'nothing was touched');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('opencode: the prompt goes on stdin, the shared layer leads it, and a read-only session is denied writing', () => {
+  assert.deepEqual(hostOp('opencode', 'agentFile', { role: 'reviewer' }), { file: '.opencode/agents/reviewer.md' });
+  const worker = hostOp('opencode', 'headlessSession', { role: 'implementer', roleDefined: true, prompt: 'the work', shared: 'the layer', shortCache: true, extraArgs: ['--model', 'p/m'] });
+  assert.equal(worker.command, 'opencode');
+  assert.deepEqual(worker.args, ['run', '--standalone', '--format', 'json', '--title', 'go-getter drive: implementer', '--agent', 'implementer', '--model', 'p/m']);
+  assert.equal(worker.stdin, 'the layer\n\n=====\n\nthe work');
+  assert.equal(worker.sharedCached, false, 'no system-prompt flag, so a sibling cannot read the layer from the cache');
+  assert.deepEqual(worker.env, {});
+  const reviewer = hostOp('opencode', 'headlessSession', { role: 'reviewer', prompt: 'p', readOnly: true, extraArgs: ['--auto', '--model', 'p/m'] });
+  assert.ok(!reviewer.args.includes('--auto') && !reviewer.args.includes('--agent') && reviewer.args.includes('p/m'));
+  assert.deepEqual(JSON.parse(reviewer.env.OPENCODE_CONFIG_CONTENT).permissions, ['edit', 'shell', 'subagent'].map((action) => ({ action, resource: '*', effect: 'deny' })));
+  assert.equal(hostOp('claude-code', 'headlessSession', { role: 'implementer', prompt: 'p' }).sharedCached, true);
+});
+
+test('opencode: an event line gives its text, its tokens and cost, or its error', () => {
+  const read = (o) => hostOp('opencode', 'sessionEvent', { line: JSON.stringify(o) });
+  assert.deepEqual(read({ type: 'step_finish', part: { cost: 0.5, tokens: { input: 1, output: 2, reasoning: 3, cache: { read: 4, write: 5 } } } }), { first: { cacheRead: 4 }, usage: { tokens: 15, usd: 0.5 } });
+  assert.deepEqual(read({ type: 'text', part: { messageID: 'm1', text: 'hi' } }), { text: 'hi', message: 'm1' });
+  assert.deepEqual(read({ type: 'error', error: { message: 'no provider' } }), { error: 'no provider' });
+  assert.deepEqual(read({ type: 'step_start', part: {} }), {});
+  assert.deepEqual(hostOp('opencode', 'sessionEvent', { line: 'not json' }), {});
+});
+
+// The fake OpenCode: the prompt comes on stdin, the reply is several events and there is no closing result line.
+const FAKE_OPENCODE = `#!/usr/bin/env node
+const fs = require('node:fs'); const path = require('node:path');
+const prompt = fs.readFileSync(0, 'utf8');
+const say = (o) => console.log(JSON.stringify(o));
+const finish = () => say({ type: 'step_finish', part: { cost: 0.01, tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 3, write: 4 } } } });
+fs.appendFileSync(path.join(__dirname, 'calls.log'), (process.env.PWD === process.cwd() ? 'here ' : 'elsewhere ') + JSON.stringify(process.argv.slice(2)) + '\\n');
+if (process.env.FAKE_ERROR) { say({ type: 'error', error: { message: 'no provider' } }); process.exit(1); }
+say({ type: 'text', part: { messageID: 'm1', text: 'BLOCK is what I will not say' } });
+finish();
+let reply = 'PASS\\nnone';
+if (!process.env.OPENCODE_CONFIG_CONTENT) {
+  for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
+  reply = 'result: DONE\\nproven: true=0\\nnext: none';
+}
+say({ type: 'text', part: { messageID: 'm2', text: reply } });
+finish();
+`;
+
+test('a drive on opencode reads its replies from the event stream and ends the run', () => {
+  const s = setup({}, { fake: FAKE_OPENCODE });
+  try {
+    const r = s.drive('--host', 'opencode');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /3 model sessions, 60 tokens, \$0\.06/, 'every step of every session is added up');
+    assert.match(s.read('docs/reviews/p.md'), /^PASS/, 'the reply is the last message, not the words before it');
+    assert.ok(s.calls().every((c) => c.startsWith('here ')), 'opencode takes its directory from PWD');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a session that reports an error names it', () => {
+  const s = setup({ FAKE_ERROR: '1' }, { fake: FAKE_OPENCODE });
+  try {
+    const r = s.drive('--host', 'opencode', '--max-concurrent', '1');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /the worker session did not finish: no provider/);
   } finally {
     s.cleanup();
   }

@@ -62,7 +62,7 @@ export default {
   agentFile: ({ role }) => ({ file: `.claude/agents/${role}.md` }),
 
   // One headless session, as a command to start (runs/drive.mjs starts it; nothing runs here).
-  // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, extraArgs } -> { command, args, env }.
+  // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, extraArgs } -> { command, args, env, stdin?, sharedCached }.
   // `shared` is the layer the sessions of a wave have in common: it goes into the system prompt, which this host caches to its end,
   // so a sibling with the same layer reads it from the cache. `env` is added to the caller's environment.
   headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, extraArgs = [] }) {
@@ -75,6 +75,7 @@ export default {
         // The caller's extra arguments, without a tool allowance for a read-only session: a reviewer keeps the read tools it was given.
         ...(readOnly ? withoutAllowedTools(extraArgs) : extraArgs)],
       env: shortCache ? SHORT_CACHE_ENV : {},
+      sharedCached: true,
     };
   },
 

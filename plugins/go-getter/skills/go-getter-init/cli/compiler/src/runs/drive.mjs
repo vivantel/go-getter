@@ -6,7 +6,7 @@
 //
 // It calls this package's own commands (plan run, wave, brief, finish-step, review-packet, stop), so each rule stays in one place.
 // How a session is started and read is the host's (hosts/<host>.mjs: agentFile, headlessSession, sessionEvent); nothing here names a
-// host. A host without those operations cannot be driven, and the drive says so.
+// host. A host that writes no result line gets its result added up from its events. A host without those operations cannot be driven, and the drive says so.
 // Limits of the prototype: the workers share one checkout, nothing is pushed and no pull request is opened.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -36,20 +36,31 @@ function exec(cmd, args, { cwd, env = process.env } = {}) {
 }
 
 // One headless session, read as it streams: `onFirst(usage)` fires at its first reply (the moment its prompt prefix is in the cache,
-// so siblings that share the prefix may start), and the session's result object is the last line that holds one.
-function streamSession(cmd, args, { cwd, onFirst, env = process.env, read }) {
+// so siblings that share the prefix may start). The session's result is the last line that holds one; for a host that writes no such
+// line, it is the last message's text with the usage of every step added up. `stdin` is written to the session, when the host has one.
+function streamSession(cmd, args, { cwd, onFirst, env = process.env, read, stdin }) {
   return new Promise((resolve) => {
     let buffer = '';
     let stderr = '';
     let result = null;
     let first = false;
+    let error = null;
+    let text = '';
+    let message = null;
+    let usage = null;
     const fire = (at) => { if (!first) { first = true; onFirst?.(at ?? null); } };
     const take = (line) => {
       const event = read(line);
       if (event.first) fire(event.first);
       if (event.result) result = event.result;
+      if (event.error) error = event.error;
+      if (event.usage) usage = { tokens: (usage?.tokens ?? 0) + event.usage.tokens, usd: (usage?.usd ?? 0) + event.usage.usd };
+      if (event.text !== undefined) { text = event.message === message ? text + event.text : event.text; message = event.message; }
     };
-    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { cwd, env, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    // A session that ends before it has read its prompt closes the pipe: its exit code says what happened.
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(stdin);
     child.stdout.on('data', (d) => {
       buffer += d;
       const lines = buffer.split('\n');
@@ -57,7 +68,7 @@ function streamSession(cmd, args, { cwd, onFirst, env = process.env, read }) {
       lines.forEach(take);
     });
     child.stderr.on('data', (d) => { stderr += d; });
-    const end = (code) => { take(buffer); fire(null); resolve({ code, result, stderr }); };
+    const end = (code) => { take(buffer); fire(null); resolve({ code, result: result ?? (usage && !error ? { text, ...usage } : null), stderr, error, usage }); };
     child.on('error', () => end(127));
     child.on('close', (code) => end(code ?? 1));
   });
@@ -143,20 +154,27 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   if (first?.stop) return stop(`${first.stop.code} (${first.stop.class}): ${first.stop.reason}`);
   if (opened.code !== 0 && !first) return stop(firstLine(opened.stderr) || `plan run exited ${opened.code}`);
 
+  // Why the last session that did not finish failed, as far as it said.
+  let failure = '';
+  const whyNot = () => (failure ? `: ${failure}` : '');
+
   // One headless session; its text reply, or null when it did not run to an end.
   const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst, longLived = false, expectHit = false, quiet = false }) => {
     const call = hostOp(host, 'headlessSession', { role, roleDefined: roleDefined(role), prompt, shared, readOnly, addDir, shortCache: !longLived, extraArgs: hostArgs });
     const started = Date.now();
     let firstRead = null;
     let firstAfter = null;
-    const r = await streamSession(bin ?? call.command, call.args, { cwd: project, env: { ...process.env, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
+    const r = await streamSession(bin ?? call.command, call.args, { cwd: project, stdin: call.stdin, env: { ...process.env, PWD: project, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
       onFirst: (at) => { firstRead = at?.cacheRead ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
-    const usage = { tokens: r.result?.tokens ?? 0, usd: r.result?.usd ?? 0 };
+    const spent = r.result ?? r.usage;
+    const usage = { tokens: spent?.tokens ?? 0, usd: spent?.usd ?? 0 };
     // A worker that started after a sibling's first reply and read nothing from the cache lost the shared layer: said, never assumed.
-    const missed = expectHit && firstRead === 0;
+    const missed = expectHit && call.sharedCached && firstRead === 0;
     sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, firstRead, firstAfter, missed, ping: quiet, ...usage });
     if (!quiet) log(`drive: ${role} ${label}: exit ${r.code}, ${usage.tokens} tokens, $${usage.usd.toFixed(2)}${missed ? '; it MISSED the shared layer in the cache' : ''}`);
-    return r.code === 0 && r.result ? r.result.text : null;
+    if (r.code === 0 && r.result) return r.result.text;
+    failure = firstLine(r.error ?? r.stderr);
+    return null;
   };
 
   const briefOf = async (id) => parse((await cli('plan', 'brief', id, rel, '--json')).stdout);
@@ -197,7 +215,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const reply = await session({ role, shared, onFirst, expectHit: expectHit || attempt > 0, longLived: briefs.some((b) => isHeavy(b.tail)), label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
-      if (reply === null) { trouble = 'the worker session did not finish'; continue; }
+      if (reply === null) { trouble = `the worker session did not finish${whyNot()}`; continue; }
       if (handoffResult(reply) === 'BLOCKED') { trouble = reply; continue; }
       trouble = null;
       for (const b of briefs) {
@@ -228,7 +246,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
       if (packet.code !== 0) return `review step ${id}: ${firstLine(packet.stderr)}`;
       const reply = await session({ role: 'reviewer', label: `step ${id}${round ? ' (second round)' : ''}`, readOnly: true, addDir: out,
         prompt: `${packetBlock(out)}Review a change: its spec, its diff and the rules that can apply are above, from ${out}; read the files of the repository they name as you need them. Nothing tells you the author's reasoning, on purpose.\n${REVIEW_ASK}\n${brief?.tail ?? ''}\nReply ${REVIEW_FORMAT}.` });
-      if (reply === null) return `review step ${id}: the reviewer session did not finish`;
+      if (reply === null) return `review step ${id}: the reviewer session did not finish${whyNot()}`;
       rounds.push(reply.trim());
       const important = importantFindings(reply);
       if (reviewVerdict(reply) !== 'BLOCK' && !important.length) break;
@@ -262,6 +280,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   // A step that needs a person is parked with its reason and everything else goes on: the person is asked once, for all of them.
   const parked = new Map();
   let held = [];
+  const { sharedCached } = hostOp(host, 'headlessSession', { role: 'implementer', prompt: '' });
   const instructions = ['AGENTS.md', 'CLAUDE.md'].filter((f) => existsSync(path.join(project, f))).slice(0, 1);
   for (let told = false; ; told = true) {
     const scheduled = parse((await cli('plan', 'wave', rel, '--json')).stdout);
@@ -280,7 +299,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     const sharedFiles = [...new Set([...instructions, ...workers.flatMap((g) => g.files).filter((f, _, all) => all.filter((x) => x === f).length > 1)])];
     const shared = fileBlock(project, sharedFiles);
     // Warm first: with a layer worth it, one worker starts alone and its siblings follow at its first reply, when the layer is cached.
-    const warm = workers.length > 1 && shared.length >= WARM_MIN_CHARS;
+    const warm = sharedCached && workers.length > 1 && shared.length >= WARM_MIN_CHARS;
     let release;
     const warmed = new Promise((r) => { release = r; });
     const order = [...workers, ...groups.filter(isReview)];
