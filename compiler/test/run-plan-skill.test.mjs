@@ -90,7 +90,7 @@ const DELEGATION = {
   'one warmer, then the rest': /warm/i,
   'a worker never pushes or waits on CI': /never push/i,
   'cleanup of what the run created': /cleanup/i,
-  '3 agents by default, the project answer overrides': /3 by default[\s\S]*max-concurrent/,
+  '5 agents by default, the project answer overrides': /5 by default[\s\S]*max-concurrent/,
   'cache lifetime chosen per brief': /1 hour[\s\S]*over 5 minutes[\s\S]*5 minutes/,
   'the warmed prefix is byte-identical': /prefix is byte-identical/,
   'compact between clusters, not inside one': /between clusters, not inside one/,

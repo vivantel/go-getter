@@ -21,7 +21,7 @@ const repo = (files) => {
 };
 const ids = (list) => list.map((x) => x.unit.split('#')[1]);
 const agent = (id) => ({ kind: 'agent', id });
-const FLOW = { pickAmong: 1, wipPerWorker: 3, wipPerFeature: null };
+const FLOW = { pickAmong: 1, wipPerWorker: 5, wipPerFeature: null };
 const step = (id, extra = '', body = '') => `### ${id} Step ${id} — [ ]\nClass: implement · Needs: none · Scope: src/${id.toLowerCase()}/** · Check: \`true\`${extra}\n${body}\n`;
 
 test('a step inherits the priority of its plan, and its own wins', () => {
@@ -67,7 +67,7 @@ test('workers with different ids pick among the first k, the same worker picks t
 });
 
 test('pack answers set k and the limits; the worker limit defaults to max-concurrent', () => {
-  assert.deepEqual(flowConfig({}), { pickAmong: 5, wipPerWorker: 3, wipPerFeature: null });
+  assert.deepEqual(flowConfig({}), { pickAmong: 5, wipPerWorker: 5, wipPerFeature: null });
   assert.deepEqual(flowConfig({ 'max-concurrent': '10', 'pick-among': '2', 'wip-per-worker': 'max-concurrent', 'wip-per-feature': '4' }), { pickAmong: 2, wipPerWorker: 10, wipPerFeature: 4 });
   assert.equal(flowConfig({ 'max-concurrent': '10', 'wip-per-worker': '2' }).wipPerWorker, 2);
 });

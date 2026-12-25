@@ -45,13 +45,13 @@ test('run next never returns a step whose Needs are not done', () => {
   } finally { s.cleanup(); }
 });
 
-test('run next returns at most the free slots (default limit 3 without an adopted pack)', () => {
-  const steps = [1, 2, 3, 4, 5].map((i) => step(i, { todo: `edit src/f${i}.mjs.` }));
-  const s = setup(steps, ['1', '2', '3', '4', '5']);
+test('run next returns at most the free slots (default limit 5 without an adopted pack)', () => {
+  const steps = [1, 2, 3, 4, 5, 6, 7].map((i) => step(i, { todo: `edit src/f${i}.mjs.` }));
+  const s = setup(steps, ['1', '2', '3', '4', '5', '6', '7']);
   try {
-    assert.deepEqual(nextInRun(s.dir, { record: false }).steps.map((x) => x.id), ['1', '2', '3']);
+    assert.deepEqual(nextInRun(s.dir, { record: false }).steps.map((x) => x.id), ['1', '2', '3', '4', '5']);
     execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: s.dir });
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'b1', path.join(s.dir, '..', 'w1')], { cwd: s.dir });
-    assert.deepEqual(nextInRun(s.dir, { record: false }).steps.map((x) => x.id), ['1', '2'], 'one slot is taken by a linked worktree');
+    assert.deepEqual(nextInRun(s.dir, { record: false }).steps.map((x) => x.id), ['1', '2', '3', '4'], 'one slot is taken by a linked worktree');
   } finally { s.cleanup(); }
 });

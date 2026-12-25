@@ -25,7 +25,7 @@ const RULES = {
   'the critical path comes from Needs': /critical path[^\n]*`Needs`/i,
   'the parallel mark is on the heading': /### 1\.2 Title — \[ \]‖/,
   'overlapping paths never share a wave': /owned paths overlap never share a wave[^\n]*(merge|order)/i,
-  '3 agents by default, the project answer overrides': /at most 3 agents at once by default[^\n]*`max-concurrent`/i,
+  '5 agents by default, the project answer overrides': /at most 5 agents at once by default[^\n]*`max-concurrent`/i,
   'a wider wave splits, longest chain first': /sub-waves[^\n]*longest chain first/i,
   'the metadata line': /^Class: <class> · Effort: <level> · Needs: <[^>]+> · Check: /m,
   'the owner values the parser accepts': /`Owner:` is `human`, `agent` or `either`/,
