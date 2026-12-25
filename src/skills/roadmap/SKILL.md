@@ -103,7 +103,7 @@ The rules for clusters, slots, briefs and review are in `../../shared/delegation
 
 1. Draw the dependency graph first: a step needs another only when it uses its result. Then cut it into waves: steps that can run at once form a wave and carry `‖`. The critical path is the longest chain through `Needs`; name it in the plan.
 2. Steps whose owned paths overlap never share a wave: merge them into one cluster (one agent, one step or a chain of steps) or order them with `Needs`. Shared, lock and generated files belong to one step.
-3. Plan at most 3 agents at once by default (the project's `max-concurrent` answer overrides), reviewers included, each cluster in its own slot. A wider wave splits into sub-waves, longest chain first: a step of the later sub-wave names in `Needs` the step whose slot it takes, and its `Context` says the need is for the slot only. Leave these slot needs out of the critical path.
+3. Plan at most 5 agents at once by default (the project's `max-concurrent` answer overrides), reviewers included, each cluster in its own slot. A wider wave splits into sub-waves, longest chain first: a step of the later sub-wave names in `Needs` the step whose slot it takes, and its `Context` says the need is for the slot only. Leave these slot needs out of the critical path.
 4. Put a "Run order" block near the top: the waves side by side, each step with its cluster, then the critical path. A wave is not a `## Phase` heading: a run stops at the end of a phase, so use phases for units of delivery.
 5. Write steps in run order: no step before one it needs, and an `Owner: human` or `Class: plan` step after every step that does not wait for it, because a run stops at the first unfinished step in the file.
 

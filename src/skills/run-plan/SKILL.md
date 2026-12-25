@@ -21,7 +21,7 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 
 `go-getter plan wave <plan>` prints the waves of the open steps: per wave its groups (one cluster each), each `inline` or `delegate`, with executor, model and `warm`. Never group steps by hand. A step under `held` is never spawned; `plan run` alone decides stops and the next step.
 
-- Run a whole wave in one turn, up to the cap (3 agents by default): one agent per `delegate` group; an `inline` group is yours. Groups come from each step's `Run:` line. Delegate to the role its `Executor:` names, without naming a model, so that routing picks one (a `Data:` step differs: `../../shared/delegation.md`, Decide). Push, CI watches, dispatch and merge are always yours.
+- Run a whole wave in one turn, up to the cap (5 agents by default): one agent per `delegate` group; an `inline` group is yours. Groups come from each step's `Run:` line. Delegate to the role its `Executor:` names, without naming a model, so that routing picks one (a `Data:` step differs: `../../shared/delegation.md`, Decide). Push, CI watches, dispatch and merge are always yours.
 - `go-getter plan brief <step> <plan>` prints each brief as a shared head and the step's tail: paths, never pasted content. Add the slot and the tracking file. An agent role that writes already holds the head: send it the tail only.
 - `warm` marks three or more groups with one head: spawn one warmer, then the rest after its first tool call.
 - A writing agent's or reviewer's handoff is checked by `go-getter hook handoff-check`, by the hook only in the checkout that opened the run (`../../shared/delegation.md`, Parent): read the verdict line, never a transcript.

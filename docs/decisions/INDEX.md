@@ -219,6 +219,7 @@ draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to
 draft-delegation-rules-are-shared,"The delegation rules are one shared file that lays plans out and runs them","coordination, agent-roles, cost",active
 draft-explain-records-answers,"explain may record the answers and carries out the instructed ones; one shared protocol shapes every question to a person","packaging, coordination, eval",active
 draft-explain-skill-and-shared-ask-protocol,"An explain skill asks the decisions a conversation left open; one shared protocol shapes every question to a person","packaging, coordination, eval",superseded
+draft-five-agents-by-default,"A project with no answer runs five agents at once","practice-packs, agent-roles, harness",draft
 draft-h14-one-intent-reader-resolves-approvals-against-the-last-proposal,"One small-model reader turns what the user typed into release, grant, revoke or approve, and resolves ""go ahead"" against the agent's last proposal","hooks, enforcement, security",draft
 draft-h4-policy-files-and-approvals-store-are-not-agent-writable,"The pre-tool hook asks a person before any call changes an active guardrail or an accepted decision, and reads the shell's working directory for the approvals store","enforcement, hooks",draft
 draft-no-release-approval,"A release needs no approval: running go-getter release --batch is the owner's act","hooks, enforcement, positioning",active

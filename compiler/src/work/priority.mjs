@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { orchestrationData } from './ops.mjs';
 
-export const FLOW_DEFAULTS = { pickAmong: 5, maxConcurrent: 3 };
+export const FLOW_DEFAULTS = { pickAmong: 5, maxConcurrent: 5 };
 
 const positive = (v) => (/^[1-9][0-9]*$/.test(String(v ?? '').trim()) ? Number(v) : null);
 
