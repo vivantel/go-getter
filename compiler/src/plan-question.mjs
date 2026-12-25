@@ -20,7 +20,9 @@ const SUFFIX = ' so it can run?';
 
 // Text from the plan is data in a question a person decides on: no control or direction characters, one line, cut short, and
 // always after the facts go-getter states itself.
-const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+// A step id is shown as it is, so it must look like one.
+const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
 const shown = (value, max) => {
   const line = String(value ?? '').replace(new RegExp(UNSHOWABLE, 'gu'), ' ').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -40,11 +42,12 @@ export function approvalQuestion(file, env = process.env) {
   const sheet = buildSheet(root, abs);
   const id = approvalId(path.relative(root, abs).split(path.sep).join('/'), stepHashes(text));
   const before = approvalStatus(abs, env);
+  if ([...steps.map((s) => s.id), ...(before.changed ?? []), ...(before.removed ?? [])].some((i) => !STEP_ID.test(i))) throw new Error('a step id cannot be shown in a question; fix the id, or a person runs: ! go-getter plan approve <plan>');
   const covers = [
     `Command shapes it may use: ${sheet.shapes.join(', ') || 'none'}.`,
     `Caps: ${sheet.hours} hours, ${sheet.spendCapUsd ? `spend $${sheet.spendCapUsd}` : 'no spend cap'}. Delivery: ${sheet.delivery}. Empty run: ${sheet.emptyRun}.`,
     ...(before.state === 'stale' ? [`Approved before; since then changed: ${before.changed.join(', ') || 'none'}, removed: ${before.removed.join(', ') || 'none'}.`] : []),
-    `${steps.length} step${steps.length > 1 ? 's' : ''}: ${listed(steps.map((s) => `${s.id} ${shown(s.title, 60)}`), 20)}.`,
+    `${steps.length} step${steps.length > 1 ? 's' : ''}: ${listed(steps.map((s) => `${s.id} "${shown(s.title, 60)}"`), 20)}.`,
     `Waits for you: ${listed(sheet.longLead.map((l) => `${l.step} (${shown(l.what, 60)})`), 10)}.`,
     `Defaults from the plan: ${listed(sheet.defaults.map((d) => `"${shown(d, 120)}"`), 6)}.`,
     'What each step does is in the file.',
@@ -63,7 +66,9 @@ export function approvalQuestion(file, env = process.env) {
 // The pre-tool hook notes each approval question it let through, and only an answer to a noted one counts: had that hook
 // failed or been skipped, a call could have carried its own answer.
 const askedFile = (env) => path.join(storeDir(env), 'plan-questions.json');
-const askKey = (payload, input) => createHash('sha256').update(JSON.stringify([payload?.session_id ?? '', payload?.tool_use_id ?? '', input?.questions ?? []])).digest('hex');
+// The host hands the two hooks the same questions, not always with their fields in the same order.
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const askKey = (payload, input) => createHash('sha256').update(JSON.stringify([payload?.session_id ?? '', payload?.tool_use_id ?? '', sorted(input?.questions ?? [])])).digest('hex');
 function asked(env) {
   try { return [].concat(JSON.parse(readFileSync(askedFile(env), 'utf8'))); } catch { return []; }
 }

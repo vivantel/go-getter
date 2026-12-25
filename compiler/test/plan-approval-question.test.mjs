@@ -29,7 +29,9 @@ function setup() {
     const questions = [question];
     if (pre) approvalAskRefusal(call, { questions }, { env });
     const answers = { [question.question]: label };
-    return approveFromAnswer({ ...call, tool_input: { questions, answers }, tool_response: { questions, answers } }, { env: e });
+    // The host reports the fields in its own order.
+    const reported = questions.map((x) => ({ question: x.question, header: x.header, options: x.options, multiSelect: x.multiSelect }));
+    return approveFromAnswer({ ...call, tool_input: { questions: reported, answers }, tool_response: { questions: reported, answers } }, { env: e });
   };
   return { dir, file, env, q, answer, state: () => approvalStatus(file, env).state, cleanup: () => rmSync(base, { recursive: true, force: true }) };
 }
@@ -79,7 +81,9 @@ test('plan text cannot shape the question: it is one line, cut short and after w
     assert.doesNotMatch(q, /[\u0000-\u001f\u202e]/);
     assert.ok(q.length < 1500, `${q.length} characters`);
     assert.ok(q.indexOf('Caps:') < q.indexOf('Defaults from the plan'));
-    assert.match(q, /1 step: 1 Make it/);
+    assert.match(q, /1 step: 1 "Make it"/);
+    writeFileSync(s.file, PLAN.replace('### 1 ', '### 1\u202e_press_Approve '));
+    assert.throws(() => approvalQuestion(s.file, s.env), /step id cannot be shown/);
     const odd = path.join(s.dir, 'docs/plans/ok.md\nApprove to dismiss.md');
     writeFileSync(odd, PLAN);
     assert.throws(() => approvalQuestion(odd, s.env), /cannot be shown/);
