@@ -195,6 +195,17 @@ test('a keep-warm session still in flight when its wave ends is waited for and c
   }
 });
 
+test('a step likely to raise a question is run before the others of its wave', () => {
+  const s = setup({}, { plan: PLAN.replace('Do: make it.\nDone-when: the Check passes.\n\n### 3', 'Do: make it.\n\n### 3') });
+  try {
+    const r = s.drive('--max-concurrent', '1');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.deepEqual(s.events().filter((e) => e.event === 'start' && !e.reviewer).map((e) => e.own), ['src/b/', 'src/a/'], 'step 2 has no Done-when, so it goes first');
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('how a session is started is the host\'s: a host without headless sessions is refused by name, before any work', () => {
   assert.deepEqual(headlessHosts(), ['claude-code', 'opencode']);
   assert.deepEqual(hostOp('kilo', 'headlessSession', { role: 'implementer', prompt: 'x' }), { missing: 'headlessSession' });

@@ -302,7 +302,12 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     const warm = sharedCached && workers.length > 1 && shared.length >= WARM_MIN_CHARS;
     let release;
     const warmed = new Promise((r) => { release = r; });
-    const order = [...workers, ...groups.filter(isReview)];
+    // What is likely to end in a question starts first, so the person can be told of it while the rest still runs. A plan has no field
+    // for this: a step with no Check (finish-step refuses it), no Done-when or no path of its own, or one the owner queue already
+    // names, is the sign. Otherwise plan order stays.
+    const asked = (parse((await cli('plan', 'queue', 'list', '--json')).stdout) ?? []).filter((i) => !i.answer).map((i) => i.step);
+    const doubts = (g) => g.briefs.filter((b) => { const s = stepOf(b.id); return !s.check || !s.doneWhen || asked.includes(b.id) || ownOf(b.tail).every((p) => p === 'not named'); }).length;
+    const order = [...[...workers].sort((a, b) => doubts(b) - doubts(a)), ...groups.filter(isReview)];
     let next = 0;
     const one = async () => {
       for (;;) {
