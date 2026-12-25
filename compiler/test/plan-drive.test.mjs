@@ -19,22 +19,30 @@ const FAKE = `#!/usr/bin/env node
 const fs = require('node:fs'); const path = require('node:path');
 const a = process.argv.slice(2); const prompt = a[a.indexOf('-p') + 1];
 const reviewer = a.includes('Read,Glob,Grep');
-fs.appendFileSync(path.join(__dirname, 'calls.log'), (reviewer ? 'reviewer' : 'worker') + ' ' + JSON.stringify(a.filter((x) => x !== prompt)) + '\\n');
+const sys = a.includes('--append-system-prompt') ? a[a.indexOf('--append-system-prompt') + 1] : '';
+const log = (o) => fs.appendFileSync(path.join(__dirname, 'events.log'), JSON.stringify({ at: Date.now(), pid: process.pid, ...o }) + '\\n');
+fs.appendFileSync(path.join(__dirname, 'calls.log'), (reviewer ? 'reviewer' : 'worker') + ' ' + JSON.stringify(a.filter((x) => x !== prompt && x !== sys)) + '\\n');
+log({ event: 'start', reviewer, own: (/^Own: (.+)$/m.exec(prompt) || [])[1], sys: sys.length, sysHasAgents: sys.includes('===== AGENTS.md ====='), promptHasSpec: prompt.includes('===== docs/spec-a.md =====') });
+console.log(JSON.stringify({ type: 'assistant', message: { usage: { cache_read_input_tokens: 123 } } }));
+log({ event: 'first' });
+if (process.env.FAKE_SLOW) { const until = Date.now() + Number(process.env.FAKE_SLOW); while (Date.now() < until); }
 let result;
+const blockedPath = process.env.FAKE_BLOCK && prompt.includes('Own: ' + process.env.FAKE_BLOCK);
 if (reviewer) result = process.env.FAKE_REVIEW || 'PASS\\nnone';
-else if (process.env.FAKE_MODE === 'blocked') result = 'result: BLOCKED, a file outside Own is needed\\nproven: none\\nnext: ask the owner';
+else if (process.env.FAKE_MODE === 'blocked' || blockedPath) result = 'result: BLOCKED, a file outside Own is needed\\nproven: none\\nnext: ask the owner';
 else {
   for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
   result = 'result: DONE\\nproven: true=0\\nnext: none';
 }
-console.log(JSON.stringify({ result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
+console.log(JSON.stringify({ type: 'result', result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
 `;
 
-function setup(extraEnv = {}) {
+function setup(extraEnv = {}, { plan = PLAN, files = {} } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'gg-drive-')));
   const dir = path.join(base, 'proj');
   mkdirSync(path.join(dir, 'docs/plans'), { recursive: true });
-  writeFileSync(path.join(dir, 'docs/plans/p.md'), PLAN);
+  writeFileSync(path.join(dir, 'docs/plans/p.md'), plan);
+  for (const [name, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); }
   const fake = path.join(base, 'fake-claude');
   writeFileSync(fake, FAKE);
   chmodSync(fake, 0o755);
@@ -48,6 +56,7 @@ function setup(extraEnv = {}) {
   return {
     dir, git,
     read: (p) => readFileSync(path.join(dir, p), 'utf8'),
+    events: () => (existsSync(path.join(base, 'events.log')) ? readFileSync(path.join(base, 'events.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     calls: () => (existsSync(path.join(base, 'calls.log')) ? readFileSync(path.join(base, 'calls.log'), 'utf8').trim().split('\n') : []),
     drive: (...args) => spawnSync(process.execPath, [cli, 'plan', 'drive', 'docs/plans/p.md', ...args], { cwd: dir, env, encoding: 'utf8' }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
@@ -77,13 +86,13 @@ test('a drive runs each group in one session, commits, checks, reviews, and ends
   }
 });
 
-test('a worker that is BLOCKED twice stops the drive, with the step named and nothing marked', () => {
+test('a worker that is BLOCKED twice is parked with its step named and nothing marked', () => {
   const s = setup({ FAKE_MODE: 'blocked' });
   try {
     const r = s.drive('--max-concurrent', '1');
     assert.equal(r.status, 1, r.stdout);
-    assert.match(r.stdout, /drive: stopped \(step 1: result: BLOCKED/);
-    assert.equal(s.calls().length, 2, 'one worker and one second worker, then no more');
+    assert.match(r.stdout, /^- step 1 \(parked by the drive\): step 1: result: BLOCKED/m);
+    assert.equal(s.calls().length, 4, 'one worker and one second worker per step, then no more');
     assert.doesNotMatch(s.read('docs/plans/p.md'), /\[x\]/);
   } finally {
     s.cleanup();
@@ -112,4 +121,49 @@ test('the replies are read by their first word and their fields', () => {
   assert.equal(verdictFirst('fine'), 'NOTES\nfine');
   assert.deepEqual(importantFindings('PASS\na:1, nit, x\nb:2, important, y'), ['b:2, important, y']);
   assert.deepEqual(sessionUsage({ total_cost_usd: 1.5, modelUsage: { a: { inputTokens: 1, outputTokens: 1 }, b: { cacheReadInputTokens: 5, cacheCreationInputTokens: 3 } } }), { tokens: 10, usd: 1.5 });
+});
+
+// Six steps: 2 is blocked by its worker, 3 needs 2; 4 is the owner's, 5 needs 4; 1 and 6 need nothing.
+const hitlStep = (id, needs, dir, owner = 'agent') => `### ${id} Make ${dir} — [ ]\nClass: implement · Effort: low · Needs: ${needs} · Check: \`test -f src/${dir}/made.txt\`\nOwner: ${owner}\nScope: src/${dir}/\nRun: Wave ${id} · Cluster: c${id} · Owns: src/${dir}/ · Executor: implementer\nDo: make it, as docs/spec-a.md says.\nDone-when: the Check passes.\n`;
+const HITL = `# P — plan\n\n**Status legend**: x\n\n${[hitlStep('1', 'none', 'a'), hitlStep('2', 'none', 'b'), hitlStep('3', '2', 'c'), hitlStep('4', 'none', 'd', 'human'), hitlStep('5', '4', 'e'), hitlStep('6', 'none', 'f')].join('\n')}`;
+
+test('what needs a person is parked and asked once, while every step that does not need it runs', () => {
+  const s = setup({ FAKE_BLOCK: 'src/b/' }, { plan: HITL, files: { 'docs/spec-a.md': 'the spec\n' } });
+  try {
+    const r = s.drive();
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /known before any work: step 4 needs a person/, 'a step the plan holds for a person is said before the work starts');
+    assert.match(r.stdout, /^needs you: 2 items, in one stop$/m);
+    assert.match(r.stdout, /^- step 4 \(held by the plan\): [^\n]*; keeps step 5 from running$/m);
+    assert.match(r.stdout, /^- step 2 \(parked by the drive\): [^\n]*BLOCKED[^\n]*; keeps step 3 from running$/m);
+    assert.match(r.stdout, /^continue with: go-getter plan drive docs\/plans\/p\.md$/m);
+    assert.match(r.stdout, /^meter: interruptions 1, items 2, steps done 2, steps waiting 4$/m);
+    const plan = s.read('docs/plans/p.md');
+    for (const id of ['1', '6']) assert.match(plan, new RegExp(`^### ${id} .*\\[x\\]`, 'm'), `step ${id} ran although others wait`);
+    for (const id of ['2', '3', '4', '5']) assert.doesNotMatch(plan, new RegExp(`^### ${id} .*\\[x\\]`, 'm'), `step ${id} waits`);
+    assert.match(plan, /blocking [^\n]*step 2 did not finish/, 'the parked step is in the owner queue of the State section');
+    const owned = s.events().filter((e) => e.event === 'start').map((e) => e.own).sort();
+    assert.deepEqual(owned, ['src/a/', 'src/b/', 'src/b/', 'src/f/'], 'no session for a step behind a waiting one');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('workers get the shared files in the system prompt and their own in the prompt; with a layer worth it, one starts first', () => {
+  const s = setup({ FAKE_SLOW: '300' }, { plan: HITL.replace('Owner: human', 'Owner: agent'), files: { 'docs/spec-a.md': `${'the spec. '.repeat(900)}\n`, 'AGENTS.md': 'Project rules.\n' } });
+  try {
+    const r = s.drive('--max-concurrent', '4');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const starts = s.events().filter((e) => e.event === 'start');
+    const wave1 = starts.slice(0, 4);
+    assert.ok(wave1.every((e) => e.sysHasAgents && e.sys > 8000), 'the instruction file and the file every step names are the shared layer');
+    assert.equal(new Set(wave1.map((e) => e.sys)).size, 1, 'the same bytes for every worker of the wave');
+    assert.ok(wave1.every((e) => !e.promptHasSpec), 'a shared file is not repeated in the prompt');
+    const firstReply = s.events().find((e) => e.event === 'first' && e.pid === wave1[0].pid).at;
+    assert.ok(wave1.slice(1).every((e) => e.at >= firstReply), 'the siblings start at the first worker\'s first reply, not before');
+    assert.match(r.stdout, /first request read 123 tokens from cache after [\d.]+ s/);
+    assert.match(r.stdout, /^meter: interruptions 0, items 0, steps done 6, steps waiting 0$/m);
+  } finally {
+    s.cleanup();
+  }
 });

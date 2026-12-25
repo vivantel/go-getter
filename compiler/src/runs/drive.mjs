@@ -9,7 +9,7 @@
 // is pushed and no pull request is opened.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { readPlan, stemOf } from '../plan.mjs';
 import { cleanGitEnv, defaultBranch } from '../git-env.mjs';
@@ -38,6 +38,53 @@ function exec(cmd, args, { cwd, env = process.env } = {}) {
 // The caller's extra arguments without any `--allowedTools <list>`: a reviewer keeps the read-only tools the drive gives it.
 const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]ools$/.test(a) && !/^--allowed-?[tT]ools$/.test(args[i - 1] ?? ''));
 
+// One headless session, read as it streams: `onFirst(usage)` fires at its first reply (the moment its prompt prefix is in the cache,
+// so siblings that share the prefix may start), and the session's result object is the last line that holds one.
+function streamSession(cmd, args, { cwd, onFirst }) {
+  return new Promise((resolve) => {
+    let buffer = '';
+    let stderr = '';
+    let result = null;
+    let first = false;
+    const fire = (usage) => { if (!first) { first = true; onFirst?.(usage ?? null); } };
+    const take = (line) => {
+      const o = parse(line);
+      if (!o) return;
+      if (o.type === 'assistant') fire(o.message?.usage);
+      if (typeof o.result === 'string') result = o;
+    };
+    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', (d) => {
+      buffer += d;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      lines.forEach(take);
+    });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const end = (code) => { take(buffer); fire(null); resolve({ code, result, stderr }); };
+    child.on('error', () => end(127));
+    child.on('close', (code) => end(code ?? 1));
+  });
+}
+
+// The files a brief names that the driver can hand over in the prompt: they exist, are inside the project, are not what the step
+// writes and are not the plan. A worker otherwise fetches each with a tool call of its own, into a cache no sibling can read.
+const MAX_FILE_CHARS = 60_000;
+export function namedFiles(project, tail, { own = [], skip = [] } = {}) {
+  const found = new Set();
+  for (const m of String(tail ?? '').matchAll(/[\w@.\/-]+\.[A-Za-z0-9]+/g)) {
+    const p = m[0].replace(/^\.\//, '').replace(/[.,;:]+$/, '');
+    if (p.startsWith('/') || p.includes('..') || skip.includes(p) || own.some((o) => p === o || p.startsWith(o.endsWith('/') ? o : `${o}/`))) continue;
+    const abs = path.join(project, p);
+    try { if (statSync(abs).isFile() && statSync(abs).size <= MAX_FILE_CHARS) found.add(p); } catch { /* not a file of the project */ }
+  }
+  return [...found].sort();
+}
+const GIVEN = 'The driver of this run read these files for you just now. They are current: do not read them again.';
+export const fileBlock = (project, files) => (files.length ? `${GIVEN}\n\n${files.map((f) => `===== ${f} =====\n${readFileSync(path.join(project, f), 'utf8').trimEnd()}`).join('\n\n')}` : '');
+// Below this size a shared layer is not worth a sibling's wait for the first worker's reply.
+const WARM_MIN_CHARS = 8000;
+
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const firstLine = (s) => String(s ?? '').trim().split('\n')[0];
 
@@ -57,6 +104,19 @@ export function sessionUsage(result) {
   const models = Object.values(result?.modelUsage ?? {});
   const tokens = models.reduce((n, m) => n + (m.inputTokens ?? 0) + (m.outputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0), 0);
   return { tokens, usd: result?.total_cost_usd ?? 0 };
+}
+
+// The review packet as text, so that the reviewer starts with it and makes no call to fetch it; a file too large to hand over is named.
+const MAX_PACKET_CHARS = 300_000;
+function packetBlock(out) {
+  const parts = [];
+  for (const name of ['spec.md', 'diff.patch', 'rules.md']) {
+    const p = path.join(out, name);
+    if (!existsSync(p)) continue;
+    const text = readFileSync(p, 'utf8');
+    parts.push(text.length <= MAX_PACKET_CHARS ? `===== ${name} =====\n${text.trimEnd()}` : `===== ${name} =====\n(too large to hand over: read ${p})`);
+  }
+  return parts.length ? `${parts.join('\n\n')}\n\n=====\n\n` : '';
 }
 
 export async function drive({ project, file, cliPath, claude = 'claude', claudeArgs = [], maxConcurrent = 3, log = (line) => console.error(line) }) {
@@ -86,20 +146,22 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
   if (opened.code !== 0 && !first) return stop(firstLine(opened.stderr) || `plan run exited ${opened.code}`);
 
   // One headless session; its text reply, or null when it did not run to an end.
-  const session = async ({ role, label, prompt, readOnly = false, addDir }) => {
+  const session = async ({ role, label, prompt, readOnly = false, addDir, shared = '', onFirst }) => {
     const hasRole = existsSync(path.join(project, '.claude', 'agents', `${role}.md`));
     // A worker session gets only the tools of its work: a top-level session otherwise carries every tool and skill of the host in each
     // request, which made a driven worker cost more than the same worker as a subagent.
-    const args = ['-p', prompt, '--output-format', 'json', ...(hasRole ? ['--agent', role] : []), '--disable-slash-commands',
+    // The shared layer goes into the system prompt: the host caches up to its end, so siblings with the same layer read it from cache.
+    const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', ...(hasRole ? ['--agent', role] : []), '--disable-slash-commands', ...(shared ? ['--append-system-prompt', shared] : []),
       ...(readOnly ? ['--tools', READ_TOOLS, '--permission-mode', 'default', '--allowedTools', READ_TOOLS] : ['--tools', WORK_TOOLS, '--permission-mode', 'acceptEdits']),
       ...(addDir ? ['--add-dir', addDir] : []), ...(readOnly ? withoutAllowedTools(claudeArgs) : claudeArgs)];
     const started = Date.now();
-    const r = await exec(claude, args, { cwd: project });
-    const result = parse(r.stdout);
-    const usage = sessionUsage(result);
-    sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, ...usage });
+    let firstRead = null;
+    let firstAfter = null;
+    const r = await streamSession(claude, args, { cwd: project, onFirst: (u) => { firstRead = u?.cache_read_input_tokens ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
+    const usage = sessionUsage(r.result);
+    sessions.push({ role, label, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, firstRead, firstAfter, ...usage });
     log(`drive: ${role} ${label}: exit ${r.code}, ${usage.tokens} tokens, $${usage.usd.toFixed(2)}`);
-    return r.code === 0 && typeof result?.result === 'string' ? result.result : null;
+    return r.code === 0 && r.result ? r.result.result : null;
   };
 
   const briefOf = async (id) => parse((await cli('plan', 'brief', id, rel, '--json')).stdout);
@@ -128,16 +190,18 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
   };
 
   // A group of work steps: one worker for the group; one more, with what went wrong, when it is BLOCKED or its Check is red.
-  const work = async (group) => {
-    const briefs = [];
-    for (const id of group.steps) briefs.push({ id, ...(await briefOf(id)) });
+  const work = async (group, { shared = '', sharedFiles = [], gate = null, onFirst } = {}) => {
+    const briefs = group.briefs;
     if (briefs.some((b) => !b.tail)) return `no brief for step ${group.steps.join(', ')}`;
+    const own = briefs.flatMap((b) => ownOf(b.tail));
+    const mine = fileBlock(project, [...new Set(briefs.flatMap((b) => namedFiles(project, b.tail, { own, skip: [rel, ...sharedFiles] })))]);
+    if (gate) await gate;
     const role = group.executor ?? 'implementer';
     const hasRole = existsSync(path.join(project, '.claude', 'agents', `${role}.md`));
-    const body = `${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}`;
+    const body = `${mine ? `${mine}\n\n=====\n\n` : ''}${hasRole ? '' : `${briefs[0].head}\n\n`}${briefs.map((b) => b.tail).join('\n\n')}\n\n${NO_COMMIT}`;
     let trouble = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const reply = await session({ role, label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
+      const reply = await session({ role, shared, onFirst, label: `step ${group.steps.join(', ')}${attempt ? ' (second worker)' : ''}`, prompt: trouble ? `${body}\n\nPrevious handoff or failure, from a worker before you; its files are in the checkout:\n${trouble}` : body });
       if (reply === null) { trouble = 'the worker session did not finish'; continue; }
       if (handoffResult(reply) === 'BLOCKED') { trouble = reply; continue; }
       trouble = null;
@@ -168,7 +232,7 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
       const packet = await cli('plan', 'review-packet', reviewed.join(','), rel, '--out', out, ...(since ? ['--since', since, '--findings', findingsFile] : ['--base', startSha]), '--json');
       if (packet.code !== 0) return `review step ${id}: ${firstLine(packet.stderr)}`;
       const reply = await session({ role: 'reviewer', label: `step ${id}${round ? ' (second round)' : ''}`, readOnly: true, addDir: out,
-        prompt: `Review a change. Read ${out}/spec.md, ${out}/diff.patch and ${out}/rules.md, and the files of the repository they name; nothing tells you the author's reasoning, on purpose.\n${REVIEW_ASK}\n${brief?.tail ?? ''}\nReply ${REVIEW_FORMAT}.` });
+        prompt: `${packetBlock(out)}Review a change: its spec, its diff and the rules that can apply are above, from ${out}; read the files of the repository they name as you need them. Nothing tells you the author's reasoning, on purpose.\n${REVIEW_ASK}\n${brief?.tail ?? ''}\nReply ${REVIEW_FORMAT}.` });
       if (reply === null) return `review step ${id}: the reviewer session did not finish`;
       rounds.push(reply.trim());
       const important = importantFindings(reply);
@@ -200,29 +264,83 @@ export async function drive({ project, file, cliPath, claude = 'claude', claudeA
   };
 
   const isReview = (group) => group.executor === 'reviewer' || group.steps.every((id) => stepOf(id)?.class === 'review');
-  for (;;) {
+  // A step that needs a person is parked with its reason and everything else goes on: the person is asked once, for all of them.
+  const parked = new Map();
+  let held = [];
+  const instructions = ['AGENTS.md', 'CLAUDE.md'].filter((f) => existsSync(path.join(project, f))).slice(0, 1);
+  for (let told = false; ; told = true) {
     const scheduled = parse((await cli('plan', 'wave', rel, '--json')).stdout);
     if (!scheduled) return stop('plan wave gave no answer');
-    const wave = scheduled.waves?.[0];
-    if (!wave) {
-      const held = scheduled.held?.[0];
-      if (held) return stop(`step ${held.step} is held: ${held.code}: ${held.reason}`);
-      break;
+    held = (scheduled.held ?? []).filter((h) => h.code !== 'needs-open' && h.code !== 'out-of-range');
+    if (!told) for (const h of held) log(`drive: known before any work: step ${h.step} needs a person (${h.code}): ${h.reason}`);
+    const groups = (scheduled.waves?.[0]?.groups ?? []).filter((g) => !g.steps.some((id) => parked.has(id)));
+    if (!groups.length) break;
+    for (const g of groups) {
+      g.briefs = [];
+      for (const id of g.steps) g.briefs.push({ id, ...(await briefOf(id)) });
+      g.files = isReview(g) ? [] : [...new Set(g.briefs.flatMap((b) => namedFiles(project, b.tail, { own: g.briefs.flatMap((x) => ownOf(x.tail)), skip: [rel] })))];
     }
-    for (let i = 0; i < wave.groups.length; i += maxConcurrent) {
-      const troubles = (await Promise.all(wave.groups.slice(i, i + maxConcurrent).map((g) => (isReview(g) ? review(g) : work(g))))).filter(Boolean);
-      if (troubles.length) return stop(troubles.join('; '));
-    }
+    // The shared layer of the wave's workers: the project's instruction file and every file two or more of them were going to read.
+    const workers = groups.filter((g) => !isReview(g));
+    const sharedFiles = [...new Set([...instructions, ...workers.flatMap((g) => g.files).filter((f, _, all) => all.filter((x) => x === f).length > 1)])];
+    const shared = fileBlock(project, sharedFiles);
+    // Warm first: with a layer worth it, one worker starts alone and its siblings follow at its first reply, when the layer is cached.
+    const warm = workers.length > 1 && shared.length >= WARM_MIN_CHARS;
+    let release;
+    const warmed = new Promise((r) => { release = r; });
+    const order = [...workers, ...groups.filter(isReview)];
+    let next = 0;
+    const one = async () => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        const g = order[index];
+        if (!g) return;
+        const trouble = isReview(g) ? await review(g)
+          : await work(g, { shared, sharedFiles, gate: warm && index > 0 ? warmed : null, onFirst: index === 0 ? release : undefined }).finally(index === 0 ? release : () => {});
+        if (trouble) for (const id of g.steps) parked.set(id, trouble);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(maxConcurrent, order.length)) }, one));
   }
-  await cli('plan', 'stop', rel);
-  return { ok: true, done, sessions };
+
+  // What waits for a person: the steps the plan holds for one, and the steps parked on the way. Each with what it keeps from running.
+  const steps = readPlan(file).steps;
+  const open = steps.filter((x) => x.state !== 'done');
+  const behind = (id) => {
+    const seen = new Set([id]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const x of open) if (!seen.has(x.id) && x.needs.some((n) => seen.has(String(n).replace(/^.*#/, '')))) { seen.add(x.id); grew = true; }
+    }
+    seen.delete(id);
+    return [...seen];
+  };
+  const items = [
+    ...held.map((h) => ({ step: h.step, kind: 'held by the plan', reason: h.reason, blocks: behind(h.step) })),
+    ...[...parked].map(([step, reason]) => ({ step, kind: 'parked by the drive', reason, blocks: behind(step) })),
+  ];
+  const waiting = new Set(items.flatMap((x) => [x.step, ...x.blocks]));
+  const meter = { interruptions: items.length ? 1 : 0, items: items.length, done: done.length, waiting: waiting.size };
+  if (!items.length) {
+    await cli('plan', 'stop', rel);
+    return { ok: true, done, sessions, items, meter };
+  }
+  for (const x of items.filter((y) => y.kind === 'parked by the drive')) {
+    await cli('plan', 'queue', 'add', '--class', 'blocking', '--step', x.step, '--question', `step ${x.step} did not finish: ${firstLine(x.reason)}`, '--proceeds', 'every step that does not need it was run');
+  }
+  await cli('plan', 'state', rel);
+  log(`drive: stopped once, for ${items.length} item${items.length > 1 ? 's' : ''}`);
+  return { ok: false, reason: `${items.length} item${items.length > 1 ? 's' : ''} need${items.length > 1 ? '' : 's'} a person`, done, sessions, items, meter, plan: rel };
 }
 
-export function driveReport({ ok, reason, done, sessions }) {
+export function driveReport({ ok, reason, done, sessions, items = [], meter = null, plan = '' }) {
   const tokens = sessions.reduce((n, s) => n + s.tokens, 0);
   const usd = sessions.reduce((n, s) => n + s.usd, 0);
   return [
-    ...sessions.map((s) => `${s.role} ${s.label}: ${s.seconds} s, ${s.tokens} tokens, $${s.usd.toFixed(2)}${s.exit ? `, exit ${s.exit}` : ''}`),
+    ...sessions.map((s) => `${s.role} ${s.label}: ${s.seconds} s, ${s.tokens} tokens, $${s.usd.toFixed(2)}${s.firstRead === null || s.firstRead === undefined ? '' : `, first request read ${s.firstRead} tokens from cache after ${s.firstAfter} s`}${s.exit ? `, exit ${s.exit}` : ''}`),
+    ...(items.length ? [`needs you: ${items.length} item${items.length > 1 ? 's' : ''}, in one stop`, ...items.map((x) => `- step ${x.step} (${x.kind}): ${String(x.reason).trim().split('\n')[0]}${x.blocks.length ? `; keeps step${x.blocks.length > 1 ? 's' : ''} ${x.blocks.join(', ')} from running` : ''}`), `continue with: go-getter plan drive ${plan}`] : []),
     `drive: ${ok ? 'finished' : `stopped (${reason})`}; steps done: ${done.length ? done.join(', ') : 'none'}; ${sessions.length} model sessions, ${tokens} tokens, $${usd.toFixed(2)}`,
+    ...(meter ? [`meter: interruptions ${meter.interruptions}, items ${meter.items}, steps done ${meter.done}, steps waiting ${meter.waiting}`] : []),
   ].join('\n');
 }
