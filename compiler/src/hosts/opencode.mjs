@@ -19,8 +19,12 @@ const READ_ONLY = [rule('*', 'deny'), ...['read', 'grep', 'glob'].map((a) => rul
 const NO_SUBAGENT = [rule('subagent', 'deny')];
 // The caller's inline config with these rules after its own, for every agent and for the session's one, so that no rule of the user's
 // overrides them.
-function configWith(base, role, rules) {
-  const config = parse(base ?? '') ?? {};
+// `base` is that config, or null when the caller's cannot be read: it is never dropped silently.
+const inlineConfig = (text) => {
+  const config = text?.trim() ? parse(text) : {};
+  return config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+};
+function configWith(config, role, rules) {
   const agent = config.agents?.[role] ?? {};
   return JSON.stringify({ ...config, permissions: [...(config.permissions ?? []), ...rules], agents: { ...config.agents, [role]: { ...agent, permissions: [...(agent.permissions ?? []), ...rules] } } });
 }
@@ -32,6 +36,8 @@ const headless = {
   headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, extraArgs = [], route = {}, forceModel = false, env = {} }) {
     if (forceModel) extraArgs = without(without(extraArgs, '--model'), '-m');
     const named = extraArgs.some((a) => a === '-m' || a === '--model' || a.startsWith('--model='));
+    const base = inlineConfig(env.OPENCODE_CONFIG_CONTENT);
+    if (!base) return { refused: 'OPENCODE_CONFIG_CONTENT is not a JSON object, so the rules of a session cannot be added to it; write it as plain JSON (no comments) or unset it' };
     return {
       command: 'opencode',
       // A title of its own, so that no model call is spent on naming the session.
@@ -39,7 +45,7 @@ const headless = {
         ...(route.model && !named ? ['--model', `${route.provider}/${route.model}`] : []),
         ...(readOnly ? extraArgs.filter((a) => a !== '--auto') : extraArgs)],
       stdin: shared ? `${shared}\n\n=====\n\n${prompt}` : prompt,
-      env: { OPENCODE_CONFIG_CONTENT: configWith(env.OPENCODE_CONFIG_CONTENT, role, readOnly ? READ_ONLY : NO_SUBAGENT) },
+      env: { OPENCODE_CONFIG_CONTENT: configWith(base, role, readOnly ? READ_ONLY : NO_SUBAGENT) },
       sharedCached: false,
     };
   },

@@ -13,7 +13,8 @@
 // workers share this checkout.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { readPlan, stemOf } from '../plan.mjs';
 import { cleanGitEnv, defaultBranch } from '../git-env.mjs';
@@ -94,6 +95,18 @@ function exec(cmd, args, { cwd, env = process.env } = {}) {
 // One headless session, read as it streams: `onFirst(usage)` fires at its first reply (the moment its prompt prefix is in the cache,
 // so siblings that share the prefix may start). The session's result is the last line that holds one; for a host that writes no such
 // line, it is the last message's text with the usage of every step added up. `stdin` is written to the session, when the host has one.
+// Detached children do not get the terminal's signals, so one handler passes them on to every session that runs.
+const running = new Set();
+const forward = (signal) => { for (const kill of running) kill(signal); process.exit(130); };
+function onSignals(kill) {
+  if (!running.size) for (const s of ['SIGINT', 'SIGTERM']) process.on(s, forward);
+  running.add(kill);
+  return () => {
+    running.delete(kill);
+    if (!running.size) for (const s of ['SIGINT', 'SIGTERM']) process.removeListener(s, forward);
+  };
+}
+
 // `timeoutMs` and `abort()` (the reason to end now, or null) end a session: its whole process group is killed.
 function streamSession(cmd, args, { cwd, onFirst, env = process.env, read, stdin, timeoutMs, abort }) {
   return new Promise((resolve) => {
@@ -124,10 +137,7 @@ function streamSession(cmd, args, { cwd, onFirst, env = process.env, read, stdin
       const why = Date.now() - started >= timeoutMs ? `the session ran past its limit of ${Math.round(timeoutMs / 1000)} s and was ended` : abort?.();
       if (why) end1(why);
     }, Math.min(WATCH_MS, Math.max(50, timeoutMs / 4)));
-    // Detached children do not get the terminal's signals, so they are passed on.
-    const forward = (signal) => { kill(signal); process.exit(130); };
-    process.once('SIGINT', forward);
-    process.once('SIGTERM', forward);
+    const forget = onSignals(kill);
     // A session that ends before it has read its prompt closes the pipe: its exit code says what happened.
     child.stdin?.on('error', () => {});
     child.stdin?.end(stdin);
@@ -141,8 +151,7 @@ function streamSession(cmd, args, { cwd, onFirst, env = process.env, read, stdin
     const end = (code) => {
       clearInterval(watch);
       clearTimeout(hard);
-      process.removeListener('SIGINT', forward);
-      process.removeListener('SIGTERM', forward);
+      forget();
       take(buffer);
       fire(null);
       if (ended) { result = null; error = ended; code = code || 1; }
@@ -183,7 +192,11 @@ const parse = (text) => { try { return JSON.parse(text); } catch { return null; 
 const firstLine = (s) => String(s ?? '').trim().split('\n')[0];
 
 // The result word of a worker's handoff, and the verdict word and important findings of a reviewer's reply.
-export const handoffResult = (text) => /^\s*result:\s*(DONE|PARTIAL|BLOCKED)\b/mi.exec(String(text ?? ''))?.[1]?.toUpperCase() ?? null;
+// Where a reply holds several result lines (a quoted brief, an earlier attempt), the least finished one counts.
+export const handoffResult = (text) => {
+  const found = [...String(text ?? '').matchAll(/^[\s>#*_`-]*result[*_`]*\s*:[*_`\s]*(DONE|PARTIAL|BLOCKED)\b/gmi)].map((m) => m[1].toUpperCase());
+  return ['BLOCKED', 'PARTIAL', 'DONE'].find((w) => found.includes(w)) ?? null;
+};
 // An empty reply has no verdict (null); any other reply without a verdict word counts as NOTES (delegation.md, Review).
 const VERDICT = /^\W*(?:(?:Verdict|VERDICT|verdict)\W+)?(PASS|NOTES|BLOCK)\b[*_`]*/;
 export const reviewVerdict = (text) => {
@@ -224,6 +237,8 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     return { ok: false, reason, done, sessions };
   };
   if (!headlessHosts().includes(host)) return stop(`host ${host ?? '(none detected)'} has no headless session that a script can start; hosts that have one: ${headlessHosts().join(', ') || 'none'}`);
+  const refused = hostOp(host, 'headlessSession', { role: 'implementer', prompt: '', env: { ...process.env } }).refused;
+  if (refused) return stop(refused);
   const roleDefined = (role, cwd = project) => existsSync(path.join(cwd, hostOp(host, 'agentFile', { role }).file));
   const slots = runParams(project)['slot-tool'] === 'pool' && poolConfig(mainCheckout(project)).enabled;
 
@@ -244,7 +259,14 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     if (why) return stop(`an agent session drives an approved plan only: ${why}`);
   }
   const startSha = git(project, 'rev-parse', 'HEAD');
-  const dirtyBefore = new Set(changedFiles(project));
+  // What the user had uncommitted or staged: no commit of the drive holds it, and nothing resets or stashes it.
+  const contentOf = (f) => { try { return createHash('sha256').update(readFileSync(path.join(project, f))).digest('hex'); } catch { return null; } };
+  const dirtyBefore = new Map(changedFiles(project).map((f) => [f, contentOf(f)]));
+  const touched = () => [...dirtyBefore].filter(([f, was]) => f !== rel && contentOf(f) !== was).map(([f]) => f);
+  // What a Check left in the checkout while no worker ran: its output, not a worker's file.
+  const made = new Set();
+  let working = 0;
+  let workersStarted = 0;
 
   const opened = await cli('plan', 'run', rel, '--json');
   const first = parse(opened.stdout);
@@ -285,9 +307,11 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     const started = Date.now();
     let firstRead = null;
     let firstAfter = null;
+    if (!quiet) { working += 1; workersStarted += 1; }
     const r = await streamSession(bin ?? call.command, call.args, { cwd, stdin: call.stdin, env: { ...process.env, PWD: cwd, ...call.env }, read: (line) => hostOp(host, 'sessionEvent', { line }),
       timeoutMs: quiet ? Math.min(PING_LIMIT_MS, SESSION_MS) : SESSION_MS * (longLived ? 4 : 1), abort: over,
       onFirst: (at) => { firstRead = at?.cacheRead ?? null; firstAfter = Math.round((Date.now() - started) / 100) / 10; onFirst?.(); } });
+    if (!quiet) working -= 1;
     const spent = r.result ?? r.usage;
     const usage = { tokens: spent?.tokens ?? 0, usd: spent?.usd ?? 0 };
     // A worker that started after a sibling's first reply and read nothing from the cache lost the shared layer: said, never assumed.
@@ -328,29 +352,50 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
   // Commit what a step's worker wrote under its Own paths, then let finish-step run the Check and do the bookkeeping. A commit
   // whose Check is red is taken back, so that no delivery pushes it as passed; its files stay for the next worker.
   // A worker in a slot: the commit is made there and picked into this checkout, where the Check runs.
+  // Commit these files of `dir` and nothing else that is staged there. False when they hold no change.
+  const commitOnly = (dir, files, subject) => {
+    stage(dir, files);
+    const staged = git(dir, 'diff', '--cached', '--name-only', '--no-renames', '--', ...literal(files)).split('\n').filter(Boolean);
+    if (staged.length) git(dir, 'commit', '-q', '-m', subject, '--', ...literal(staged));
+    return staged.length > 0;
+  };
+  // Take back the drive's commits since `before`, leaving every other index entry as it is. `restore` also takes their files out of
+  // the working tree (a slot keeps its own copy of them).
+  const undo = (before, restore) => {
+    if (git(project, 'rev-parse', 'HEAD') === before) return;
+    const files = git(project, 'diff', '--name-only', '--no-renames', before, 'HEAD').split('\n').filter(Boolean);
+    git(project, 'reset', '-q', '--soft', before);
+    if (!files.length) return; // a reset with no path would unstage everything the user had staged
+    git(project, 'reset', '-q', before, '--', ...literal(files));
+    if (!restore) return;
+    for (const f of files) {
+      if (git(project, 'ls-files', '--', `:(literal)${f}`)) git(project, 'checkout', '-q', '--', `:(literal)${f}`);
+      else rmSync(path.join(project, f), { force: true });
+    }
+  };
   const finish = (id, own, subject, slot, ctx) => oneAtATime(() => finishNow(id, own, subject, slot, ctx));
   const finishNow = async (id, own, subject, slot, { groupOwn, beside = [] }) => {
     const at = slot?.path ?? project;
     if (halted) return { ok: false, why: halted };
     let before = null;
     let tip = null;
-    const takeBack = () => {
-      if (before && stepOf(id)?.marker !== 'x' && git(project, 'rev-parse', 'HEAD') !== before) git(project, 'reset', '-q', slot ? '--keep' : '--mixed', before);
-    };
+    const takeBack = () => { if (before && stepOf(id)?.marker !== 'x') undo(before, Boolean(slot)); };
     try {
-      const changed = changedFiles(at).filter((f) => !slot?.baseline.has(f));
-      // In a slot, a file outside every Own path of the group would stay behind while the step is marked done.
+      const changed = changedFiles(at).filter((f) => !(slot ? slot.baseline.has(f) : dirtyBefore.has(f)));
+      // A file outside every Own path would be left out of the commit while the step is marked done.
       if (slot) {
         const committed = git(at, 'diff', '--name-only', '--no-renames', slot.from, 'HEAD').split('\n').filter(Boolean);
         const outside = [...new Set([...changed, ...committed])].filter((f) => !covers(groupOwn, f));
         if (outside.length) return { ok: false, why: `the worker changed files outside Own (${groupOwn.join(', ')}), which would not reach this checkout: ${outside.slice(0, 10).join(', ')}` };
+      } else {
+        const mixed = touched();
+        if (mixed.length) return { ok: false, why: `the worker changed ${mixed.join(', ')}, which you had uncommitted: the two cannot be told apart, so nothing of the step is committed` };
+        const outside = changed.filter((f) => f !== rel && !made.has(f) && !covers([...groupOwn, ...beside], f));
+        if (outside.length) return { ok: false, why: `the checkout has files outside Own (${groupOwn.join(', ')}), which no commit would hold: ${outside.slice(0, 10).join(', ')}` };
       }
       const mine = changed.filter((f) => covers(own, f));
       before = git(project, 'rev-parse', 'HEAD');
-      if (mine.length) {
-        stage(at, mine);
-        if (git(at, 'diff', '--cached', '--name-only')) git(at, 'commit', '-q', '-m', subject);
-      }
+      if (mine.length) commitOnly(at, mine, subject);
       const commits = slot ? git(at, 'rev-list', '--reverse', `${slot.from}..HEAD`) : '';
       if (commits) {
         try { git(project, 'cherry-pick', ...commits.split('\n')); } catch (e) { git(project, 'cherry-pick', '--abort'); throw e; }
@@ -360,7 +405,10 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
       return { ok: false, why: firstLine(e.stderr ?? e.message) };
     }
     if (planChanged()) { takeBack(); return { ok: false, why: halted }; }
+    const quietSince = working ? null : workersStarted;
+    const had = new Set(changedFiles(project));
     const f = await cli('plan', 'finish-step', id, rel, '--no-push', ...(beside.length ? ['--beside', beside.join(',')] : []));
+    if (quietSince === workersStarted && !working) for (const x of changedFiles(project)) if (!had.has(x)) made.add(x);
     if (f.code !== 0) {
       takeBack();
       return { ok: false, why: `${firstLine(f.stderr)}\n${f.stdout.trim().split('\n').slice(-20).join('\n')}` };
@@ -529,23 +577,29 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
         const aside = await putAside(`fix for review of step ${id}`, own);
         return `review step ${id}: ${why}${aside ? ` (its files are in git stash: ${aside})` : ''}`;
       };
+      const dirtyNow = new Set(changedFiles(project));
       const fixed = await session({ role: 'implementer', label: `fix for review of step ${id}`, prompt: `Goal: fix the findings marked important in ${findingsFile}, each with a test that fails without the fix.\nOwn: ${own.join(', ')}\nChecks: the tests of the files you change.\n${NO_COMMIT}`, addDir: out, route: fixRoute, data });
       if (fixed === null || handoffResult(fixed) !== 'DONE') return left(`the fix for an important finding did not finish${fixed === null ? whyNot() : ''}`);
+      const mixed = touched();
+      if (mixed.length) return left(`the fix changed ${mixed.join(', ')}, which you had uncommitted, so none of it is committed`);
+      const outside = changedFiles(project).filter((f) => f !== rel && !dirtyNow.has(f) && !covers(own, f));
+      if (outside.length) return left(`the fix changed files outside Own: ${outside.slice(0, 10).join(', ')}`);
+      const before = git(project, 'rev-parse', 'HEAD');
       try {
-        const paths = changedFiles(project).filter((f) => covers(own, f));
-        stage(project, paths);
-        if (paths.length && git(project, 'diff', '--cached', '--name-only')) git(project, 'commit', '-q', '-m', `fix(${stem}): findings of the review of step ${id}`);
-        else return left('the fix changed nothing');
+        const paths = changedFiles(project).filter((f) => !dirtyBefore.has(f) && covers(own, f));
+        if (!paths.length || !commitOnly(project, paths, `fix(${stem}): findings of the review of step ${id}`)) return left('the fix changed nothing');
       } catch (e) {
         return left(firstLine(e.stderr ?? e.message));
       }
       const changed = planChanged();
       const red = changed ? null : await redCheck(reviewed);
       if (changed || red) {
-        git(project, 'revert', '--no-edit', 'HEAD');
-        return `review step ${id}: ${changed ?? `the Check of step ${red} is red after the review fix, which is reverted`}`;
+        // The commit is taken back and its files are put aside; no worker runs beside a review, so it is the last commit.
+        undo(before, false);
+        return left(changed ?? `the Check of step ${red} is red after the review fix, which is not committed`);
       }
     }
+    if (dirtyBefore.has(target)) return `review step ${id}: you had ${target} uncommitted, so the verdict is not written over it`;
     const abs = path.join(project, target);
     mkdirSync(path.dirname(abs), { recursive: true });
     writeFileSync(abs, rounds.length === 1 ? `${verdictFirst(rounds[0])}\n` : `${verdictFirst(rounds[1])}\n\nFirst round, fixed before the reply above:\n\n${verdictFirst(rounds[0])}\n`);
@@ -615,7 +669,7 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     // names, is the sign. Otherwise plan order stays.
     const asked = (parse((await cli('plan', 'queue', 'list', '--json')).stdout) ?? []).filter((i) => !i.answer).map((i) => i.step);
     const doubts = (g) => g.briefs.filter((b) => { const s = stepOf(b.id); return !s.check || !s.doneWhen || asked.includes(b.id) || ownOf(b.tail).every((p) => p === 'not named'); }).length;
-    const order = [...[...workers].sort((a, b) => doubts(b) - doubts(a)), ...groups.filter(isReview)];
+    const order = [...workers].sort((a, b) => doubts(b) - doubts(a));
     let next = 0;
     const one = async () => {
       for (;;) {
@@ -625,10 +679,9 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
         if (!g) return;
         // Where the checkout is shared, the unfinished files of the other workers do not refuse this step.
         const beside = slots ? [] : [...new Set([...parkedOwn, ...workers.filter((o) => o !== g).flatMap((o) => o.briefs.flatMap((b) => ownOf(b.tail)))])];
-        const trouble = isReview(g) ? await review(g)
-          : await work(g, { shared, sharedFiles, beside, gate: warm && index > 0 ? warmed : null, onFirst: index === 0 ? release : undefined, expectHit: warm && index > 0 }).finally(index === 0 ? release : () => {});
+        const trouble = await work(g, { shared, sharedFiles, beside, gate: warm && index > 0 ? warmed : null, onFirst: index === 0 ? release : undefined, expectHit: warm && index > 0 }).finally(index === 0 ? release : () => {});
         if (trouble) for (const id of g.steps) parked.set(id, trouble);
-        if (trouble && !isReview(g)) parkedOwn.push(...g.briefs.flatMap((b) => ownOf(b.tail)));
+        if (trouble) parkedOwn.push(...g.briefs.flatMap((b) => ownOf(b.tail)));
       }
     };
     // Keep the shared layer warm while a long wave runs: a later wave, or a second worker, reads it for a tenth of what writing it costs.
@@ -637,6 +690,11 @@ export async function drive({ project, file, cliPath, host, bin = null, hostArgs
     const ping = warm && !workers[0].route.human ? setInterval(() => { pings.push(session({ role: pingRole, shared, route: workers[0].route, data, quiet: true, label: 'keep the shared layer warm', prompt: 'Reply with the single word ok and do nothing else.' })); }, PING_MS) : null;
     try {
       await Promise.all(Array.from({ length: Math.max(1, Math.min(maxConcurrent, order.length)) }, one));
+      // A review reads and may fix the checkout, so it starts when the workers of its wave have ended, one review at a time.
+      for (const g of groups.filter(isReview)) {
+        const trouble = await review(g);
+        if (trouble) for (const id of g.steps) parked.set(id, trouble);
+      }
     } finally {
       if (ping) clearInterval(ping);
       // A ping still in flight is a paid session: it is in the report, so the drive waits for it.

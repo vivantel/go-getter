@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { handoffResult, reviewVerdict, importantFindings, verdictFirst, isHeavy, choicesOf, wideningArg } from '../src/runs/drive.mjs';
 import { hostOp, headlessHosts } from '../src/hosts/registry.mjs';
 
@@ -86,6 +86,7 @@ function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE, or
     read: (p) => readFileSync(path.join(dir, p), 'utf8'),
     events: () => (existsSync(path.join(base, 'events.log')) ? readFileSync(path.join(base, 'events.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     calls: () => (existsSync(path.join(base, 'calls.log')) ? readFileSync(path.join(base, 'calls.log'), 'utf8').trim().split('\n') : []),
+    start: () => spawn(process.execPath, [cli, 'plan', 'drive', 'docs/plans/p.md', '--host', 'claude-code'], { cwd: dir, env, stdio: 'ignore' }),
     drive: (...args) => spawnSync(process.execPath, [cli, 'plan', 'drive', 'docs/plans/p.md', ...(args.includes('--host') ? [] : ['--host', 'claude-code']), ...args], { cwd: dir, env, encoding: 'utf8' }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
   };
@@ -433,10 +434,10 @@ test('a rerun reviews the steps an earlier drive finished', () => {
   }
 });
 
-test('a review fix that turns a reviewed step\'s Check red is reverted and the review step stays open', () => {
+test('a review fix that turns a reviewed step\'s Check red is taken back and the review step stays open', () => {
   run({ FAKE_REVIEW: 'NOTES\nsrc/a/made.txt:1, important, wrong', FAKE_REVIEW_ONCE: '1', FAKE_FIX_BREAKS: '1' }, {}, (r, s) => {
     assert.equal(r.status, 1, r.stdout);
-    assert.match(r.stdout, /the Check of step 1 is red after the review fix/);
+    assert.match(r.stdout, /the Check of step 1 is red after the review fix, which is not committed/);
     assert.equal(s.read('src/a/made.txt'), 'x\n');
     assert.ok(!done(s, 3));
   });
@@ -601,4 +602,102 @@ test('the hook gates plan drive for an agent as it gates plan run', async () => 
     saved === undefined ? delete process.env.GO_GETTER_HOME : (process.env.GO_GETTER_HOME = saved);
     s.cleanup();
   }
+});
+
+test('what the user had uncommitted or staged is in no commit of the drive and is not reset', () => {
+  // An untracked file of the user's under a reviewed step's Own, through a review fix whose Check is red.
+  const s = setup({ FAKE_REVIEW: 'NOTES\nsrc/a/made.txt:1, important, wrong', FAKE_REVIEW_ONCE: '1', FAKE_FIX_BREAKS: '1' });
+  try {
+    mkdirSync(path.join(s.dir, 'src/a'), { recursive: true });
+    writeFileSync(path.join(s.dir, 'src/a/user.txt'), 'mine\n');
+    s.drive();
+    assert.equal(s.read('src/a/user.txt'), 'mine\n');
+    assert.doesNotMatch(s.git('log', '--name-only', '--format=', 'HEAD'), /user\.txt/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('what the user had staged stays staged and uncommitted when a step is not finished', () => {
+  const staged = setup({}, { plan: ONE });
+  try {
+    mkdirSync(path.join(staged.dir, 'other'));
+    writeFileSync(path.join(staged.dir, 'other/u.txt'), 'mine\n');
+    staged.git('add', 'other/u.txt');
+    staged.drive();
+    assert.equal(staged.git('status', '--porcelain', '--', 'other'), 'A  other/u.txt', 'still staged, as the user left it');
+    assert.doesNotMatch(staged.git('log', '--name-only', '--format=', 'HEAD'), /u\.txt/);
+  } finally {
+    staged.cleanup();
+  }
+});
+
+test('a review starts only when the workers of its wave have ended', () => {
+  const plan = `# P — plan\n\n**Status legend**: x\n\n${step('1', 'Make a', 'implement', 'none', 'test -f src/a/made.txt', 'src/a/', 'implementer')}\n${step('2', 'Make b', 'implement', '1', 'test -f src/b/made.txt', 'src/b/', 'implementer')}\n${step('3', 'Review', 'review', '1', "grep -Eq '^(PASS|NOTES)' docs/reviews/p.md", 'docs/reviews/p.md', 'reviewer')}`;
+  const slow = "const until = Date.now() + 2500; while (Date.now() < until); write('../b-end', String(Date.now()));";
+  run({ FAKE_DO: JSON.stringify({ 'src/b/': slow }) }, { plan }, (r, s) => {
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const review = s.events().find((e) => e.event === 'start' && e.reviewer).at;
+    assert.ok(review >= Number(readFileSync(path.join(s.base, 'b-end'), 'utf8')));
+  });
+});
+
+test('an interrupt ends every running session', async () => {
+  const fake = FAKE.replace("let result;", "let result;\nfs.appendFileSync(path.join(__dirname, 'pids'), process.pid + '\\n');\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);");
+  const s = setup({}, { fake });
+  const pids = () => (existsSync(path.join(s.base, 'pids')) ? readFileSync(path.join(s.base, 'pids'), 'utf8').trim().split('\n').map(Number) : []);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const child = s.start();
+    const exited = new Promise((r) => child.on('exit', r));
+    for (let i = 0; i < 600 && pids().length < 2; i += 1) await sleep(100);
+    assert.equal(pids().length, 2, 'two sessions run at once');
+    child.kill('SIGINT');
+    await exited;
+    for (let i = 0; i < 50 && pids().some(alive); i += 1) await sleep(100);
+    assert.deepEqual(pids().filter(alive), []);
+  } finally {
+    for (const pid of pids()) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    s.cleanup();
+  }
+});
+
+test('in a shared checkout, a new file outside Own keeps the step open', () => {
+  run({ FAKE_DO: JSON.stringify({ 'src/a/': "write('other/x.txt', 'x');" }) }, { plan: ONE }, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /outside Own[^\n]*other\/x\.txt/);
+    assert.ok(!done(s, 1));
+  });
+});
+
+test('a quoted DONE ahead of the real BLOCKED line does not count', () => {
+  assert.equal(handoffResult('> result: DONE\nresult: BLOCKED'), 'BLOCKED');
+  assert.equal(handoffResult('result: DONE\n- result: PARTIAL'), 'PARTIAL');
+});
+
+test('a worker that overwrites the user\'s uncommitted file outside Own does not finish the step', () => {
+  const s = setup({ FAKE_DO: JSON.stringify({ 'src/a/': "write('other/notes.txt', 'theirs');" }) }, { plan: ONE });
+  try {
+    mkdirSync(path.join(s.dir, 'other'));
+    writeFileSync(path.join(s.dir, 'other/notes.txt'), 'mine\n');
+    const r = s.drive();
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /other\/notes\.txt, which you had uncommitted/);
+    assert.ok(!done(s, 1));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a result line is read in bold and as a list item', () => {
+  for (const line of ['**result:** DONE', '- result: DONE', '**result**: DONE', '> `result: DONE`']) assert.equal(handoffResult(line), 'DONE', line);
+});
+
+test('opencode: an inline config that cannot be read stops the drive instead of being dropped', () => {
+  run({ OPENCODE_CONFIG_CONTENT: '{ // a comment\n}' }, { fake: FAKE_OPENCODE, args: ['--host', 'opencode'] }, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /OPENCODE_CONFIG_CONTENT is not a JSON object/);
+    assert.equal(s.calls().length, 0);
+  });
 });
