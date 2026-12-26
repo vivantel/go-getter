@@ -1,7 +1,8 @@
 ---
 id: draft-reused-worktree-replaces-its-run
 title: A reused worktree replaces the run it has left behind
-status: draft
+status: active
+accepted-by: sergemso
 date: 2026-12-26
 tags: [hooks, enforcement]
 ---
