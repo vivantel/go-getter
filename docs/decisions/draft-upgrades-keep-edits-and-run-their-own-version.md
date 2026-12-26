@@ -1,7 +1,8 @@
 ---
 id: draft-upgrades-keep-edits-and-run-their-own-version
 title: An upgrade keeps hand edits and each checkout runs its own CLI version
-status: draft
+status: active
+accepted-by: sergemso
 date: 2026-12-26
 tags: [practice-packs, enforcement]
 ---
