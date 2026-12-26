@@ -8,7 +8,7 @@ tags: [hooks, enforcement]
 
 ## Decision
 
-A run record stays keyed to the worktree. `plan run` naming another plan ends it as `replaced` and opens the new one when the worktree is on a branch the run was never worked on. The branches are those it opened on, was run on by name, or finished a step on. A detached HEAD, or a record with no branch, is never replaced. Only a plan under `docs/plans` with a recorded approval replaces a run, never with `--grant`; the CLI checks this on the file, whatever the command line looked like. For the pre-tool hook, naming another plan during a run is a start (0186).
+A run record stays keyed to the worktree. `plan run` naming another plan ends it as `replaced` and opens the new one when the worktree is on a branch the run was never worked on. The branches are those it opened on, was run on by name, or finished a step on. A detached HEAD, or a record with no branch, is never replaced. Only a plan under `docs/plans` with a recorded approval replaces a run, never with `--grant`; the CLI checks this on the file, whatever the command line looked like. For the pre-tool hook, naming another plan during a run is a start (0186). Replacing ends the old run, which only removes authority, so an agent may cause it, as it may run `plan stop`; 0186 item 5 lists `run end` as a person's, and this decision does not rely on or change that entry. The new run takes nothing from the old one.
 
 ## Why
 
