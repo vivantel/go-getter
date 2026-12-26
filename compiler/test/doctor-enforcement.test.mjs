@@ -55,6 +55,17 @@ test('(b) a missing runner or vendored cli fails doctor with the one command tha
   assert.match(r.stdout + r.stderr, /\.go-getter\/bin\/go-getter/);
 }));
 
+test('(b2) the copy of an earlier version beside a missing one fails doctor, which names the missing version', withProject((dir) => {
+  const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const old = path.join(dir, '.go-getter/cli/0.0.1');
+  mkdirSync(old, { recursive: true });
+  writeFileSync(path.join(old, 'package.json'), '{}');
+  rmSync(path.join(dir, '.go-getter/cli', version), { recursive: true });
+  const r = doctor(dir);
+  assert.equal(r.status, 1);
+  assert.ok((r.stdout + r.stderr).includes(`.go-getter/cli/${version} is missing or incomplete`), r.stdout + r.stderr);
+}));
+
 test('(c) absent hook entries in the host settings fail doctor', withProject((dir) => {
   writeFileSync(path.join(dir, '.claude/settings.json'), '{}\n');
   const r = doctor(dir);

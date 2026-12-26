@@ -43,7 +43,7 @@
       "hash": "sha256:0daa64fc1d6c0c5972cab3c29be8d66c73b0baa6aef7e4ada92ff986ae9c27ba"
     },
     ".go-getter/bin/go-getter": {
-      "hash": "sha256:b7468fc3c4c61a5f1021ac4a064cb1f19610cd7f60bdb5c27d2e3fcc45fdc3ef",
+      "hash": "sha256:72da52dce27699bb0429518ef4b45184c65a54e6cfbd9281b5b90e85fee16021",
       "mode": "755"
     },
     "CLAUDE.md": {

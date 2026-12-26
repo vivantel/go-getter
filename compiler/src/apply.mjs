@@ -25,6 +25,11 @@ export { RUNNER, upsert };
 export const VENDORED_CLI = '.go-getter/cli';
 // Each version has its own copy, so a checkout never runs the one an earlier version left behind.
 export const cliDir = (version) => `${VENDORED_CLI}/${version || '0.0.0'}`;
+// The two files a copy needs to count: its entry point, and its package.json, which apply writes after every other file of
+// the copy, so an interrupted one is not run.
+const CLI_ENTRY = 'compiler/bin/go-getter.mjs';
+const CLI_LAST = 'package.json';
+export const cliCopyComplete = (project, dir) => [CLI_ENTRY, CLI_LAST].every((f) => existsSync(path.join(project, dir, f)));
 const NODE_FLOOR = 22;
 
 // The npx source of the CLI: pinned to the release tag of the package that wrote the runner (decision 0023), unpinned
@@ -39,17 +44,23 @@ export function runnerScript(version) {
   const source = released ? `${CLI_SOURCE}#v${version}` : CLI_SOURCE;
   // The CLI copy is gitignored, so a fresh clone or worktree lacks it. Restore it from the release tag with plain git
   // before npx, which npm 12 refuses for git sources (EALLOWGIT). An unreleased build has no tag and skips this.
+  // It clones beside the target, so the move is a rename; a partial copy is replaced, and when another call got there
+  // first, the clone that `mv` then puts inside that copy is removed.
+  const complete = `[ -f "$ROOT/${dir}/${CLI_ENTRY}" ] && [ -f "$ROOT/${dir}/${CLI_LAST}" ]`;
+  const run = `if ${complete}; then
+  exec node "$ROOT/${dir}/${CLI_ENTRY}" "$@"
+fi`;
   const restore = released
-    ? `if command -v git >/dev/null 2>&1; then
-  TMP=$(mktemp -d 2>/dev/null) && if git clone --quiet --depth 1 --branch v${version} "\${GO_GETTER_REPO:-${CLI_REPO}}" "$TMP/cli" >/dev/null 2>&1 \
-    && [ -f "$TMP/cli/compiler/bin/go-getter.mjs" ] && mkdir -p "$ROOT/${VENDORED_CLI}" && rm -rf "$TMP/cli/.git" && mv "$TMP/cli" "$ROOT/${dir}" 2>/dev/null; then
-    echo "go-getter: restored the CLI copy in ${dir} (v${version})" >&2
+    ? `if command -v git >/dev/null 2>&1 && mkdir -p "$ROOT/${VENDORED_CLI}" 2>/dev/null && TMP=$(mktemp -d "$ROOT/${VENDORED_CLI}/.restore.XXXXXX" 2>/dev/null); then
+  if git clone --quiet --depth 1 --branch v${version} "\${GO_GETTER_REPO:-${CLI_REPO}}" "$TMP" >/dev/null 2>&1 \\
+    && [ -f "$TMP/${CLI_ENTRY}" ] && [ -f "$TMP/${CLI_LAST}" ] && rm -rf "$TMP/.git" && chmod 755 "$TMP"; then
+    { ${complete}; } || rm -rf "$ROOT/${dir}"
+    mv "$TMP" "$ROOT/${dir}" 2>/dev/null && echo "go-getter: restored the CLI copy in ${dir} (v${version})" >&2
+    rm -rf "$ROOT/${dir}/\${TMP##*/}"
   fi
-  [ -z "$TMP" ] || rm -rf "$TMP"
+  rm -rf "$TMP"
 fi
-if [ -f "$ROOT/${dir}/compiler/bin/go-getter.mjs" ]; then
-  exec node "$ROOT/${dir}/compiler/bin/go-getter.mjs" "$@"
-fi
+${run}
 `
     : '';
   return `#!/bin/sh
@@ -76,9 +87,7 @@ if [ -n "$GO_GETTER_CLI" ]; then
   fi
   echo "go-getter: GO_GETTER_CLI=$GO_GETTER_CLI is not a file; trying npx" >&2
 fi
-if [ -f "$ROOT/${dir}/compiler/bin/go-getter.mjs" ]; then
-  exec node "$ROOT/${dir}/compiler/bin/go-getter.mjs" "$@"
-fi
+${run}
 ${restore}# This is go-getter's own pinned source, so allow git for this one call (npm 12 defaults to allow-git=none).
 export npm_config_allow_git="\${npm_config_allow_git:-all}"
 ERR=$(mktemp 2>/dev/null) || exec npx --yes ${source} "$@"
@@ -683,7 +692,9 @@ export function bootstrap(project, opts = {}) {
 export const writeApply = (project, plan) => applyPlan(project, plan).written;
 
 export function applyPlan(project, plan) {
-  for (const [rel, o] of Object.entries(plan.outputs)) {
+  // The CLI copy goes first, its package.json last of it, so the runner is not switched to a copy still being written.
+  const order = (rel) => (!rel.startsWith(`${VENDORED_CLI}/`) ? 2 : rel.endsWith(`/${CLI_LAST}`) ? 1 : 0);
+  for (const [rel, o] of Object.entries(plan.outputs).sort(([a], [b]) => order(a) - order(b))) {
     const file = path.join(project, rel);
     mkdirSync(path.dirname(file), { recursive: true });
     if ('symlink' in o) {

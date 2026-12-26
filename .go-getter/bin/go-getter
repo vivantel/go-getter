@@ -22,16 +22,19 @@ if [ -n "$GO_GETTER_CLI" ]; then
   fi
   echo "go-getter: GO_GETTER_CLI=$GO_GETTER_CLI is not a file; trying npx" >&2
 fi
-if [ -f "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" ]; then
+if [ -f "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" ] && [ -f "$ROOT/.go-getter/cli/0.13.0/package.json" ]; then
   exec node "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" "$@"
 fi
-if command -v git >/dev/null 2>&1; then
-  TMP=$(mktemp -d 2>/dev/null) && if git clone --quiet --depth 1 --branch v0.13.0 "${GO_GETTER_REPO:-https://github.com/vivantel/go-getter.git}" "$TMP/cli" >/dev/null 2>&1     && [ -f "$TMP/cli/compiler/bin/go-getter.mjs" ] && mkdir -p "$ROOT/.go-getter/cli" && rm -rf "$TMP/cli/.git" && mv "$TMP/cli" "$ROOT/.go-getter/cli/0.13.0" 2>/dev/null; then
-    echo "go-getter: restored the CLI copy in .go-getter/cli/0.13.0 (v0.13.0)" >&2
+if command -v git >/dev/null 2>&1 && mkdir -p "$ROOT/.go-getter/cli" 2>/dev/null && TMP=$(mktemp -d "$ROOT/.go-getter/cli/.restore.XXXXXX" 2>/dev/null); then
+  if git clone --quiet --depth 1 --branch v0.13.0 "${GO_GETTER_REPO:-https://github.com/vivantel/go-getter.git}" "$TMP" >/dev/null 2>&1 \
+    && [ -f "$TMP/compiler/bin/go-getter.mjs" ] && [ -f "$TMP/package.json" ] && rm -rf "$TMP/.git" && chmod 755 "$TMP"; then
+    { [ -f "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" ] && [ -f "$ROOT/.go-getter/cli/0.13.0/package.json" ]; } || rm -rf "$ROOT/.go-getter/cli/0.13.0"
+    mv "$TMP" "$ROOT/.go-getter/cli/0.13.0" 2>/dev/null && echo "go-getter: restored the CLI copy in .go-getter/cli/0.13.0 (v0.13.0)" >&2
+    rm -rf "$ROOT/.go-getter/cli/0.13.0/${TMP##*/}"
   fi
-  [ -z "$TMP" ] || rm -rf "$TMP"
+  rm -rf "$TMP"
 fi
-if [ -f "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" ]; then
+if [ -f "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" ] && [ -f "$ROOT/.go-getter/cli/0.13.0/package.json" ]; then
   exec node "$ROOT/.go-getter/cli/0.13.0/compiler/bin/go-getter.mjs" "$@"
 fi
 # This is go-getter's own pinned source, so allow git for this one call (npm 12 defaults to allow-git=none).
