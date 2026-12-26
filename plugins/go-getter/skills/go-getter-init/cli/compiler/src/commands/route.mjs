@@ -4,12 +4,13 @@
 //   the value the host's delegation tool accepts for `model` (an alias where the host has a table, else the full id).
 //   `--capabilities` takes a unit's `Needs-capability` tags: those marked `[model]` in docs/skills/capabilities.md drop every model that
 //   does not declare them (a model fact's `capabilities` list) before cost is compared; an unknown tag is refused (decision 0181).
+//   `--depth light|standard|deep` is the review depth `plan review-packet` names: light and standard take the medium tier.
 // go-getter route --escalate --class <c> --from <tier> --attempts <n> [--host <id>]
 //   The next route after a failed verification; a human once the escalation bound is reached.
 // go-getter route --headless-flags --host <id>
 //   The native spend-cap flag for headless runs of the host, from the adopted cap.
 import path from 'node:path';
-import { chooseRoute, escalate, routingInputs, TIERS } from '../routing/policy.mjs';
+import { chooseRoute, escalate, routingInputs, DEPTHS, TIERS } from '../routing/policy.mjs';
 import { recordQuietly } from '../telemetry/record.mjs';
 import { delegatedModel, routeRecord } from '../routing/delegate.mjs';
 import { packageCapabilities } from '../governance.mjs';
@@ -44,7 +45,11 @@ export default function routeCommand({ args }) {
   }
   const taskClass = opt.class;
   if (!taskClass) {
-    console.error('usage: go-getter route --class <task-class> [--context-tokens <n>] [--cache warm|cold] [--session-model <id>] [--data-class <c>] [--host <id>] [--capabilities <tags>]');
+    console.error('usage: go-getter route --class <task-class> [--context-tokens <n>] [--cache warm|cold] [--session-model <id>] [--data-class <c>] [--host <id>] [--capabilities <tags>] [--depth light|standard|deep]');
+    return 2;
+  }
+  if (opt.depth !== undefined && !DEPTHS.includes(opt.depth)) {
+    console.error(`route: --depth must be one of ${DEPTHS.join(', ')}`);
     return 2;
   }
   const tags = (opt.capabilities ?? '').split(',').map((t) => t.trim()).filter(Boolean);
@@ -66,7 +71,7 @@ export default function routeCommand({ args }) {
     }
     route = escalate({ ...common, from: opt.from, attempts: int(opt.attempts, 0) });
   } else {
-    route = chooseRoute({ ...common, sessionModel: opt['session-model'] ?? null });
+    route = chooseRoute({ ...common, depth: opt.depth ?? null, sessionModel: opt['session-model'] ?? null });
   }
   if (route.model) {
     const delegation = host && packageCapabilities()[host]?.routing?.delegation;

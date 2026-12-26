@@ -286,6 +286,9 @@ test('go-getter route answers from the adopted policy, escalates and stops at th
   const bound = route('--escalate', '--class', 'explore', '--from', 'large', '--attempts', '2');
   assert.equal(bound.out.action, 'human');
   assert.equal(route('--class', 'explore', '--data-class', 'restricted').out.action, 'human');
+  const depth = (d) => route('--class', 'review', '--depth', d).out.delegateModel;
+  assert.deepEqual([depth('standard'), depth('deep')], ['sonnet', 'opus']);
+  assert.equal(route('--class', 'review', '--depth', 'shallow').code, 2);
   assert.equal(route().code, 2);
   assert.deepEqual(route('--headless-flags').out, { host: 'claude-code', spendCapUsd: 5, flags: '--max-budget-usd 5' });
   const flags = (host) => JSON.parse(spawnSync(process.execPath, [bin, 'route', '--project', dir, '--host', host, '--headless-flags'], { encoding: 'utf8' }).stdout);
