@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { planApply, applyPlan, runnerScript } from '../../src/apply.mjs';
 import { runUpdate } from '../../src/update.mjs';
 import { upsert } from '../../src/hosts/hook-events.mjs';
+import { planRemove, applyRemove } from '../../src/remove.mjs';
 import { driftNudge, readManifest } from '../../src/manifest.mjs';
 import { loadPack } from '../../src/packs.mjs';
 import { planRender, applyRender } from '../../src/render.mjs';
@@ -34,6 +35,22 @@ function adopted() {
   const rails = path.join(dir, 'docs/guardrails');
   return { dir, rails, names: readdirSync(rails).filter((f) => f !== 'INDEX.md') };
 }
+
+test('a hook moved into go-getter\'s group survives two updates and a remove', () => {
+  const { dir } = adopted();
+  const file = path.join(dir, '.claude/settings.json');
+  const settings = JSON.parse(readFileSync(file, 'utf8'));
+  const [event, groups] = Object.entries(settings.hooks)[0];
+  groups.find((g) => JSON.stringify(g).includes('go-getter')).hooks.unshift(mine);
+  writeFileSync(file, JSON.stringify(settings, null, 2));
+  const has = () => existsSync(file) && (JSON.parse(readFileSync(file, 'utf8')).hooks?.[event] ?? []).some((g) => g.hooks.some((h) => h.command === mine.command));
+  for (const date of ['2026-10-10', '2026-10-11']) {
+    runUpdate(dir, { root: repo, date });
+    assert.ok(has(), date);
+  }
+  applyRemove(dir, planRemove(dir));
+  assert.ok(has(), 'after remove');
+});
 
 test('an edited guardrail is kept and reported, with or without a recorded hash, and --force takes the new one', () => {
   for (const recorded of [true, false]) {

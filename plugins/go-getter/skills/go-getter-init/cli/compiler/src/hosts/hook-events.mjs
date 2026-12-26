@@ -22,6 +22,10 @@ function withoutOurs(x) {
   return hooks.length && hooks.length < x.hooks.length ? [{ ...x, hooks }] : [];
 }
 
+// A list as the user wrote it: a group that mixes their hooks with go-getter's counts as theirs without go-getter's, so what
+// is left of it after a rewrite is never recorded as go-getter's own.
+export const userView = (list) => list.flatMap((x) => (Array.isArray(x?.hooks) && x.hooks.some((h) => !isOurs(h)) && isOurs(x) ? withoutOurs(x) : [x]));
+
 // Replace go-getter's entry in an event list (or remove it when entry is null), keeping everything else.
 export function upsert(list, entry) {
   const kept = (list ?? []).flatMap(withoutOurs);
