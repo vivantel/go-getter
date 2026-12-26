@@ -1,4 +1,5 @@
 // Deterministic pack renderer (plan 4.3, decision 0022): pack + answers -> knowledge-base artifacts, INDEX rows, files.
+import { stampRendered } from './rendered.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { stringifyFrontmatter } from './frontmatter.mjs';
@@ -162,7 +163,7 @@ export function planRender({ root, pack, answers: given, acceptedBy, date, detec
           const rel = `docs/${dir}/${id}.md`;
           const replaces = existsSync(path.join(root, rel));
           if (replaces && !overwritable.has(rel)) throw new Error(`${rel} already exists (use reconfigure to change an adopted pack)`);
-          artifacts.push({ kind: dir, id, status, title: rendered.title, tags: rendered.tags, path: rel, replaces, questionId: q.id, content: stringifyFrontmatter(data, `\n${rendered.body.trimEnd()}\n`) });
+          artifacts.push({ kind: dir, id, status, title: rendered.title, tags: rendered.tags, path: rel, replaces, questionId: q.id, content: stampRendered(stringifyFrontmatter(data, `\n${rendered.body.trimEnd()}\n`)) });
         }
       }
       for (const f of out.files ?? []) {

@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { planApply, writeApply, diffApply, upsert, withSection, ciWorkflow } from '../src/apply.mjs';
+import { planApply, writeApply, diffApply, upsert, withSection, ciWorkflow, cliDir } from '../src/apply.mjs';
 import { evaluatePreTool, respond, candidatePaths } from '../src/hook.mjs';
 import { runTier3 } from '../src/enforce.mjs';
 import { HOSTS } from '../src/capabilities.mjs';
 import { globToRegExp, matchesAny } from '../src/glob.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const { version } = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 const cli = path.join(repoRoot, 'compiler/bin/go-getter.mjs');
 
 function guardrail(id, enforcement, body = 'Do it.') {
@@ -223,9 +224,9 @@ test('apply vendors the CLI, the runner uses it with npx unavailable, and a go-g
   const dir = project();
   const plan = planApply(dir, { hosts: HOSTS, skills: false });
   const vendored = Object.keys(plan.outputs).filter((p) => p.startsWith('.go-getter/cli/'));
-  assert.ok(vendored.includes('.go-getter/cli/compiler/bin/go-getter.mjs'));
-  assert.ok(vendored.includes('.go-getter/cli/package.json'));
-  assert.ok(vendored.some((p) => p.startsWith('.go-getter/cli/src/packs/')));
+  assert.ok(vendored.includes(`${cliDir(version)}/compiler/bin/go-getter.mjs`));
+  assert.ok(vendored.includes(`${cliDir(version)}/package.json`));
+  assert.ok(vendored.some((p) => p.startsWith(`${cliDir(version)}/src/packs/`)));
   assert.ok(!vendored.some((p) => /\/test\//.test(p)), 'tests are not copied');
   writeApply(dir, plan);
   const bin = path.join(dir, 'fake-bin');

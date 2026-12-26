@@ -14,9 +14,17 @@ export function hasPreToolHook(project, file) {
 
 const isOurs = (h) => HOOK_TAG.test(JSON.stringify(h));
 
+// A group of hooks may hold the user's own beside go-getter's: only go-getter's leave it, and an emptied group goes.
+function withoutOurs(x) {
+  if (!isOurs(x)) return [x];
+  if (!Array.isArray(x?.hooks)) return [];
+  const hooks = x.hooks.filter((h) => !isOurs(h));
+  return hooks.length && hooks.length < x.hooks.length ? [{ ...x, hooks }] : [];
+}
+
 // Replace go-getter's entry in an event list (or remove it when entry is null), keeping everything else.
 export function upsert(list, entry) {
-  const kept = (list ?? []).filter((x) => !isOurs(x));
+  const kept = (list ?? []).flatMap(withoutOurs);
   return entry ? [...kept, entry] : kept;
 }
 

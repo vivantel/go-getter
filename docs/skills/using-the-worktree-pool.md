@@ -6,9 +6,10 @@ date: 2026-11-22
 tags: [practice-packs, agent-roles, procedural]
 operationalizes: [work-happens-in-pool-worktrees, release-the-slot-when-work-is-done]
 go-getter:
-  generated-by: orchestration@0.1.6
+  generated-by: orchestration@0.1.7
   pack-answer: isolation
   pack-option: worktree-pool
+  rendered: sha256:1541f39153082912c2731be27e414a3daf0a6f19ff15ac1b303d95d0b541127a
 ---
 
 ## Procedure

@@ -9,6 +9,7 @@ go-getter:
   generated-by: checkpointing@0.2.0
   pack-answer: creation
   pack-option: hook-and-instruction
+  rendered: sha256:10c65cfac76e57e577376e1cef693913dd07bb272da1c0fed4a95045466377e1
 ---
 
 ## Procedure

@@ -67,7 +67,7 @@ test('a denial from the CLI passes through unchanged, with its stdin and no hint
 
 test('the CLI copy in .go-getter/cli runs before npx, and GO_GETTER_CLI before the copy', () => {
   const { dir, run } = setup('0.1.0', 'echo npx-was-called >&2; exit 1');
-  const vendored = path.join(dir, '.go-getter/cli/compiler/bin');
+  const vendored = path.join(dir, '.go-getter/cli/0.1.0/compiler/bin');
   spawnSync('mkdir', ['-p', vendored]);
   writeFileSync(path.join(vendored, 'go-getter.mjs'), 'console.log(`vendored:${process.argv.slice(2).join(" ")}`);');
   const res = run(['check']);
@@ -95,7 +95,7 @@ test('a missing CLI copy is restored from the release tag with git, and npx is n
   assert.equal(res.stdout.trim(), 'restored:check');
   assert.match(res.stderr, /restored the CLI copy/);
   assert.doesNotMatch(res.stderr, /npx-was-called/);
-  assert.equal(existsSync(path.join(dir, '.go-getter/cli/.git')), false);
+  assert.equal(existsSync(path.join(dir, '.go-getter/cli/0.1.0/.git')), false);
   assert.equal(run(['check'], { GO_GETTER_REPO: path.join(dir, 'gone') }).stdout.trim(), 'restored:check');
   rmSync(dir, { recursive: true, force: true });
 });
