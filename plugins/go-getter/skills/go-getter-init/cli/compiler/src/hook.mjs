@@ -26,7 +26,7 @@ import { isolationRefusal, writePaths, refusalReason } from './pool/gate.mjs';
 import { shapeAllowance, trackerWriteInRun } from './runs/shapes.mjs';
 
 import { MAX_MESSAGE_CHARS } from './grant-intent.mjs';
-import { activeRun, noteEvent, noteSkipped, noteCall, noteHostAsk, hostAnswerAvailable, useHostAnswer } from './runs/record.mjs';
+import { activeRun, noteEvent, noteSkipped, noteCall, noteHostAsk, hostAnswerAvailable, useHostAnswer, isRunPlan } from './runs/record.mjs';
 import { addItem } from './runs/queue.mjs';
 import { readPlan } from './plan.mjs';
 import { approvalRefusal } from './plan-approval.mjs';
@@ -541,10 +541,14 @@ function approvalsStoreRefusal(project, payload) {
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
       // `plan run` (and the deprecated plain `plan next` and `plan next --auto`) opens a run when none is active and otherwise only continues it:
       // opening is the same act as `run start`, continuing is allowed, and `--grant` is a person's either way.
-      const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && !call.args.includes('--json')));
+      const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && (!call.args.includes('--json') || call.args.includes('--auto'))));
       if (actsAsRun) {
         const runArgs = call.args.slice(2).filter((a) => a !== '--auto');
-        const continuing = !!activeRun(project);
+        const active = activeRun(project);
+        // Naming another plan can open a run (a reused worktree replaces the one left behind), so it is checked as a start; the
+        // branch is not consulted here, since the same command line may switch it first.
+        const named = runArgs.filter((a, i) => !a.startsWith('--') && !['--through', '--hours'].includes(runArgs[i - 1]));
+        const continuing = !!active && named.every((a) => isRunPlan(active, project, project, a));
         const why = call.args.includes('--grant') ? 'blocked: go-getter plan run --grant widens what the run may do (the grants come from the project\'s run-grants answer), so a person runs it; ask the user to run it themselves'
           : wrapped ? 'blocked: go-getter plan run is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>'
           : continuing ? null : agentStartRefusal(project, command, runArgs.filter((a) => a !== '--json'));
