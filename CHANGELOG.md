@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.13.0] - 2026-12-26
+
+### Added
+
+- runs: plan drive as a script, with leaner worker briefs and an OpenCode adapter (#465)
+- routing: a light or standard review runs on the medium tier (#462)
+- plan: approve a plan by answering at the question tool (#459)
+- worktree: five agents at once by default (#456)
+- runs: run-plan bookkeeping by command, preflight and a handoff check (#451)
+- skills: parallel routed plans and leaner plan runs (#449)
+
+### Fixed
+
+- runs: plan wave names the model a review step will use (#464)
+- skills: keep roadmap Accept runnable and give briefs a template (#450)
+
 ## [0.12.0] - 2026-12-23
 
 ### Added
