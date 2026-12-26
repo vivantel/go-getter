@@ -201,6 +201,28 @@ test('--since holds only the later change and copies the earlier findings; witho
   }
 });
 
+test('a second round is as deep as the whole change, and deep when there is no base to measure it by', () => {
+  const w = world();
+  try {
+    w.branch('feat/again');
+    w.write('src/big.mjs', lines(1100));
+    const first = w.commit('feat: big');
+    w.write('src/b.mjs', 'export const b = 1;\n');
+    w.commit('fix: after review');
+    w.write('findings.txt', 'BLOCK\n');
+    const packet = (...extra) => JSON.parse(ok(w.cli('1', '--since', first, '--findings', 'findings.txt', '--out', 'out/r', '--json', ...extra)).stdout);
+    const again = packet('--base', 'main');
+    assert.equal(again.depth, 'deep');
+    assert.equal(again.lines.changed, 1, 'the diff and its counts stay the fix alone');
+    assert.match(w.read('out/r', 'spec.md'), /^Depth: deep, of the whole change/m);
+    assert.equal(packet('--base', 'no-such-ref').depth, 'deep');
+    assert.equal(packet().depth, 'deep', 'no --base and no origin to take the default branch from');
+    assert.equal(packet('--base', first).depth, 'light');
+  } finally {
+    w.cleanup();
+  }
+});
+
 test('the depth is named from the diff size and from Data, with the numbers used', () => {
   const w = world();
   try {
@@ -210,7 +232,7 @@ test('the depth is named from the diff size and from Data, with the numbers used
     const light = JSON.parse(ok(w.cli('1', '--base', 'main', '--out', 'out/d', '--json')).stdout);
     assert.equal(light.depth, 'light');
     assert.deepEqual(light.lines, { added: 100, removed: 1, changed: 101 });
-    assert.deepEqual(light.thresholds, { lightBelowLines: 150, deepAboveLines: 3000 });
+    assert.deepEqual(light.thresholds, { lightBelowLines: 150, deepAboveLines: 1000 });
     assert.deepEqual(light, JSON.parse(w.read('out/d', 'packet.json')), '--json prints packet.json');
 
     w.write('src/b.mjs', lines(100));
@@ -225,15 +247,10 @@ test('the depth is named from the diff size and from Data, with the numbers used
     assert.deepEqual([both.steps, both.depth], [['1', '2'], 'deep']);
     assert.match(w.read('out/d', 'spec.md'), /## Step 1[\s\S]*## Step 2/);
 
-    // Four small modules with their tests pass 1000 lines easily: that is one reviewer's work, not four.
-    w.write('src/c.mjs', lines(1400));
-    w.commit('feat: several modules');
-    assert.match(ok(w.cli('1', '--base', 'main', '--out', 'out/d')).stdout, /depth standard; 1601 changed lines/);
-
-    w.write('src/d.mjs', lines(1500));
+    w.write('src/c.mjs', lines(900));
     w.commit('feat: big');
-    assert.match(ok(w.cli('1', '--base', 'main', '--out', 'out/d')).stdout, /depth deep; 3101 changed lines/);
-    assert.match(w.read('out/d', 'spec.md'), /Depth: deep \(3101 changed lines[^\n]*150[^\n]*3000/);
+    assert.match(ok(w.cli('1', '--base', 'main', '--out', 'out/d')).stdout, /depth deep; 1101 changed lines/);
+    assert.match(w.read('out/d', 'spec.md'), /Depth: deep \(1101 changed lines[^\n]*150[^\n]*1000/);
   } finally {
     w.cleanup();
   }

@@ -252,6 +252,7 @@ const GIT_VALUE_FLAGS = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', 
 const GH_VALUE_FLAGS = ['-R', '--repo'];
 // The tools the catalog gates, and the entries to report when a segment naming one cannot be parsed (the first the caller wants).
 const STRICTEST = { git: ['git-push-force', 'git-push'], rm: ['rm-rf'], gh: ['repo-settings', 'pr-merge'], npm: ['package-publish'], pnpm: ['package-publish'], yarn: ['package-publish'], psql: ['sql-destructive'], mysql: ['sql-destructive'], sqlite3: ['sql-destructive'] };
+export const GATED_TOOLS = Object.keys(STRICTEST);
 const baseName = (w) => w.replace(/\/+$/, '').split('/').pop();
 
 // The command a segment runs, as { raw, masked, nested, strict, plain }. `plain` is true when the segment already began with the bare

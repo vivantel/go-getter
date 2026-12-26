@@ -57,12 +57,14 @@ export const formatDelegation = ({ head, tail }) => `${head}\n${SEPARATOR}\n${ta
 // The delegation model of a step's task class, data class and capability tags, as `go-getter route --class <class> [--data-class <c>]
 // [--capabilities <tags>]` answers it with no host named; null when cost routing is not adopted, and `{ human: <reason> }` when the
 // router sends the step to a person (no model is eligible for its data class or tags, or none of them reaches the class's start tier). Reads only: no telemetry record is written.
+// A review step is named the model of the depth known before there is a diff: deep with `Data:`, else standard. A diff large enough
+// to be deep shows only in `plan review-packet`, whose depth then decides.
 export function routerOf(project, inputs = routingInputs(project, undefined)) {
   if (!inputs) return () => null;
   const ttl = inputs.policy.cacheTtl?.subagent ?? '5m';
   const vocab = loadCapabilityTags(project);
   return (taskClass, { data = null, capabilities = [] } = {}) => {
-    const r = chooseRoute({ ...inputs, taskClass, ...(data ? { dataClass: data } : {}), capabilities: modelTags(capabilities, vocab), step: { sessionTokens: 0, cache: 'warm' }, ttl });
+    const r = chooseRoute({ ...inputs, taskClass, ...(data ? { dataClass: data } : {}), capabilities: modelTags(capabilities, vocab), depth: data ? 'deep' : 'standard', step: { sessionTokens: 0, cache: 'warm' }, ttl });
     if (r.action === 'human') return { human: r.reason };
     // Routing is adopted, so a class with no model is not "unrouted": models are eligible for the data class and none reaches the class's start tier.
     return r.model ?? { human: `no eligible model reaches the start tier of class "${taskClass}"` };

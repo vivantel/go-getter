@@ -127,13 +127,13 @@
         {
           "id": "3",
           "label": "3 agents",
-          "tradeoff": "Some parallelism; each extra agent adds a cold cache and a merge to resolve.",
-          "recommended": true
+          "tradeoff": "Some parallelism; each extra agent adds a cold cache and a merge to resolve."
         },
         {
           "id": "5",
           "label": "5 agents",
-          "tradeoff": "More parallel plan steps; more merges to resolve and more spend at once."
+          "tradeoff": "More parallel plan steps; more merges to resolve and more spend at once.",
+          "recommended": true
         },
         {
           "id": "10",
@@ -361,10 +361,10 @@
     {
       "topic": "task-isolation",
       "id": "worktrees",
-      "label": "A worktree per task, up to three at once",
+      "label": "A worktree per task, up to five at once",
       "tradeoff": "Agents cannot overwrite each other; one checkout and one cold build per task.",
       "recommended": true,
-      "answers": { "isolation": "worktree-per-task", "worktree-location": "sibling-dir", "max-concurrent": "3" }
+      "answers": { "isolation": "worktree-per-task", "worktree-location": "sibling-dir", "max-concurrent": "5" }
     },
     {
       "topic": "task-isolation",

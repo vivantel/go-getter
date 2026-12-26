@@ -219,12 +219,15 @@ draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to
 draft-delegation-rules-are-shared,"The delegation rules are one shared file that lays plans out and runs them","coordination, agent-roles, cost",active
 draft-explain-records-answers,"explain may record the answers and carries out the instructed ones; one shared protocol shapes every question to a person","packaging, coordination, eval",active
 draft-explain-skill-and-shared-ask-protocol,"An explain skill asks the decisions a conversation left open; one shared protocol shapes every question to a person","packaging, coordination, eval",superseded
+draft-five-agents-by-default,"A project with no answer runs five agents at once","practice-packs, agent-roles, harness",draft
 draft-h14-one-intent-reader-resolves-approvals-against-the-last-proposal,"One small-model reader turns what the user typed into release, grant, revoke or approve, and resolves ""go ahead"" against the agent's last proposal","hooks, enforcement, security",draft
 draft-h4-policy-files-and-approvals-store-are-not-agent-writable,"The pre-tool hook asks a person before any call changes an active guardrail or an accepted decision, and reads the shell's working directory for the approvals store","enforcement, hooks",draft
 draft-no-release-approval,"A release needs no approval: running go-getter release --batch is the owner's act","hooks, enforcement, positioning",active
+draft-plan-approval-at-the-question-tool,"A plan is approved by the person's answer at the host's question tool, recorded by the post-tool hook","coordination, hooks, enforcement",draft
 draft-plan-autonomy,"Autonomy is a property of an approved plan, started and stopped with plan commands; go-getter run is a deprecated alias","coordination, hooks, enforcement",superseded
 draft-release-request-survives-merges,"A release request is bound to the version it asks for, not to the default branch head","hooks, enforcement, security",draft
 draft-single-run-flow,"A plan is run by one loop, plan next; autonomy is the run record and the human decisions are settled once, in advance, on a start sheet","coordination, hooks, enforcement",active
+draft-standard-review-on-medium,"A light or standard review runs on the medium tier; a deep one keeps the review start tier","practice-packs, model-routing, cost",draft
 draft-verbs-the-verb-system-is-nouns-actions-and-recipes,"The verb system is a closed set of nouns, atomic noun-action verbs, and recipes that compose them","architecture, compiler, enforcement",draft
 draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess","practice-packs, harness, guardrail, coordination",active
 draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active

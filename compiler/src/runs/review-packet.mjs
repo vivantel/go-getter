@@ -37,7 +37,7 @@ import { readManifest } from '../manifest.mjs';
 //   deep      a step carries Data (the change handles classed data), or more than DEEP_ABOVE_LINES changed lines
 //   standard  everything between
 export const LIGHT_BELOW_LINES = 150;
-export const DEEP_ABOVE_LINES = 3000;
+export const DEEP_ABOVE_LINES = 1000;
 export function reviewDepth(changedLines, hasData) {
   if (hasData || changedLines > DEEP_ABOVE_LINES) return 'deep';
   return changedLines < LIGHT_BELOW_LINES ? 'light' : 'standard';
@@ -183,7 +183,7 @@ function specText({ rel, steps, repo, depth, lines, range, files, generated, war
     `# Review packet: step${steps.length > 1 ? 's' : ''} ${steps.map((s) => s.id).join(', ')} of ${rel}`,
     '',
     UNRESTRICTED,
-    `Depth: ${depth} (${lines.changed} changed lines, ${lines.added} added and ${lines.removed} removed; ${steps.some((s) => s.data) ? 'a step carries Data' : 'no step carries Data'}; light is under ${LIGHT_BELOW_LINES} lines with no Data, deep is over ${DEEP_ABOVE_LINES} lines or with Data, standard is the rest).`,
+    `Depth: ${depth}${range.since ? ', of the whole change' : ''} (${lines.changed} changed lines, ${lines.added} added and ${lines.removed} removed; ${steps.some((s) => s.data) ? 'a step carries Data' : 'no step carries Data'}; light is under ${LIGHT_BELOW_LINES} lines with no Data, deep is over ${DEEP_ABOVE_LINES} lines or with Data, standard is the rest).`,
     `Change: ${range.since ? `since ${range.since}` : `${range.base}...HEAD`} at ${range.head}${repo ? `, in the checkout of ${repo}` : ''}.`,
     `Files of this packet: ${files.join(', ')}.${files.includes('findings.md') ? ' diff.patch holds only the change made after the findings in findings.md.' : ''}`,
     ...(generated.paths.length ? [`Generated: ${generated.paths.length} generated path${generated.paths.length > 1 ? 's' : ''} (${generated.lines.changed} changed lines) ${generated.paths.length > 1 ? 'are' : 'is'} left out of diff.patch and of the depth; review the source they are built from (packet.json lists them).`] : []),
@@ -257,7 +257,16 @@ export function reviewPacket({ project, file, ids, base, since, findings, repoDi
   // An empty diff is a wrong base or work that is not committed far more often than a change of nothing: say so, in every output.
   const warnings = diff.changed.length ? [] : [`the diff is empty (${since ? `since ${range.since.slice(0, 7)}` : `${range.base}...HEAD`}): check the base, and that the work is committed`];
   const data = steps.filter((s) => s.data).map((s) => s.id);
-  const depth = reviewDepth(lines.changed, data.length > 0);
+  // A second round is as deep as the whole change, not the fix alone: a small fix of a large change is not a light review.
+  // With no base to measure against it is deep, so that the doubt never picks the cheaper model.
+  let depthLines = lines.changed;
+  if (since) {
+    let ref = base;
+    try { ref ??= defaultBase(dir); } catch { ref = null; }
+    const whole = ref && quiet(dir, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`) ? readDiff(dir, [`${ref}...HEAD`], generatedRoots(dir)).lines.changed : Infinity;
+    depthLines = Math.max(depthLines, whole);
+  }
+  const depth = reviewDepth(depthLines, data.length > 0);
   const stepTags = steps.map((s) => csv(s.fields?.Tags));
   const tags = [...new Set([...stepTags.flat(), ...steps.map((s) => s.class).filter(Boolean)])].sort();
   const rules = selectRules(dir, { changed: diff.changed, tags, everyStepTagged: stepTags.every((t) => t.length > 0) });

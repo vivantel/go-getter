@@ -43,7 +43,7 @@ export function worktreeConfig(project) {
       .filter((d) => d.data.status === 'active' && String(d.data['go-getter']?.['generated-by'] ?? '').startsWith('orchestration@'))
       .map((d) => d.data['go-getter']),
   );
-  return { isolation: data.isolation ?? 'worktree', location: data['worktree-location'] ?? 'sibling', max: Number(data['max-concurrent'] ?? 3), maxAnswered: data['max-concurrent'] != null };
+  return { isolation: data.isolation ?? 'worktree', location: data['worktree-location'] ?? 'sibling', max: Number(data['max-concurrent'] ?? 5), maxAnswered: data['max-concurrent'] != null };
 }
 
 // [{path, branch|null, head, main, prunable}] from `git worktree list --porcelain`; the first entry is the main working tree.

@@ -102,7 +102,7 @@ function startAtLimit(t, { mergeOthers }) {
   sh(s.work, 'add', '-A');
   sh(s.work, 'commit', '-qm', 'chore: plan');
   sh(s.work, 'push', '-q', 'origin', 'main');
-  for (const n of ['one', 'two', 'three']) {
+  for (const n of ['one', 'two', 'three', 'four', 'five']) {
     const p = s.wt(n);
     if (mergeOthers) {
       writeFileSync(path.join(p, `${n}.txt`), n);
@@ -128,7 +128,7 @@ test('plan start --worktree at the limit still refuses when nothing is removable
   const s = startAtLimit(t, { mergeOthers: false });
   const r = s.cliRun(s.work, 'plan', 'start', '1', 'docs/plans/p.md', '--worktree', 'fresh');
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /the limit is 3/);
+  assert.match(r.err, /the limit is 5/);
   assert.ok(existsSync(path.join(s.dir, 'work-wt', 'one')));
 });
 
@@ -197,8 +197,10 @@ test('a clean that cannot remove a worktree leaves the original limit refusal', 
   sh(s.work, 'worktree', 'lock', path.join(s.dir, 'work-wt', 'one'));
   sh(s.work, 'worktree', 'lock', path.join(s.dir, 'work-wt', 'two'));
   sh(s.work, 'worktree', 'lock', path.join(s.dir, 'work-wt', 'three'));
+  sh(s.work, 'worktree', 'lock', path.join(s.dir, 'work-wt', 'four'));
+  sh(s.work, 'worktree', 'lock', path.join(s.dir, 'work-wt', 'five'));
   const r = s.cliRun(s.work, 'plan', 'start', '1', 'docs/plans/p.md', '--worktree', 'fresh');
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /the limit is 3/);
+  assert.match(r.err, /the limit is 5/);
   assert.ok(existsSync(path.join(s.dir, 'work-wt', 'one')));
 });
