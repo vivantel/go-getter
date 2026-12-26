@@ -281,6 +281,7 @@
         "cli/compiler/src/release.mjs",
         "cli/compiler/src/remove.mjs",
         "cli/compiler/src/render.mjs",
+        "cli/compiler/src/rendered.mjs",
         "cli/compiler/src/routing/calibrate.mjs",
         "cli/compiler/src/routing/cost.mjs",
         "cli/compiler/src/routing/delegate.mjs",

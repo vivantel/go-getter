@@ -8,7 +8,7 @@
     "data-policy": "0.6.0",
     "git-workflow": "0.1.4",
     "hitl": "0.9.0",
-    "orchestration": "0.1.6",
+    "orchestration": "0.1.7",
     "restricted-data": "0.6.0",
     "sanitization": "0.7.0",
     "telemetry": "0.1.0",
@@ -43,7 +43,7 @@
       "hash": "sha256:0daa64fc1d6c0c5972cab3c29be8d66c73b0baa6aef7e4ada92ff986ae9c27ba"
     },
     ".go-getter/bin/go-getter": {
-      "hash": "sha256:8b52011b6bdb4ee9a323500a98b5008f5841bc24f539e2c21cba1b2f485c551d",
+      "hash": "sha256:b7468fc3c4c61a5f1021ac4a064cb1f19610cd7f60bdb5c27d2e3fcc45fdc3ef",
       "mode": "755"
     },
     "CLAUDE.md": {

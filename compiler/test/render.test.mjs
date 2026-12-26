@@ -49,7 +49,8 @@ test('rendered artifacts carry knowledge-base fields and go-getter provenance', 
   const d = parseFrontmatter(decision.content).data;
   assert.equal(d.title, 'The always-loaded instruction file is capped at 200 lines');
   assert.equal(d['accepted-by'], 'tester');
-  assert.deepEqual(d['go-getter'], { 'generated-by': 'example@0.1.0', 'pack-answer': 'instruction-cap', 'pack-option': 'strict' });
+  const { rendered: _a, ...provenanceA } = d['go-getter'];
+  assert.deepEqual(provenanceA, { 'generated-by': 'example@0.1.0', 'pack-answer': 'instruction-cap', 'pack-option': 'strict' });
   const g = parseFrontmatter(guardrail.content).data;
   assert.equal(g['governed-by'], '0001-instruction-file-cap');
   assert.deepEqual(g['grounded-in'], ['0001-instruction-file-cap']);
@@ -107,7 +108,8 @@ test('text answers render as given and list answers comma-joined, with detected 
   const fact = plan.artifacts.find((a) => a.kind === 'facts');
   assert.equal(fact.title, 'Verification runs npm test');
   assert.match(fact.content, /Run `npm test` \(npm test\); restricted: secrets\/, keys\/\./);
-  assert.deepEqual(parseFrontmatter(fact.content).data['go-getter'], { 'generated-by': 'example@0.1.0', 'pack-answer': 'check', 'pack-option': 'npm test' });
+  const { rendered: _b, ...provenanceB } = parseFrontmatter(fact.content).data['go-getter'];
+  assert.deepEqual(provenanceB, { 'generated-by': 'example@0.1.0', 'pack-answer': 'check', 'pack-option': 'npm test' });
   rmSync(dir, { recursive: true, force: true });
 });
 

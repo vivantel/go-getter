@@ -9,6 +9,7 @@ go-getter:
   generated-by: git-workflow@0.1.4
   pack-answer: branch-pattern
   pack-option: ^(feat|fix|docs|chore|ci|test|refactor|perf|build|style|revert)/[a-z0-9][a-z0-9._-]*$
+  rendered: sha256:4e6803e795e53d88b5119452aed13b071952687bb969108dc72762b38f78c7f7
 ---
 
 ## Procedure

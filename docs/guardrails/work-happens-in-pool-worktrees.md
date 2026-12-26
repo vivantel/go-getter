@@ -14,9 +14,10 @@ go-getter:
     - tier: 2
       check: With the answer pool-only on, the pre-tool hook denies an edit or a changing command in the main checkout naming go-getter pool acquire, and a raw git worktree add, remove or prune naming the pool verb
       run: builtin:pool-isolation
-  generated-by: orchestration@0.1.6
+  generated-by: orchestration@0.1.7
   pack-answer: isolation
   pack-option: worktree-pool
+  rendered: sha256:f3d8cba6e55b18f47fe88b09928608057baf27e493fd6ab1bbd2adde4dd442f7
 ---
 
 ## Guardrail

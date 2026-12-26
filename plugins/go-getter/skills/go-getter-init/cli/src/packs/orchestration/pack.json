@@ -1,7 +1,7 @@
 {
   "$schema": "../../../compiler/schemas/pack.schema.json",
   "id": "orchestration",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "family": "harness",
   "components": [
     10
@@ -1624,7 +1624,7 @@
         "decisions": [
           {
             "slug": "work-wip-per-feature",
-            "title": "At most {{answer.wip-per-feature}} work units of one feature are claimed at once",
+            "title": "Work units of one feature claimed at once are limited to: {{answer.wip-per-feature}}",
             "tags": [
               "practice-packs",
               "agent-roles",
@@ -1636,7 +1636,7 @@
                 "wip-per-feature": "{{answer.wip-per-feature}}"
               }
             },
-            "body": "## Decision\n\nAt most {{answer.wip-per-feature}} work units of one feature are claimed at once (`none` is no limit); `go-getter work next` offers nothing of a feature at its limit (decision 0174 item 2). (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nOne feature then cannot take every worker while the others wait; with no limit the order of priority alone decides.\n"
+            "body": "## Decision\n\nThe limit on work units of one feature claimed at once is {{answer.wip-per-feature}} (`none` is no limit); `go-getter work next` offers nothing of a feature at its limit (decision 0174 item 2). (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nOne feature then cannot take every worker while the others wait; with no limit the order of priority alone decides.\n"
           }
         ]
       }

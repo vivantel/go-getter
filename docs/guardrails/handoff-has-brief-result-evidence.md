@@ -10,7 +10,7 @@ go-getter:
   enforcement:
     - tier: 1
       check: Instruction only
-  generated-by: orchestration@0.1.5
+  generated-by: orchestration@0.1.7
   pack-answer: handoff
   pack-option: brief-result-evidence
 enforced-by: go-getter enforcement
