@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1] - 2026-12-26
+
+### Fixed
+
+- update: an upgrade keeps hand edits and runs its own CLI version (#468)
+- plan: a reused worktree can start another plan (#467)
+
 ## [0.13.0] - 2026-12-26
 
 ### Added
