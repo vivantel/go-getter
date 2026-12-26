@@ -69,6 +69,9 @@ function members(policy, taskClass) {
   return Object.keys(policy.startTiers).filter((c) => routingClass(policy, c) === group);
 }
 
+export const DEPTHS = ['light', 'standard', 'deep'];
+const SHALLOW_DEPTHS = ['light', 'standard'];
+
 export function startTier(policy, taskClass) {
   if (!(taskClass in policy.startTiers)) return null;
   return TIERS[Math.max(...members(policy, taskClass).map((c) => rankOf(policy.startTiers[c])))];
@@ -107,7 +110,7 @@ const summary = (rung, extra) => ({ model: rung.model.id, provider: rung.model.p
  * Chooses where a step runs. `step`: { sessionTokens, handoffTokens, turns?, newTokens?, outputTokens?, cache? } (tokens
  * of the current session's prefix and of what a delegate must be handed). Returns { action: 'stay' | 'delegate' | 'human', ... }.
  */
-export function chooseRoute({ taskClass, dataClass = DEFAULT_DATA_CLASS, models, tiers, hostProviders = null, registry = {}, capabilities = [], policy, step, sessionModel = null, ttl = '5m', failureRates = { ...DEFAULT_FAILURE_RATES, ...policy.failureRates } }) {
+export function chooseRoute({ taskClass, dataClass = DEFAULT_DATA_CLASS, models, tiers, hostProviders = null, registry = {}, capabilities = [], policy, step, sessionModel = null, ttl = '5m', depth = null, failureRates = { ...DEFAULT_FAILURE_RATES, ...policy.failureRates } }) {
   const start = startTier(policy, taskClass);
   if (!start) return { action: 'human', reason: `no routing class for "${taskClass}"`, taskClass, dataClass };
   const eligible = candidates({ models, tiers, hostProviders, dataClass, registry, capabilities });
@@ -115,14 +118,18 @@ export function chooseRoute({ taskClass, dataClass = DEFAULT_DATA_CLASS, models,
   const full = { ...DEFAULT_STEP, ...policy.step, handoffTokens: DEFAULT_HANDOFF_TOKENS, sessionTokens: 0, ...step };
   const ladder = buildLadder(eligible, tiers, full, ttl);
   const common = { ladder, step: full, failureRates, escalations: policy.maxEscalations, ttl };
-  const startRank = rankOf(start);
+  // A light or standard review takes the medium tier even where reviews start higher; a deep one keeps the start tier. It is the
+  // tier asked for, not the cheapest from it upwards, so expected cost cannot lift it back.
+  const shallow = taskClass === 'review' && SHALLOW_DEPTHS.includes(depth);
+  const startRank = shallow ? Math.min(rankOf(start), rankOf('medium')) : rankOf(start);
+  const atStart = shallow && ladder.some((rung) => rung.rank === startRank);
   const options = ladder
-    .filter((rung) => rung.rank >= startRank)
+    .filter((rung) => (atStart ? rung.rank === startRank : rung.rank >= startRank))
     .map((rung) => summary(rung, { action: 'delegate', expectedCost: expectedDelegationCost(rung.model, rung, common) }));
   // Staying in the warm session is an option only for a session model that is eligible and strong enough.
   const sessionRung = sessionModel && eligible.find((m) => m.id === sessionModel);
   const sessionTier = sessionRung && TIERS.findIndex((t) => (tiers[t] ?? []).includes(sessionModel));
-  if (sessionRung && sessionTier >= startRank) {
+  if (sessionRung && (atStart ? sessionTier === startRank : sessionTier >= startRank)) {
     const rung = { model: sessionRung, name: TIERS[sessionTier], rank: sessionTier };
     options.push(summary(rung, { action: 'stay', expectedCost: expectedStayCost(sessionRung, rung, common) }));
   }

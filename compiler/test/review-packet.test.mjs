@@ -201,6 +201,28 @@ test('--since holds only the later change and copies the earlier findings; witho
   }
 });
 
+test('a second round is as deep as the whole change, and deep when there is no base to measure it by', () => {
+  const w = world();
+  try {
+    w.branch('feat/again');
+    w.write('src/big.mjs', lines(1100));
+    const first = w.commit('feat: big');
+    w.write('src/b.mjs', 'export const b = 1;\n');
+    w.commit('fix: after review');
+    w.write('findings.txt', 'BLOCK\n');
+    const packet = (...extra) => JSON.parse(ok(w.cli('1', '--since', first, '--findings', 'findings.txt', '--out', 'out/r', '--json', ...extra)).stdout);
+    const again = packet('--base', 'main');
+    assert.equal(again.depth, 'deep');
+    assert.equal(again.lines.changed, 1, 'the diff and its counts stay the fix alone');
+    assert.match(w.read('out/r', 'spec.md'), /^Depth: deep, of the whole change/m);
+    assert.equal(packet('--base', 'no-such-ref').depth, 'deep');
+    assert.equal(packet().depth, 'deep', 'no --base and no origin to take the default branch from');
+    assert.equal(packet('--base', first).depth, 'light');
+  } finally {
+    w.cleanup();
+  }
+});
+
 test('the depth is named from the diff size and from Data, with the numbers used', () => {
   const w = world();
   try {
