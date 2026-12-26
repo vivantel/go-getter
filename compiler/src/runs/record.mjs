@@ -61,13 +61,14 @@ export const activeRun = (project, { env = process.env, now = () => new Date() }
 export const lastRun = (project, { env = process.env, now = () => new Date() } = {}) => load(project, env, now()).entry.last;
 
 // Starts a run. `steps` are the plan step ids the run covers, in order. Refuses while one is active for the project.
-export function startRun(project, { plan, steps, through, hours = DEFAULT_HOURS, spendCapUsd = null, grants = [], spendMetered = null, approval = null, branch = '' }, { env = process.env, now = () => new Date(), replace = false } = {}) {
+export function startRun(project, { plan, steps, through, hours = DEFAULT_HOURS, spendCapUsd = null, grants = [], spendMetered = null, approval = null, branch = '' }, { env = process.env, now = () => new Date(), replace = null } = {}) {
   if (typeof plan !== 'string' || !plan) throw new Error('a run needs a plan');
   if (!Array.isArray(steps) || !steps.length || steps.some((s) => typeof s !== 'string')) throw new Error('a run needs at least one step');
   if (!(Number.isFinite(hours) && hours > 0 && hours <= MAX_HOURS)) throw new Error(`the timeout must be above 0 and at most ${MAX_HOURS} hours`);
   const t = now();
   const { data, key, entry } = load(project, env, t);
-  if (entry.active && !replace) throw new Error(`a run is already active for this project (plan ${entry.active.plan}, until ${entry.active.timeoutAt}); end it first with: go-getter run end`);
+  // `replace` is the start time of the one run judged left behind: any other active run still refuses.
+  if (entry.active && entry.active.startedAt !== replace) throw new Error(`a run is already active for this project (plan ${entry.active.plan}, until ${entry.active.timeoutAt}); end it first with: go-getter plan stop ${entry.active.plan}`);
   const record = { plan, steps, through: through ?? steps.at(-1), startedAt: t.toISOString(), timeoutAt: new Date(t.getTime() + hours * 3600_000).toISOString(), spendCapUsd, grants: [...new Set(grants)], ...(approval ? { approval } : {}), ...(spendMetered === false ? { spendMetered: false } : {}), ...(branch ? { branches: [branch] } : {}) };
   const replaced = entry.active ? { ...entry.active, endedAt: t.toISOString(), endReason: 'replaced' } : entry.last;
   data.projects[key] = { active: record, last: replaced };
@@ -75,11 +76,23 @@ export function startRun(project, { plan, steps, through, hours = DEFAULT_HOURS,
   return record;
 }
 
+const real = (file) => {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+};
+
+// Whether `arg`, a plan path as typed in `cwd`, is the plan of `run`, however it is spelled.
+export const isRunPlan = (run, project, cwd, arg) => real(path.resolve(cwd, arg)) === real(path.resolve(project, run.plan));
+
 // Whether the worktree has moved on from `run`: it is on a branch the run was never worked on. A detached HEAD, or a run that
 // recorded no branch, proves nothing.
 export const leftBehind = (run, branch) => !!branch && !!run?.branches?.length && !run.branches.includes(branch);
 
-// Adds `branch` to the branches of the active run on `plan` (a run may change branch between its steps).
+// Adds `branch` to the branches of the active run on `plan` (a run may change branch between its steps). Called only where the
+// plan is named or a step of it is finished: a bare `plan run` in a reused worktree must not tie the old run to the new branch.
 export function noteBranch(project, plan, branch, { env = process.env, now = () => new Date() } = {}) {
   const { data, key, entry } = load(project, env, now());
   const run = entry.active;

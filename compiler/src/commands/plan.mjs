@@ -13,7 +13,7 @@ import { planStaleness, planFromDefault, staleWarning } from '../plan-stale.mjs'
 import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
-import { activeRun, leftBehind, noteBranch } from '../runs/record.mjs';
+import { activeRun, isRunPlan, leftBehind, noteBranch } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
 import { addItem, answerAndApply, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
@@ -342,11 +342,12 @@ async function planRun(rest, deprecated) {
     const opening = o.through !== undefined || o.hours !== undefined || o.grants.length > 0;
     const branch = currentBranch(project);
     // A reused worktree: another plan is named and the folder is on a branch the run never had. That run is replaced when the new one opens.
-    const stale = !!active && !!positional[0] && path.resolve(cwd, positional[0]) !== path.resolve(project, active.plan) && leftBehind(active, branch) ? active : null;
+    const other = !!active && !!positional[0] && !isRunPlan(active, project, cwd, positional[0]);
+    const stale = other && leftBehind(active, branch) ? active : null;
     if (stale) active = null;
     if (active) {
       if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop ${active.plan}`);
-      if (positional[0] && path.resolve(cwd, positional[0]) !== path.resolve(project, active.plan)) throw new Error(`a run is active on ${active.plan}, not ${positional[0]}; a person ends it with: go-getter plan stop ${active.plan}`);
+      if (other) throw new Error(`a run is active on ${active.plan}, not ${positional[0]} (started ${active.startedAt}${active.branches ? ` on ${active.branches.join(', ')}` : ''}); once nothing is working it, end it with: go-getter plan stop ${active.plan}`);
     } else {
       const file = resolvePlan(cwd, positional[0]);
       const rel = path.relative(cwd, file);
@@ -369,12 +370,12 @@ async function planRun(rest, deprecated) {
         else console.log(line);
         return 0;
       }
-      const { record, notice } = openRun(project, file, { ...o, replace: !!stale });
+      const { record, notice } = openRun(project, file, { ...o, replace: stale?.startedAt });
       if (stale) console.error(`plan run: the run on ${stale.plan} was left on ${stale.branches.join(', ')} and this worktree is on ${branch}; it is ended as replaced`);
       if (notice) console.error(`plan run: ${notice}`);
       (o.json ? console.error : console.log)(`run started: ${describeRun(record)}`);
     }
-    if (active) noteBranch(project, active.plan, branch);
+    if (active && positional[0]) noteBranch(project, active.plan, branch);
     const { code, result, error } = advanceRun(project);
     if (error) {
       console.error(`plan run: ${error}`);

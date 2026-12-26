@@ -221,7 +221,7 @@ test('the refusal of plan run on another plan names the stop command with the ac
     s.start();
     const r = s.cli('plan', 'run', 'docs/plans/other.md');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md; a person ends it with: go-getter plan stop docs\/plans\/p\.md/);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md \(started [^)]+\); once nothing is working it, end it with: go-getter plan stop docs\/plans\/p\.md/);
   } finally { s.cleanup(); }
 });
 
@@ -251,7 +251,7 @@ test('a run that changed branch between its steps is still not replaced from any
     onBranch(s, 'feat/a');
     s.start({ branch: 'feat/a' });
     onBranch(s, 'feat/step-2');
-    s.cli('plan', 'run');
+    s.cli('plan', 'run', 'docs/plans/p.md');
     assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/step-2']);
     for (const b of ['feat/a', 'feat/step-2']) {
       onBranch(s, b);
@@ -271,5 +271,42 @@ test('the run stays when the other plan cannot open', () => {
     onBranch(s, 'feat/b');
     s.cli('plan', 'run', 'docs/plans/other.md');
     assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('the same plan spelled through a symlink never replaces its own run', () => {
+  const s = setup();
+  try {
+    symlinkSync(path.join(s.dir, 'docs'), path.join(s.dir, 'alias'));
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run', 'alias/plans/p.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('a bare plan run on a new branch does not tie the old run to it', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run');
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a']);
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+  } finally { s.cleanup(); }
+});
+
+test('the hook checks an agent naming another plan during a run as a start', () => {
+  const s = setup();
+  try {
+    other(s);
+    s.start();
+    const denied = (command) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'codex') ?? null);
+    for (const command of ['go-getter plan run docs/plans/other.md', 'git switch -c x && go-getter plan run docs/plans/other.md --hours 72']) assert.match(denied(command), /blocked/, command);
+    for (const command of ['go-getter plan run', 'go-getter plan run docs/plans/p.md']) assert.doesNotMatch(denied(command), /blocked/, command);
   } finally { s.cleanup(); }
 });
