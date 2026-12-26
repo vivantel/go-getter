@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { activeRun, isRunPlan, leftBehind, noteBranch } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
+import { approvalStatus } from '../plan-approval.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
 import { addItem, answerAndApply, listItems, formatItem, QUEUE_CLASSES } from '../runs/queue.mjs';
 import { renderState, applyState } from '../runs/state.mjs';
@@ -343,7 +344,14 @@ async function planRun(rest, deprecated) {
     const branch = currentBranch(project);
     // A reused worktree: another plan is named and the folder is on a branch the run never had. That run is replaced when the new one opens.
     const other = !!active && !!positional[0] && !isRunPlan(active, project, cwd, positional[0]);
-    const stale = other && leftBehind(active, branch) ? active : null;
+    // The command line cannot be trusted to show what is being opened (a `cd`, xargs, another verb), so the replacement is gated
+    // here on the file itself: a plan under docs/plans with a recorded approval, and no --grant.
+    let stale = null;
+    if (other && leftBehind(active, branch)) {
+      const file = resolvePlan(cwd, positional[0]);
+      const listed = realpathSync(path.dirname(file)) === realpathSync(path.join(project, 'docs', 'plans'));
+      if (listed && !o.grants.length && approvalStatus(file).state === 'approved') stale = active;
+    }
     if (stale) active = null;
     if (active) {
       if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop ${active.plan}`);

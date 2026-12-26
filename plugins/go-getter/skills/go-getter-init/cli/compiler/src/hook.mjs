@@ -541,7 +541,7 @@ function approvalsStoreRefusal(project, payload) {
       const runStart = (call?.args[0] === 'run' && call.args[1] === 'start') || (call?.args[0] === 'plan' && call.args[1] === 'start' && call.args.includes('--auto'));
       // `plan run` (and the deprecated plain `plan next` and `plan next --auto`) opens a run when none is active and otherwise only continues it:
       // opening is the same act as `run start`, continuing is allowed, and `--grant` is a person's either way.
-      const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && !call.args.includes('--json')));
+      const actsAsRun = call?.args[0] === 'plan' && (call.args[1] === 'run' || (call.args[1] === 'next' && (!call.args.includes('--json') || call.args.includes('--auto'))));
       if (actsAsRun) {
         const runArgs = call.args.slice(2).filter((a) => a !== '--auto');
         const active = activeRun(project);

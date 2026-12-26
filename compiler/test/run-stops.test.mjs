@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluatePreTool } from '../src/hook.mjs';
 import { startRun, activeRun, lastRun } from '../src/runs/record.mjs';
+import { recordApproval } from '../src/plan-approval.mjs';
 import { nextInRun } from '../src/runs/next.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -227,7 +228,11 @@ test('the refusal of plan run on another plan names the stop command with the ac
 
 // A pool slot is reused: the run on the earlier work stays keyed to the folder, and must not refuse the next plan.
 const onBranch = (s, name) => execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${name}`], { cwd: s.dir });
-const other = (s) => writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+const approve = (s, rel) => recordApproval(path.join(s.dir, rel), { by: 'a person' });
+const other = (s) => {
+  writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+  approve(s, 'docs/plans/other.md');
+};
 
 test('plan run on another plan replaces a run whose branches the worktree has left', () => {
   const s = setup();
@@ -266,6 +271,7 @@ test('the run stays when the other plan cannot open', () => {
   const s = setup();
   try {
     writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1, '', 'x')]));
+    approve(s, 'docs/plans/other.md');
     onBranch(s, 'feat/a');
     s.start({ branch: 'feat/a' });
     onBranch(s, 'feat/b');
@@ -303,10 +309,27 @@ test('a bare plan run on a new branch does not tie the old run to it', () => {
 test('the hook checks an agent naming another plan during a run as a start', () => {
   const s = setup();
   try {
-    other(s);
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
     s.start();
     const denied = (command) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'codex') ?? null);
-    for (const command of ['go-getter plan run docs/plans/other.md', 'git switch -c x && go-getter plan run docs/plans/other.md --hours 72']) assert.match(denied(command), /blocked/, command);
+    for (const command of ['go-getter plan run docs/plans/unapproved.md', 'git switch -c x && go-getter plan run docs/plans/unapproved.md --hours 72']) assert.match(denied(command), /blocked/, command);
     for (const command of ['go-getter plan run', 'go-getter plan run docs/plans/p.md']) assert.doesNotMatch(denied(command), /blocked/, command);
+  } finally { s.cleanup(); }
+});
+
+test('only an approved plan under docs/plans replaces a run, however the command names it', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    writeFileSync(path.join(s.dir, 'evil.md'), PLAN([step(1)]));
+    approve(s, 'evil.md');
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    for (const args of [['run', 'docs/plans/unapproved.md'], ['run', 'evil.md'], ['run', 'docs/plans/other.md', '--grant', 'pr-create'], ['next', '--auto', '--json', 'evil.md']]) {
+      s.cli('plan', ...args);
+      assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md', args.join(' '));
+    }
   } finally { s.cleanup(); }
 });
