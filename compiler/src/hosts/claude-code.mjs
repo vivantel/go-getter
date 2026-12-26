@@ -17,6 +17,9 @@ const SHORT_CACHE_ENV = { FORCE_PROMPT_CACHING_5M: '1' };
 // The system prompt names the working directory and the memory paths, so sessions in different worktrees share no cached prefix unless
 // those sections are moved out of it (https://code.claude.com/docs/en/prompt-caching, "Cache scope").
 const PORTABLE_PROMPT = '--exclude-dynamic-system-prompt-sections';
+// A headless session ends after this many turns, unless the caller names a limit.
+const MAX_TURNS = '200';
+const without = (args, flag) => args.filter((a, i) => a !== flag && !a.startsWith(`${flag}=`) && args[i - 1] !== flag);
 const withoutAllowedTools = (args) => args.filter((a, i) => !/^--allowed-?[tT]ools$/.test(a) && !/^--allowed-?[tT]ools$/.test(args[i - 1] ?? ''));
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
@@ -71,13 +74,21 @@ export default {
   // { role, roleDefined, prompt, shared, readOnly, addDir, shortCache, separateDirs, extraArgs } -> { command, args, env, stdin?, sharedCached }.
   // `shared` is the layer the sessions of a wave have in common: it goes into the system prompt, which this host caches to its end,
   // so a sibling with the same layer reads it from the cache. `env` is added to the caller's environment.
-  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, separateDirs = false, extraArgs = [] }) {
+  // `route` is the router's answer (its `delegateModel` is the value `--model` takes); the caller's `--model` wins over it unless
+  // `forceModel`. A read-only session loads no MCP server and is denied every MCP tool: `--tools` alone does not remove them
+  // (https://code.claude.com/docs/en/cli-reference).
+  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, addDir = null, shortCache = false, separateDirs = false, extraArgs = [], route = {}, forceModel = false }) {
+    if (forceModel) extraArgs = without(without(extraArgs, '--model'), '--fallback-model');
+    const named = extraArgs.some((a) => a === '--model' || a.startsWith('--model='));
+    const limited = extraArgs.some((a) => a === '--max-turns' || a.startsWith('--max-turns='));
     return {
       command: 'claude',
       args: ['-p', prompt, '--output-format', 'stream-json', '--verbose', ...(roleDefined ? ['--agent', role] : []), '--disable-slash-commands',
         ...(shared ? ['--append-system-prompt', shared] : []),
         ...(separateDirs ? [PORTABLE_PROMPT] : []),
-        ...(readOnly ? ['--tools', HEADLESS_READ_TOOLS, '--permission-mode', 'default', '--allowedTools', HEADLESS_READ_TOOLS] : ['--tools', HEADLESS_WORK_TOOLS, '--permission-mode', 'acceptEdits']),
+        ...(route.delegateModel && !named ? ['--model', route.delegateModel] : []),
+        ...(limited ? [] : ['--max-turns', MAX_TURNS]),
+        ...(readOnly ? ['--tools', HEADLESS_READ_TOOLS, '--permission-mode', 'default', '--allowedTools', HEADLESS_READ_TOOLS, '--strict-mcp-config', '--disallowedTools', 'mcp__*'] : ['--tools', HEADLESS_WORK_TOOLS, '--permission-mode', 'acceptEdits']),
         ...(addDir ? ['--add-dir', addDir] : []),
         // The caller's extra arguments, without a tool allowance for a read-only session: a reviewer keeps the read tools it was given.
         ...(readOnly ? withoutAllowedTools(extraArgs) : extraArgs)],

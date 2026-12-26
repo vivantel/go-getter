@@ -252,7 +252,7 @@ const follows = (text, first, then) => {
 // backtrack more than linearly: a slow guard is one a host times out.
 const unquote = (text) => text.replace(/\\\n/g, '').replace(/\$(?=['"])/g, '').replace(/['"\\]/g, '');
 const GUARDED = [
-  (t) => /go-getter(?:\.mjs)?(?:[@#]\S*)?(?:\s+(?:-\S+|\d*>\S+))*\s+(?:hook|approvals\s+(?:add|allow|revoke)|plan\s+(?:approve|queue\s+answer|run|next|start)|run\s+start)(?![\w-])/.exec(t)?.[0],
+  (t) => /go-getter(?:\.mjs)?(?:[@#]\S*)?(?:\s+(?:-\S+|\d*>\S+))*\s+(?:hook|approvals\s+(?:add|allow|revoke)|plan\s+(?:approve|queue\s+answer|run|next|start|drive)|run\s+start)(?![\w-])/.exec(t)?.[0],
   (t) => follows(t, /(?<![\w.-])claude(?=\s)/, /(?<!\S)(?:-c|-r|--continue|--resume|--session-id|--fork-session)(?![\w-])/),
   (t) => follows(t, /(?<![\w-])(?:rm|mv|cp|tee|truncate|dd|ln|touch|chmod|chown|patch|rsync|unlink|shred|install|sed\s+-i|perl\s+-\w*i)(?=\s)/, /docs\/(?:guardrails|decisions)(?![\w-])/),
   (t) => />\s*[^\s>]*docs\/(?:guardrails|decisions)(?![\w-])/.exec(t)?.[0],
@@ -453,6 +453,20 @@ function agentStartRefusal(project, command, args) {
   return null;
 }
 
+// The drive's form of the rule above: one plain command, one approved plan, `--host` and `--max-concurrent` only. A variable that
+// replaces the session binary or hides the agent session is refused.
+function agentDriveRefusal(project, command, args) {
+  const ask = 'ask the user to run it themselves';
+  if (/GO_GETTER_DRIVE|\b(?:CLAUDECODE|OPENCODE|CURSOR_AGENT|GEMINI_CLI|CODEX_SANDBOX)\b/.test(command)) return `blocked: go-getter plan drive takes no environment change from an agent; ${ask}`;
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--host' || args[i] === '--max-concurrent') i++;
+    else if (args[i].startsWith('-')) return `blocked: go-getter plan drive ${args[i]} changes what its sessions may do, so a person runs it; ${ask}`;
+    else rest.push(args[i]);
+  }
+  return agentStartRefusal(project, command, rest)?.replace('go-getter run start', 'go-getter plan drive') ?? null;
+}
+
 // The location of the approvals store and the flags that resume or name a host session: a command that sets the first points
 // go-getter at a store the agent wrote, and one that uses the second submits a prompt into this very session.
 const STORE_LOCATION = /\b(?:GO_GETTER_HOME|XDG_STATE_HOME)\+?=/;
@@ -470,7 +484,7 @@ const HANDOFF_CHECK_ONLY = /^[ \t]*go-getter[ \t]+hook[ \t]+handoff-check(?=(?:[
 // null when a body that names go-getter cannot be read.
 function effectiveCommands(command, depth = 0) {
   const lists = commandWords(command);
-  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+start|plan\s+run)\b/.test(command)) ? null : [];
+  if (!lists) return /go-getter/.test(command) && (depth || /\b(?:approvals|approve|hook|run\s+start|plan\s+(?:run|drive))\b/.test(command)) ? null : [];
   const out = [];
   for (const words of lists) {
     const eff = unwrapWords(words);
@@ -537,6 +551,12 @@ function approvalsStoreRefusal(project, payload) {
         if (why) return why;
       } else if (runStart) {
         const why = wrapped ? 'blocked: go-getter run start is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>' : agentStartRefusal(project, command, call.args.slice(2).filter((a) => a !== '--auto'));
+        if (why) return why;
+      }
+      // `plan drive` starts model sessions that write and commit, so an agent starts it as it starts a run, on an approved plan, and
+      // passes no host argument.
+      if (call?.args[0] === 'plan' && call.args[1] === 'drive') {
+        const why = wrapped ? 'blocked: go-getter plan drive is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves' : agentDriveRefusal(project, command, call.args.slice(2));
         if (why) return why;
       }
       // Ending a run only removes authority, so any actor may do it (plan step S7); starting and widening stay with the approval.

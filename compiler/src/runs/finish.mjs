@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readPlan, doneStep, stemOf } from '../plan.mjs';
 import { cleanGitEnv, defaultBranch } from '../git-env.mjs';
+import { scopesOverlap } from '../work/scope.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const quiet = (cwd, ...args) => {
@@ -98,7 +99,9 @@ const word = (s) => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(s) ? s : `'${String(s).rep
 // refusal, and on a failed commit or push with what was already written and the command that finishes it (the same call again).
 // `project` is the repository of the plan file, never of the caller's directory: the Accept gate and the commit belong to the plan.
 // `writeState(file, again)` is the writer `plan state` uses (`again` is the call that finishes the step, for its error); `gate(project, file, id)` is `plan done`'s Accept gate.
-export async function finishStep({ project, file, id, repoDir, cwd = project, push = true, now = new Date(), gate, writeState }) {
+// `beside` names the paths other workers of a shared checkout are writing (`plan drive`): their uncommitted changes do not refuse the
+// step, unless the step's own Scope covers them too.
+export async function finishStep({ project, file, id, repoDir, cwd = project, push = true, beside = [], now = new Date(), gate, writeState }) {
   const rel = path.relative(project, file).split(path.sep).join('/');
   // The call that finishes it, as it was made: the plan from the caller's directory, with the checkout and --no-push it named.
   const again = `go-getter plan finish-step ${word(id)} ${word(path.relative(cwd, file).split(path.sep).join('/'))}${repoDir ? ` --repo-dir ${word(repoDir)}` : ''}${push ? '' : ' --no-push'}`;
@@ -168,6 +171,9 @@ export async function finishStep({ project, file, id, repoDir, cwd = project, pu
   const dir = checkDir(project, repo, repoDir, cwd);
   // The Progress line credits the Check to the checkout's HEAD, so work the commit lacks is refused before the Check runs.
   const loose = uncommitted(dir, file);
+  const own = step.scope ?? [];
+  const others = loose.tracked.filter((f) => beside.length && scopesOverlap(beside, [f]) && !(own.length && scopesOverlap(own, [f])));
+  loose.tracked = loose.tracked.filter((f) => !others.includes(f));
   if (loose.tracked.length) {
     throw new Error(`the checkout ${repoDir ?? '.'} has ${loose.tracked.length} uncommitted change${loose.tracked.length > 1 ? 's' : ''} (${loose.tracked[0]}${loose.tracked.length > 1 ? ', ...' : ''}), so its HEAD is not what the Check would pass on; nothing is written. Commit them there, then: ${again}`);
   }
@@ -175,7 +181,8 @@ export async function finishStep({ project, file, id, repoDir, cwd = project, pu
   if (!r.ok) return r;
   const sha = git(dir, 'rev-parse', '--short', 'HEAD');
   const where = repo || [...repoNames(dir)].pop();
-  const extra = loose.untracked ? ` with ${loose.untracked} untracked path${loose.untracked > 1 ? 's' : ''} outside the commit` : '';
+  const outside = [others.length ? `${others.length} path${others.length > 1 ? 's' : ''} of other workers` : null, loose.untracked ? `${loose.untracked} untracked path${loose.untracked > 1 ? 's' : ''}` : null].filter(Boolean).join(' and ');
+  const extra = outside ? ` with ${outside} outside the commit` : '';
   const after = readPlan(file).steps.find((s) => s.id === id);
   writeFileSync(file, addStepLine(readFileSync(file, 'utf8'), after, `Progress: ${now.toISOString().slice(0, 10)} done at ${where} ${sha}${extra}; Check passed.`));
   await writeState(file, again);

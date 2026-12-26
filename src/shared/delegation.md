@@ -1,6 +1,6 @@
 # Delegation: decide, brief, budget, hand off, review
 
-Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral: where a host has its own setting for a rule (a turn cap, a cache lifetime), use it. The numbers are defaults; the last section says how a project changes each.
+Rules for a run that uses other agents, read by `run-plan` when it runs a plan and by `roadmap` when it lays one out. They are host-neutral: where a host has its own setting for a rule (a turn cap, a cache lifetime), use it. The numbers are defaults; the last section says how to change each.
 
 ## Decide
 
@@ -76,7 +76,7 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 ## Fork or fresh
 
 - Fork only after compacting yourself to the plan, its State and one cluster's context. Otherwise use fresh agents.
-- `plan wave` marks a group `warm` when three or more delegated groups of a wave share an executor and a model. Spawn one warmer in the background first and, after its first tool call, the rest in one turn, up to the cap and inside the host's cache lifetime, queueing any beyond it. They share one model, effort, tool set and instruction file, so the prefix is byte-identical.
+- `plan wave` marks a group `warm` when three or more delegated groups of a wave share an executor and a model. Spawn one warmer in the background first and, after its first tool call, the rest in one turn, up to the cap and within the host's cache lifetime, queueing the excess; keep the warmer working until they start. They share one model, effort, tool set and instruction file, so the prefix is byte-identical.
 - Wait for agents with one blocking call, not by wake-ups: each re-reads your whole context.
 - Compact between clusters, not inside one.
 - Choose the cache lifetime per brief, not per role: 1 hour where the host offers it and any gap between the worker's requests is over 5 minutes (a build, a test, a wait), else 5 minutes. An unknown lifetime counts as 5 minutes.
@@ -85,7 +85,7 @@ At most 12 lines, one field per line as `field: value`, `none` when empty, resul
 
 Required for a hand-resolved merge and for any change outside docs, inline work included. A `Data:` step is reviewed as Data steps says. A reviewer is fresh, read-only (read, search, list; no shell, so it works from files), never a fork and never the author.
 
-`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes the files the reviewer reads: `spec.md`, `diff.patch`, `rules.md` (applicable guardrails and decisions). Pass `--out`: the default under `.go-getter/state/` may be denied. Give the reviewer those paths only; withhold your cause and conclusion. It names the depth: `light`/`standard` one reviewer, on the `delegateModel` of `go-getter route --class review --depth standard --host <host>` (medium tier); `deep` (large diff, or `Data:`) 3 reviewers on disjoint slices at once, then one cross-slice pass if slices share a file. Hand-resolved merge: give the squash diff and the combined diff, after checking mechanically that no added line holds a conflict marker and the file list equals the union of the pull requests' lists.
+`go-getter plan review-packet <steps> [plan] --out <scratch dir>` writes the files the reviewer reads: `spec.md`, `diff.patch`, `rules.md` (applicable guardrails and decisions). Pass `--out`: the default under `.go-getter/state/` may be denied. Give the reviewer those paths only; withhold your cause and conclusion. It names the depth: `light`/`standard` one reviewer, on the `delegateModel` of `go-getter route --class review --depth standard --host <host>` (medium tier); `deep` (large diff, or `Data:`) 3 reviewers on disjoint slices at once, then one cross-slice pass. Hand-resolved merge: give the squash diff and the combined diff, after checking mechanically that no added line holds a conflict marker and the file list equals the union of the pull requests' lists.
 
 Ask, with file:line: does it do what the spec says and nothing else; siblings left; conflicts with decisions and guardrails; empty, resume and reconnect cases; tests that pass with the change removed (you check that one). Reply `PASS | NOTES | BLOCK`, then `file:line, important|nit, finding`, at most 15 lines. A second round only after an `important` finding (high or mid): one respawn fixes it, a new reviewer reads the change since the first round with the earlier findings (`--since <sha> --findings <file>`). A second BLOCK leaves the task BLOCKED. The verdict goes in the pull request body via `--why` of `go-getter pr` or `ship`, not `gh pr edit`; no verdict word counts as NOTES.
 
@@ -103,11 +103,11 @@ The creator disposes of its own resources; before your report you dispose of wha
 
 ## What stays with the project
 
-The rules above are defaults. What differs per project is an answer or a project artifact, never an edit to this file.
+The rules above are defaults. A project differs by an answer or its own artifact, never by editing this file.
 
 | Project-specific | Default | How a project overrides it |
 | --- | --- | --- |
-| Agent cap | 3 | the `max-concurrent` answer |
+| Agent cap | 5 | the `max-concurrent` answer |
 | Guardrail names and bounds | none assumed | its own `docs/guardrails/`, which bind over this file |
 | Slots and their scripts | `go-getter pool` | the `slot-tool` answer |
 | Merge path | per the `landing` answer | `landing` (`ship`, `pr-only`, `manual`) |

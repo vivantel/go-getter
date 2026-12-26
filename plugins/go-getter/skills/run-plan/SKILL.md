@@ -25,7 +25,7 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 - `go-getter plan brief <step> <plan>` prints each brief as a shared head and the step's tail: paths, never pasted content. Add the slot and the tracking file. An agent role that writes already holds the head: send it the tail only.
 - `warm` marks three or more groups with one head: spawn one warmer, then the rest after its first tool call.
 - A writing agent's or reviewer's handoff is checked by `go-getter hook handoff-check`, by the hook only in the checkout that opened the run (`../../shared/delegation.md`, Parent): read the verdict line, never a transcript.
-- A BLOCKED handoff gets a fresh agent with the original brief plus that handoff, at most 2 per task; then the task is queued and the rest goes on.
+- A BLOCKED handoff an instruction clears: message that agent. Bad work: a fresh one, brief plus handoff, at most 2 per task; then queue it and go on.
 
 ## Loop
 

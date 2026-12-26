@@ -8,23 +8,38 @@
 // - `--standalone` starts a private server, so the config in this process's environment is the one that applies;
 // - there is no flag to add to the system prompt, so a shared layer leads the prompt and is not reported as cached;
 // - the cache lifetime is a provider setting and defaults to the short one, so there is nothing to ask for;
-// - tokens and cost come per step (`step_finish`), with no total; a subagent's are not in the stream, so they are not counted.
+// - tokens and cost come per step (`step_finish`), with no total; a subagent's are not in the stream, so none is allowed.
 import { forkAdapter } from './fork-base.mjs';
 
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
-const READ_ONLY = JSON.stringify({ permissions: ['edit', 'shell', 'subagent'].map((action) => ({ action, resource: '*', effect: 'deny' })) });
+const rule = (action, effect) => ({ action, resource: '*', effect });
+// A reviewer may read and search and nothing else (MCP and `execute` included); a worker may not delegate, since a subagent's tokens
+// are not in the stream.
+const READ_ONLY = [rule('*', 'deny'), ...['read', 'grep', 'glob'].map((a) => rule(a, 'allow'))];
+const NO_SUBAGENT = [rule('subagent', 'deny')];
+// The caller's inline config with these rules after its own, for every agent and for the session's one, so that no rule of the user's
+// overrides them.
+function configWith(base, role, rules) {
+  const config = parse(base ?? '') ?? {};
+  const agent = config.agents?.[role] ?? {};
+  return JSON.stringify({ ...config, permissions: [...(config.permissions ?? []), ...rules], agents: { ...config.agents, [role]: { ...agent, permissions: [...(agent.permissions ?? []), ...rules] } } });
+}
+const without = (args, flag) => args.filter((a, i) => a !== flag && !a.startsWith(`${flag}=`) && args[i - 1] !== flag);
 
 const headless = {
   agentFile: ({ role }) => ({ file: `.opencode/agents/${role}.md` }),
 
-  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, extraArgs = [] }) {
+  headlessSession({ role, roleDefined = false, prompt, shared = '', readOnly = false, extraArgs = [], route = {}, forceModel = false, env = {} }) {
+    if (forceModel) extraArgs = without(without(extraArgs, '--model'), '-m');
+    const named = extraArgs.some((a) => a === '-m' || a === '--model' || a.startsWith('--model='));
     return {
       command: 'opencode',
       // A title of its own, so that no model call is spent on naming the session.
       args: ['run', '--standalone', '--format', 'json', '--title', `go-getter drive: ${role}`, ...(roleDefined ? ['--agent', role] : []),
+        ...(route.model && !named ? ['--model', `${route.provider}/${route.model}`] : []),
         ...(readOnly ? extraArgs.filter((a) => a !== '--auto') : extraArgs)],
       stdin: shared ? `${shared}\n\n=====\n\n${prompt}` : prompt,
-      env: readOnly ? { OPENCODE_CONFIG_CONTENT: READ_ONLY } : {},
+      env: { OPENCODE_CONFIG_CONTENT: configWith(env.OPENCODE_CONFIG_CONTENT, role, readOnly ? READ_ONLY : NO_SUBAGENT) },
       sharedCached: false,
     };
   },

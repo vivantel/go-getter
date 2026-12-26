@@ -1,5 +1,5 @@
 // go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] |
-// finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] |
+// finish-step <id> [plan] [--repo-dir <path>] [--no-push] [--beside <paths>] | brief <step> [plan] [--json] | wave [plan] [--json] |
 // review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] |
 // issue create|comment|close <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned]:
 // read a Markdown plan's steps, move one through its markers (decision 0069, plan A.2) and write to the step's GitHub issue (0117).
@@ -25,7 +25,7 @@ import { writeFileSync } from 'node:fs';
 import { lastRun } from '../runs/record.mjs';
 import { draftPlan, approvePlan, defaultPlanner, defaultReviewer, commandRunner } from '../plan-draft.mjs';
 
-const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | approval-question [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan] | drive [plan] [--host <id>] [--max-concurrent <n>] [--host-arg <arg>]...`;
+const USAGE = `usage: go-getter plan status|next [plan] [--json] [--from-default] | start <id> [plan] [--worktree <slug>] | done <id> [plan] | finish-step <id> [plan] [--repo-dir <path>] [--no-push] [--beside <paths>] | brief <step> [plan] [--json] | wave [plan] [--json] | review-packet <step>[,<step>...] [plan] [--base <ref>] [--since <sha> --findings <file>] [--repo-dir <path>] [--out <dir>] [--json] | issue ${VERBS.join('|')} <id> [plan] [--dry-run] [--text <t> | --stdin] [--reason completed|not-planned] | draft "<goal>" [--planner <cmd>] [--reviewer <cmd>] [--risk <file>] | approve [plan] | approval-question [plan] | queue add|list|answer ... | state [plan] [--check] | run [plan] [--through N] [--hours H] [--grant <id>]... [--json] | start --auto [plan] [--through N] [--hours H] [--grant <id>]... | next --auto [--json] | attempt <id> [--external "<cause>"] | stop [plan] | drive [plan] [--host <id>] [--max-concurrent <n>] [--host-arg <arg>]...`;
 
 function parseArgs(sub, rest) {
   const flags = { json: false };
@@ -177,6 +177,7 @@ async function planFinishStep(rest) {
   const positional = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--no-push') o.push = false;
+    else if (rest[i] === '--beside') o.beside = String(rest[++i] ?? '').split(',').filter(Boolean);
     else if (rest[i] === '--repo-dir') o.repoDir = rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : null;
     else if (rest[i].startsWith('--')) o.bad = true;
     else positional.push(rest[i]);
@@ -194,7 +195,7 @@ async function planFinishStep(rest) {
     const file = realpathSync(resolvePlan(cwd, plan));
     const project = repoRoot(path.dirname(file));
     const r = await finishStep({
-      project, file, id, repoDir: o.repoDir, cwd, push: o.push, gate: doneGate,
+      project, file, id, repoDir: o.repoDir, cwd, push: o.push, beside: o.beside, gate: doneGate,
       writeState: async (f, again) => {
         if ((await planState([path.relative(project, f)], { quiet: true, cwd: project })) === 1) throw new Error(`the marker and the Progress line are written but the State section is not (see above); nothing is committed. Fix that, then run it again to write State, commit and push: ${again}`);
       },
@@ -264,7 +265,7 @@ async function planBriefWave(sub, rest) {
     if (sub === 'brief') {
       const step = plan.steps.find((s) => s.id === id);
       if (!step) throw new Error(`no step ${id} in ${rel}`);
-      const brief = stepDelegation(step, rel);
+      const brief = stepDelegation(step, rel, readFileSync(file, 'utf8'));
       console.log(json ? JSON.stringify(brief, null, 2) : formatDelegation(brief));
       return 0;
     }

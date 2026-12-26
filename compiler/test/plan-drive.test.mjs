@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { handoffResult, reviewVerdict, importantFindings, verdictFirst, isHeavy } from '../src/runs/drive.mjs';
+import { handoffResult, reviewVerdict, importantFindings, verdictFirst, isHeavy, choicesOf, wideningArg } from '../src/runs/drive.mjs';
 import { hostOp, headlessHosts } from '../src/hosts/registry.mjs';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'go-getter.mjs');
@@ -31,12 +31,20 @@ if (process.env.FAKE_SLOW) { const until = Date.now() + Number(process.env.FAKE_
 let result;
 const blockedPath = process.env.FAKE_BLOCK && prompt.includes('Own: ' + process.env.FAKE_BLOCK);
 if (blockedPath && process.env.FAKE_LEAVE) { fs.mkdirSync(process.env.FAKE_BLOCK, { recursive: true }); fs.writeFileSync(path.join(process.env.FAKE_BLOCK, 'half.txt'), 'half'); }
-if (reviewer) result = process.env.FAKE_REVIEW || 'PASS\\nnone';
+const isFix = prompt.startsWith('Goal: fix the findings');
+const write = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+if (reviewer && process.env.FAKE_EMPTY_REVIEW) result = '';
+else if (reviewer && process.env.FAKE_REVIEW_ONCE && fs.existsSync(path.join(__dirname, 'reviewed'))) result = 'PASS\\nnone';
+else if (reviewer) { write(path.join(__dirname, 'reviewed'), 'x'); result = process.env.FAKE_REVIEW || 'PASS\\nnone'; }
+else if (isFix && process.env.FAKE_FIX_BREAKS) { fs.rmSync('src/a/made.txt'); result = 'result: DONE\\nproven: none\\nnext: none'; }
 else if (process.env.FAKE_MODE === 'blocked' || blockedPath) result = 'result: BLOCKED, a file outside Own is needed\\nproven: none\\nnext: ask the owner';
 else if (/single word ok/.test(prompt)) result = 'ok';
 else {
   for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
-  result = 'result: DONE\\nproven: true=0\\nnext: none';
+  result = (process.env.FAKE_RESULT ?? 'result: DONE') + '\\nproven: true=0\\nnext: none';
+  // Extra things a worker does: FAKE_DO maps an Own path to JavaScript run in the worker's directory.
+  const extra = JSON.parse(process.env.FAKE_DO || '{}');
+  for (const [own, code] of Object.entries(extra)) if (prompt.includes('Own: ' + own)) new Function('fs', 'write', code)(fs, write);
   if (process.env.FAKE_CHOICE && prompt.includes('a choice that can be undone'.slice(2))) result += '\\nchoice: which name for the file? | recommended: made.txt';
 }
 console.log(JSON.stringify({ type: 'result', result, total_cost_usd: 0.01, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
@@ -57,7 +65,9 @@ function setup(extraEnv = {}, { plan = PLAN, files = {}, fake: script = FAKE, or
   git('config', 'user.email', 'owner@example.invalid');
   git('add', '.');
   git('commit', '-qm', 'docs: a plan');
-  const env = { ...process.env, GO_GETTER_HOME: path.join(base, 'home'), GO_GETTER_DRIVE_BIN: fake, ...extraEnv };
+  // The tests may themselves run in an agent session; a drive in one needs an approved plan, so the markers are cleared.
+  const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['CLAUDECODE', 'OPENCODE', 'CURSOR_AGENT', 'GEMINI_CLI', 'CODEX_SANDBOX', 'OPENCODE_CONFIG_CONTENT'].includes(k)));
+  const env = { ...outer, GO_GETTER_HOME: path.join(base, 'home'), GO_GETTER_DRIVE_BIN: fake, ...extraEnv };
   const gh = path.join(base, 'gh-state.json');
   if (origin) {
     // A bare remote with a default branch, and the fake `gh` of the ship tests with green CI, first on PATH.
@@ -134,6 +144,9 @@ test('the replies are read by their first word and their fields', () => {
   assert.equal(handoffResult('I did it'), null);
   assert.equal(reviewVerdict('**BLOCK**\nfile:1, important, x'), 'BLOCK');
   assert.equal(reviewVerdict('looks fine'), 'NOTES', 'a missing verdict word counts as NOTES');
+  assert.equal(reviewVerdict('  \n'), null, 'an empty reply is no verdict');
+  assert.equal(reviewVerdict('**Verdict:** BLOCK\nx'), 'BLOCK');
+  assert.equal(verdictFirst('## Verdict: PASS\nnone'), 'PASS\nnone');
   assert.equal(reviewVerdict('I have read it all.\n\nNOTES\na:1, nit, x'), 'NOTES', 'a sentence before the verdict is passed over');
   assert.equal(verdictFirst('I have read it all.\n\n**PASS**\nnone'), 'PASS\nnone', 'the verdict file starts at the verdict word, which a Check reads');
   assert.equal(verdictFirst('fine'), 'NOTES\nfine');
@@ -313,10 +326,16 @@ test('opencode: the prompt goes on stdin, the shared layer leads it, and a read-
   assert.deepEqual(worker.args, ['run', '--standalone', '--format', 'json', '--title', 'go-getter drive: implementer', '--agent', 'implementer', '--model', 'p/m']);
   assert.equal(worker.stdin, 'the layer\n\n=====\n\nthe work');
   assert.equal(worker.sharedCached, false, 'no system-prompt flag, so a sibling cannot read the layer from the cache');
-  assert.deepEqual(worker.env, {});
+  assert.deepEqual(JSON.parse(worker.env.OPENCODE_CONFIG_CONTENT).permissions, [{ action: 'subagent', resource: '*', effect: 'deny' }], 'a worker may not delegate: a subagent\'s tokens are not counted');
   const reviewer = hostOp('opencode', 'headlessSession', { role: 'reviewer', prompt: 'p', readOnly: true, extraArgs: ['--auto', '--model', 'p/m'] });
   assert.ok(!reviewer.args.includes('--auto') && !reviewer.args.includes('--agent') && reviewer.args.includes('p/m'));
-  assert.deepEqual(JSON.parse(reviewer.env.OPENCODE_CONFIG_CONTENT).permissions, ['edit', 'shell', 'subagent'].map((action) => ({ action, resource: '*', effect: 'deny' })));
+  const readOnly = [['*', 'deny'], ['read', 'allow'], ['grep', 'allow'], ['glob', 'allow']].map(([action, effect]) => ({ action, resource: '*', effect }));
+  const config = JSON.parse(reviewer.env.OPENCODE_CONFIG_CONTENT);
+  assert.deepEqual(config.permissions, readOnly);
+  assert.deepEqual(config.agents.reviewer.permissions, readOnly, 'a rule of the user\'s for the agent cannot override');
+  const merged = JSON.parse(hostOp('opencode', 'headlessSession', { role: 'reviewer', prompt: 'p', readOnly: true, env: { OPENCODE_CONFIG_CONTENT: '{"model":"p/own","permissions":[{"action":"edit","resource":"*","effect":"allow"}]}' } }).env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(merged.model, 'p/own', 'the caller\'s inline config is kept');
+  assert.deepEqual(merged.permissions.slice(1), readOnly, 'the drive\'s rules come after the caller\'s');
   assert.equal(hostOp('claude-code', 'headlessSession', { role: 'implementer', prompt: 'p' }).sharedCached, true);
 });
 
@@ -340,7 +359,7 @@ if (process.env.FAKE_ERROR) { say({ type: 'error', error: { message: 'no provide
 say({ type: 'text', part: { messageID: 'm1', text: 'BLOCK is what I will not say' } });
 finish();
 let reply = 'PASS\\nnone';
-if (!process.env.OPENCODE_CONFIG_CONTENT) {
+if (!process.env.OPENCODE_CONFIG_CONTENT.includes('"glob"')) {
   for (const m of prompt.matchAll(/^Own: (.+)$/gm)) for (const p of m[1].split(',').map((s) => s.trim())) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'made.txt'), 'x\\n'); }
   reply = 'result: DONE\\nproven: true=0\\nnext: none';
 }
@@ -368,6 +387,218 @@ test('a session that reports an error names it', () => {
     assert.equal(r.status, 1, r.stdout);
     assert.match(r.stdout, /the worker session did not finish: no provider/);
   } finally {
+    s.cleanup();
+  }
+});
+
+const lines = (s, p) => s.git('log', '--format=%s', p ?? 'HEAD').split('\n');
+const done = (s, id) => new RegExp(`^### ${id} .*\\[x\\]`, 'm').test(s.read('docs/plans/p.md'));
+function run(env, options, check) {
+  const s = setup(env, options);
+  try { check(s.drive(...(options?.args ?? [])), s); } finally { s.cleanup(); }
+}
+const ONE = PLAN.slice(0, PLAN.indexOf('### 2'));
+
+test('a worker reply that is PARTIAL or has no result line marks nothing, whatever the Check says', () => {
+  for (const FAKE_RESULT of ['result: PARTIAL', 'all done']) {
+    run({ FAKE_RESULT }, { plan: ONE }, (r, s) => {
+      assert.equal(r.status, 1, r.stdout);
+      assert.ok(!done(s, 1));
+      assert.equal(s.calls().length, 2, 'one more worker, then parked');
+    });
+  }
+});
+
+test('an empty review reply and a "Verdict: BLOCK" do not mark the review step', () => {
+  for (const env of [{ FAKE_EMPTY_REVIEW: '1' }, { FAKE_REVIEW: 'Verdict: BLOCK' }]) {
+    run(env, {}, (r, s) => {
+      assert.equal(r.status, 1, r.stdout);
+      assert.ok(!done(s, 3));
+      assert.match(r.stdout, /step 3 \(parked by the drive\)/);
+    });
+  }
+});
+
+test('a rerun reviews the steps an earlier drive finished', () => {
+  const s = setup({}, { plan: PLAN.slice(0, PLAN.indexOf('### 3')) });
+  try {
+    assert.equal(s.drive().status, 0);
+    writeFileSync(path.join(s.dir, 'docs/plans/p.md'), `${s.read('docs/plans/p.md')}\n${PLAN.slice(PLAN.indexOf('### 3'))}`);
+    s.git('commit', '-qam', 'docs: a review step');
+    const r = s.drive();
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.ok(done(s, 3));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a review fix that turns a reviewed step\'s Check red is reverted and the review step stays open', () => {
+  run({ FAKE_REVIEW: 'NOTES\nsrc/a/made.txt:1, important, wrong', FAKE_REVIEW_ONCE: '1', FAKE_FIX_BREAKS: '1' }, {}, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /the Check of step 1 is red after the review fix/);
+    assert.equal(s.read('src/a/made.txt'), 'x\n');
+    assert.ok(!done(s, 3));
+  });
+});
+
+test('in a shared checkout, another worker\'s unfinished edit does not refuse a step, and a parked one is put aside', () => {
+  run({ FAKE_BLOCK: 'src/b/', FAKE_DO: '{}' }, { files: { 'src/b/half.txt': 'before\n' }, fake: FAKE.replace("fs.writeFileSync(path.join(process.env.FAKE_BLOCK, 'half.txt'), 'half')", "0") .replace("let result;", "let result;\nif (prompt.includes('Own: src/b/')) fs.writeFileSync('src/b/half.txt', 'half');\nelse if (!reviewer) { const until = Date.now() + 700; while (Date.now() < until); }") }, (r, s) => {
+    assert.ok(done(s, 1), `${r.stdout}\n${r.stderr}`);
+    assert.equal(s.calls().filter((c) => c.startsWith('worker')).length, 3, 'step 1 needed no second worker');
+    assert.match(r.stdout, /its files are in git stash: drive p: step 2, not passed/);
+    assert.equal(s.git('status', '--porcelain', '--', 'src'), '');
+    assert.match(s.git('stash', 'list'), /step 2, not passed/);
+  });
+});
+
+test('after the run is ended or its spend cap reached, nothing more is started', () => {
+  const stopsIt = `require('node:child_process').execFileSync(process.execPath, [${JSON.stringify(cli)}, 'plan', 'stop']);`;
+  run({}, { plan: PLAN.replace('Needs: none · Check: `test -f src/b', 'Needs: 1 · Check: `test -f src/b'), fake: FAKE.replace("let result;", `let result;\n${stopsIt}`) }, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /the run has ended/);
+    assert.equal(s.calls().length, 1);
+  });
+});
+
+test('a session past its time limit is ended', () => {
+  run({ GO_GETTER_DRIVE_SESSION_MS: '500', FAKE_SLOW: '20000' }, { plan: ONE }, (r) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /ran past its limit/);
+  });
+});
+
+test('from an agent session the drive wants an approved plan and no widening host argument', () => {
+  run({ CLAUDECODE: '1' }, {}, (r, s) => {
+    assert.match(r.stdout, /an agent session drives an approved plan only/);
+    assert.equal(s.calls().length, 0);
+  });
+  run({ CLAUDECODE: '1' }, { args: ['--host-arg', '--dangerously-skip-permissions'] }, (r, s) => {
+    assert.match(r.stdout, /--host-arg --dangerously-skip-permissions is not passed on from an agent session/);
+    assert.equal(s.calls().length, 0);
+  });
+  assert.equal(wideningArg(['--model', 'sonnet', '--max-turns=3']), null);
+  assert.equal(wideningArg(['--model=x', '--auto']), '--auto');
+});
+
+test('a worker that edits its step\'s Check is not finished by the edited text', () => {
+  const edit = "const f = 'docs/plans/p.md'; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('test -f src/a/made.txt', 'true'));";
+  run({ FAKE_DO: JSON.stringify({ 'src/a/': edit }) }, { plan: ONE }, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /step 1 of docs\/plans\/p\.md changed during the drive/);
+    assert.ok(!done(s, 1));
+    assert.ok(!lines(s).some((l) => /step 1/.test(l)), 'no commit of the step stays');
+  });
+});
+
+test('in a slot, a glob, a deletion and a rename under Own are all committed', () => {
+  const plan = ONE.replace('test -f src/a/made.txt', 'test ! -f src/a/old.txt && test ! -f src/a/from.txt && test -f src/a/to.txt').replace('Scope: src/a/', 'Scope: src/a/*.txt').replace('Owns: src/a/', 'Owns: src/a/*.txt');
+  const work = "fs.rmSync('src/a/*.txt', { recursive: true }); fs.rmSync('src/a/old.txt', { force: true }); if (fs.existsSync('src/a/from.txt')) fs.renameSync('src/a/from.txt', 'src/a/to.txt');";
+  run({ ...POOL, FAKE_DO: JSON.stringify({ 'src/a/': work }) }, { plan, files: { 'src/a/old.txt': 'old\n', 'src/a/from.txt': 'from\n' } }, (r, s) => {
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.deepEqual(s.git('ls-files', 'src').split('\n'), ['src/a/to.txt']);
+  });
+});
+
+test('in a slot, a file outside Own keeps the step open', () => {
+  run({ ...POOL, FAKE_DO: JSON.stringify({ 'src/a/': "write('other/x.txt', 'x');" }) }, { plan: ONE }, (r, s) => {
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /outside Own/);
+    assert.ok(!done(s, 1));
+  });
+});
+
+test('a red Check leaves no commit of the step on the branch', () => {
+  for (const env of [{}, POOL]) {
+    run(env, { plan: ONE.replace('test -f src/a/made.txt', 'false') }, (r, s) => {
+      assert.equal(r.status, 1, r.stdout);
+      assert.ok(!lines(s).some((l) => l.startsWith('feat(p)')), lines(s).join('\n'));
+    });
+  }
+});
+
+test('red CI after the pull request is opened is reported as open, and a rerun tries delivery again', () => {
+  const s = setup({}, { origin: true });
+  try {
+    writeFileSync(path.join(s.base, 'gh-state.json'), JSON.stringify({ checks: [{ name: 't', bucket: 'fail' }] }));
+    const first = s.drive();
+    assert.equal(first.status, 1, first.stdout);
+    assert.match(first.stdout, /^pr open, but not green: https:/m);
+    assert.match(first.stdout, /the pull request is open but not green/);
+    const again = s.drive();
+    assert.equal(again.status, 1, `a rerun does not call it finished\n${again.stdout}\n${again.stderr}`);
+    assert.match(again.stdout, /pr open, but not green/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a choice line in backticks or bold is read, and a session binary that cannot start says why', () => {
+  assert.deepEqual(choicesOf('`choice: a? | recommended: b`\n- **choice:** c? | recommended: d'), [{ question: 'a?', recommendation: 'b' }, { question: 'c?', recommendation: 'd' }]);
+  run({ GO_GETTER_DRIVE_BIN: '/nonexistent/claude' }, { plan: ONE }, (r) => {
+    assert.match(r.stdout, /did not finish: spawn \/nonexistent\/claude ENOENT/);
+  });
+});
+
+test('the read-only claude-code session loads no MCP server and takes the routed model', () => {
+  const call = (more) => hostOp('claude-code', 'headlessSession', { role: 'reviewer', prompt: 'p', readOnly: true, ...more }).args.join(' ');
+  assert.match(call({}), /--strict-mcp-config --disallowedTools mcp__\*/);
+  assert.match(call({}), /--max-turns 200/);
+  assert.match(call({ route: { delegateModel: 'sonnet' } }), /--model sonnet/);
+  assert.doesNotMatch(call({ route: { delegateModel: 'sonnet' }, extraArgs: ['--model', 'opus'] }), /--model sonnet/);
+  assert.doesNotMatch(call({ route: { delegateModel: 'sonnet' }, forceModel: true, extraArgs: ['--model', 'opus'] }), /opus/);
+});
+
+test('a Data step runs on the routed model, whatever --model or the agent definition says', async () => {
+  const { loadPack } = await import('../src/packs.mjs');
+  const { planRender, applyRender } = await import('../src/render.mjs');
+  const { pack: governance, adoptGovernance } = await import('./support/governance-packs.mjs');
+  const root = path.resolve(path.dirname(cli), '..', '..');
+  const recommended = (p) => Object.fromEntries(p.questions.map((q) => [q.id, q.options ? q.options.find((o) => o.recommended).id : q.default]).filter(([, v]) => v !== undefined));
+  const s = setup({}, { plan: ONE.replace('Effort: low ·', 'Effort: low · Data: internal ·'), files: { '.claude/agents/implementer.md': 'x\n' } });
+  try {
+    mkdirSync(path.join(s.dir, 'docs/skills'), { recursive: true });
+    mkdirSync(path.join(s.dir, 'docs/facts'), { recursive: true });
+    writeFileSync(path.join(s.dir, 'docs/skills/tags.md'), '# Tags\n\npractice-packs — x\nmodel-routing — x\ncost — x\nguardrail — x\ngovernance — x\nsecurity — x\nenforcement — x\nobservability — x\nagent-roles — x\nharness — x\n');
+    for (const f of ['0011-model-pricing-anthropic', '0012-model-pricing-openai', '0013-model-pricing-google', '0024-model-tiers-and-host-providers']) writeFileSync(path.join(s.dir, 'docs/facts', `${f}.md`), readFileSync(path.join(root, 'docs/facts', `${f}.md`)));
+    const adopt = (id, answers) => { const p = loadPack(path.join(root, `src/packs/${id}/pack.json`)); applyRender({ root: s.dir, plan: planRender({ root: s.dir, pack: p, answers: answers ?? recommended(p), acceptedBy: 't', date: '2026-10-05' }) }); };
+    adopt('orchestration');
+    adopt('telemetry', { recording: 'metadata-log', retention: '30', export: 'none' });
+    adoptGovernance(s.dir, { ...recommended(governance), 'restricted-paths': ['secrets/'] });
+    adopt('cost-routing');
+    s.git('add', '-A');
+    s.git('commit', '-qm', 'docs: routing');
+    const r = s.drive('--host-arg', '--model', '--host-arg', 'my-own-model');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const call = s.calls()[0];
+    assert.match(call, /"--model","(haiku|sonnet|opus)"/);
+    assert.doesNotMatch(call, /my-own-model|"--agent"/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('the hook gates plan drive for an agent as it gates plan run', async () => {
+  const { evaluatePreTool } = await import('../src/hook.mjs');
+  const s = setup({}, { plan: ONE });
+  const saved = process.env.GO_GETTER_HOME;
+  process.env.GO_GETTER_HOME = path.join(s.base, 'home');
+  try {
+    const ask = (command) => evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'claude-code');
+    assert.ok(ask('go-getter plan drive docs/plans/p.md').deny, 'a plan no person approved');
+    const approved = spawnSync(process.execPath, [cli, 'plan', 'approve', 'docs/plans/p.md'], { cwd: s.dir, env: { ...process.env, CLAUDECODE: '' }, encoding: 'utf8' });
+    assert.equal(approved.status, 0, approved.stderr);
+    assert.ok(!ask('go-getter plan drive docs/plans/p.md --host claude-code --max-concurrent 2').deny);
+    for (const command of [
+      'go-getter plan drive docs/plans/p.md --host-arg --dangerously-skip-permissions',
+      'go-getter watch -- go-getter plan drive docs/plans/p.md',
+      'GO_GETTER_DRIVE_BIN=/tmp/x go-getter plan drive docs/plans/p.md',
+      'CLAUDECODE= go-getter plan drive docs/plans/p.md',
+      'sh -c "go-getter plan drive docs/plans/p.md"',
+      'go-getter plan drive',
+    ]) assert.ok(ask(command).deny, command);
+  } finally {
+    saved === undefined ? delete process.env.GO_GETTER_HOME : (process.env.GO_GETTER_HOME = saved);
     s.cleanup();
   }
 });
