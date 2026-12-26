@@ -2,7 +2,7 @@
 // A hook that cannot run lets every call through, so each of these is a way enforcement is silently off.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { planApply, diffApply, packageVersion, RUNNER, VENDORED_CLI } from './apply.mjs';
+import { planApply, diffApply, packageVersion, RUNNER, VENDORED_CLI, cliCopyComplete } from './apply.mjs';
 import { readManifest } from './manifest.mjs';
 import { hostOp } from './hosts/registry.mjs';
 import { hasPreToolHook } from './hosts/hook-events.mjs';
@@ -51,9 +51,11 @@ export function enforcementProblems(project, { root, hosts, nodeVersion = proces
   if (onPath?.version && cli && olderThan(onPath.version, cli)) add(`the go-getter on PATH (${onPath.bin}) is ${onPath.version} but the CLI is ${cli}; a hook or a refusal that says \`go-getter <verb>\` may name a verb this install lacks`, 'claude plugin update go-getter@go-getter, or run the project runner .go-getter/bin/go-getter');
   const plan = planApply(project, { hosts });
   if (plan.tier2) {
-    const vendored = Object.keys(plan.outputs).some((rel) => rel.startsWith(`${VENDORED_CLI}/`));
+    // The copy of the version that would write the runner: an earlier version's beside it is not run.
+    const entry = Object.keys(plan.outputs).find((rel) => rel.startsWith(`${VENDORED_CLI}/`) && rel.endsWith('/compiler/bin/go-getter.mjs'));
+    const copy = entry?.slice(0, -'/compiler/bin/go-getter.mjs'.length);
     if (!existsSync(path.join(project, RUNNER))) add(`${RUNNER} is missing; every hook skips and enforcement is OFF`, 'go-getter apply');
-    else if (vendored && !existsSync(path.join(project, VENDORED_CLI))) add(`${VENDORED_CLI} is missing (it is gitignored, so a fresh clone has none); every hook skips and enforcement is OFF`, 'go-getter apply');
+    else if (copy && !cliCopyComplete(project, copy)) add(`${copy} is missing or incomplete (it is gitignored, so a fresh clone has none); until the runner can restore it, enforcement is OFF`, 'go-getter apply');
     for (const host of plan.hosts) {
       const file = hostOp(host, 'describe').hookFile;
       if (!file) continue;

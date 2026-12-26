@@ -24,14 +24,18 @@ const readJson = (file) => {
   }
 };
 
-// The version Claude Code installed for `project` (a project-scope entry wins over a user-scope one), or null.
-export function installedPluginVersion(project, name = 'go-getter@go-getter', home = os.homedir()) {
+// The entry Claude Code installed for `project`, or null. A `local` or `project` entry counts only for its own project,
+// and wins over a user-scope one.
+export function installedPlugin(project, name = 'go-getter@go-getter', home = os.homedir()) {
   const entries = readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json'))?.plugins?.[name];
   if (!Array.isArray(entries)) return null;
   const root = path.resolve(project);
-  const mine = entries.filter((e) => typeof e?.version === 'string' && (e.scope !== 'project' || e.projectPath === root));
-  return (mine.find((e) => e.scope === 'project') ?? mine[0])?.version ?? null;
+  const scoped = (e) => e.scope === 'local' || e.scope === 'project';
+  const mine = entries.filter((e) => typeof e?.version === 'string' && (!scoped(e) || e.projectPath === root));
+  return mine.find((e) => e.scope === 'local') ?? mine.find((e) => e.scope === 'project') ?? mine[0] ?? null;
 }
+
+export const installedPluginVersion = (project, name, home) => installedPlugin(project, name, home)?.version ?? null;
 
 // The ref the project settings pin the marketplace to, or null when there is no pin.
 export function pinnedRef(project, marketplace = 'go-getter') {

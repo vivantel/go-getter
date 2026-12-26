@@ -53,7 +53,7 @@ function fail(line, message) {
   throw new SyntaxError(`frontmatter line ${line.no}: ${message}: ${line.raw.trim()}`);
 }
 
-function stripComment(raw) {
+export function stripComment(raw) {
   let quote = null;
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];

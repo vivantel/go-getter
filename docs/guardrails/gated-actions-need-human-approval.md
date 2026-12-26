@@ -15,6 +15,7 @@ go-getter:
   generated-by: hitl@0.9.0
   pack-answer: gated-classes
   pack-option: both
+  rendered: sha256:cbeb2661606a1c8ed0fdea3ed28d4ce08d0f2913df908e97a0140fa8d8cee5ff
 ---
 
 ## Guardrail

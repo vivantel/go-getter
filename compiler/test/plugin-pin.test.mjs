@@ -56,9 +56,11 @@ test('the pinned ref and the installed version are read from the settings and th
       { scope: 'user', version: '0.3.6' },
       { scope: 'project', projectPath: '/elsewhere', version: '0.1.0' },
       { scope: 'project', projectPath: project, version: '0.4.0' },
+      { scope: 'local', projectPath: '/third', version: '0.9.0' },
     ] } }));
     assert.equal(installedPluginVersion(project, undefined, home), '0.4.0');
     assert.equal(installedPluginVersion(path.join(base, 'other'), undefined, home), '0.3.6');
+    assert.equal(installedPluginVersion('/third', undefined, home), '0.9.0');
     assert.equal(installedPluginVersion(project, undefined, path.join(base, 'nohome')), null);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });

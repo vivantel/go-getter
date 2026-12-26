@@ -11,9 +11,10 @@ go-getter:
   enforcement:
     - tier: 1
       check: "Instruction: release the slot after the merge; ship and pr do it, the session-end hook frees a finished slot and reap frees merged ones"
-  generated-by: orchestration@0.1.6
+  generated-by: orchestration@0.1.7
   pack-answer: isolation
   pack-option: worktree-pool
+  rendered: sha256:e0b73c625c897654fa34882367a4c49c8e5123a6abe3124c73d4a36e58eca900
 ---
 
 ## Guardrail

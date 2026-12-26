@@ -12,6 +12,7 @@ import { readArtifacts } from './artifacts.mjs';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.mjs';
 import { SCHEMA, adoptedPacks, readManifest } from './manifest.mjs';
 import { gitSetting } from './reconcile.mjs';
+import { recordedHash, renderedHash, toLf, withGeneratedBy } from './rendered.mjs';
 import { loadPack } from './packs.mjs';
 import { adoptedArtifacts, applyReconfigure, planReconfigure, currentAnswers } from './reconfigure.mjs';
 import { activeQuestions, renameAnswers, withFallbacks } from './render.mjs';
@@ -60,12 +61,33 @@ function relabelTakenOver(project, root, notes) {
       continue;
     }
     const file = path.join(project, a.file);
-    const { data, body } = parseFrontmatter(readFileSync(file, 'utf8'));
-    writeFileSync(file, stringifyFrontmatter({ ...data, 'go-getter': { ...g, 'generated-by': `${to.id}@${m[2]}` } }, body));
+    writeFileSync(file, withGeneratedBy(readFileSync(file, 'utf8'), `${to.id}@${m[2]}`));
   }
 }
 
-function reRender(project, root, date, notes, { acceptDefaults = false } = {}) {
+// The artifacts that may be written: one edited since go-getter rendered it is left as it is and listed in `modified`
+// (unless `force`), and so is one that differs and records nothing to compare with. Only its `generated-by` moves on, so
+// the pack's adopted version stays right.
+function writable(project, artifacts, modified, force) {
+  return artifacts.flatMap((a) => {
+    const file = path.join(project, a.path);
+    if (!existsSync(file)) return [a];
+    const current = readFileSync(file, 'utf8');
+    // A rewrite keeps the line endings of the checkout.
+    const next = current.includes('\r\n') ? { ...a, content: a.content.replace(/\r?\n/g, '\r\n') } : a;
+    if (force) return [next];
+    if (toLf(current) === toLf(a.content)) return [];
+    const says = renderedHash(current);
+    if (says === renderedHash(a.content) || says === recordedHash(current)) return [next];
+    modified.push({ path: a.path, what: 'file', reason: recordedHash(current) ? 'edited since go-getter wrote it' : 'differs and records nothing go-getter wrote, so it may be edited' });
+    const by = parseFrontmatter(a.content).data['go-getter']?.['generated-by'];
+    const moved = by ? withGeneratedBy(current, by) : current;
+    if (moved !== current) writeFileSync(file, moved);
+    return [];
+  });
+}
+
+function reRender(project, root, date, notes, { acceptDefaults = false, force = false, modified = [] } = {}) {
   relabelTakenOver(project, root, notes);
   for (const id of Object.keys(adoptedPacks(project))) {
     const packFile = path.join(root, 'src/packs', id, 'pack.json');
@@ -106,7 +128,7 @@ function reRender(project, root, date, notes, { acceptDefaults = false } = {}) {
     if (missing.length) {
       const ids = missing.map((q) => q.id).join(', ');
       const options = acceptDefaults && stuck.size ? ` (${[...stuck].join(', ')} has no default to take)` : '';
-      notes.push(`pack ${id}: no recorded answer for ${ids}${options}; left as it is. Run go-getter interview next ${id} --current to be asked only those, or go-getter reconfigure ${id} --current, add those answers to an answers file and run go-getter reconfigure ${id} --answers <file>; go-getter update --accept-defaults takes the defaults of those that have one`);
+      notes.push(`pack ${id}: no recorded answer for ${ids}${options}; left as it is. Run go-getter interview next ${id} --current to be asked only those, or go-getter reconfigure ${id} --current, add those answers to an answers file and run go-getter reconfigure ${id} --answers <file> (reconfigure, unlike update, overwrites hand edits to the pack\'s artifacts); go-getter update --accept-defaults takes the defaults of those that have one`);
       continue;
     }
     for (const { q, value } of taken) {
@@ -119,7 +141,7 @@ function reRender(project, root, date, notes, { acceptDefaults = false } = {}) {
     const differs = (rel, content) => !existsSync(path.join(project, rel)) || readFileSync(path.join(project, rel), 'utf8') !== content;
     result.plan = {
       ...result.plan,
-      artifacts: artifacts.filter((a) => differs(a.path, a.content)),
+      artifacts: writable(project, artifacts, modified, force),
       files: result.plan.files.filter((f) => differs(f.path, f.content)),
     };
     applyReconfigure({ project, result });
@@ -134,11 +156,12 @@ export function runUpdate(project, { root, date, force = false, acceptDefaults =
     throw new Error(`the manifest has schema ${manifest.schema}, newer than this go-getter (${SCHEMA}); install a newer go-getter`);
   }
   if (!manifest) bootstrap(project);
-  reRender(project, root, date, notes, { acceptDefaults });
+  const kept = [];
+  reRender(project, root, date, notes, { acceptDefaults, force, modified: kept });
   const plan = planApply(project, { force });
   notes.push(...(plan.notes ?? []).map((n) => n.replace(/^note: /, '')));
   const { modified } = applyPlan(project, plan);
-  return { modified, notes };
+  return { modified: [...kept, ...modified], notes };
 }
 
 // Path to content hash (or link target) for each of `files`, or for every file under `dir` when none are given

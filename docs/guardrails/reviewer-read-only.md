@@ -14,7 +14,7 @@ go-getter:
       check: Each generated reviewer agent file restricts the role to reads where its host has a tool list or permission block
       run: builtin:reviewer-read-only role=reviewer
       origin: derived
-  generated-by: orchestration@0.1.5
+  generated-by: orchestration@0.1.7
   pack-answer: reviewer
   pack-option: read-only
 enforced-by: go-getter enforcement

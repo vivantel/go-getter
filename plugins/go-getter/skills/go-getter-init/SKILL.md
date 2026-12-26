@@ -46,7 +46,7 @@ Run `gg apply` to generate the instruction section, host hooks and permissions, 
 
 ## Reconfigure an adopted pack
 
-Run `gg interview next <pack-id> --current` to be asked only what the project has not recorded, or `gg reconfigure <pack-id> --current` to get the recorded answers and use them as the defaults while re-asking the pack's questions as in step 3. Write the new answers file, run `gg reconfigure <pack-id> --answers <file> --dry-run`, show which decisions will be superseded, which artifacts re-rendered and which deprecated, get one go-ahead, run it without `--dry-run`, then `gg apply`. Never edit generated decisions in place.
+Run `gg interview next <pack-id> --current` to be asked only what the project has not recorded, or `gg reconfigure <pack-id> --current` to get the recorded answers and use them as the defaults while re-asking the pack's questions as in step 3. Write the new answers file, run `gg reconfigure <pack-id> --answers <file> --dry-run`, show which decisions will be superseded, which artifacts re-rendered and which deprecated, get one go-ahead, run it without `--dry-run`, then `gg apply`. Unlike `update`, `reconfigure` overwrites hand edits to the pack's artifacts: name any you see edited before the go-ahead. Never edit generated decisions in place.
 
 ## Update an adopted project
 
