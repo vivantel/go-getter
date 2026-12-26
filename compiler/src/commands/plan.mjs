@@ -12,8 +12,8 @@ import { callSource } from '../trackers/worksource.mjs';
 import { planStaleness, planFromDefault, staleWarning } from '../plan-stale.mjs';
 import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
-import { activeRun, isRunPlan, leftBehind, noteBranch } from '../runs/record.mjs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { activeRun, isRunPlan, leftBehind, noteBranch, branchOf } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
@@ -65,13 +65,6 @@ function parseIssueArgs(args) {
   return { ...o, id: positional[0], plan: positional[1] };
 }
 
-function currentBranch(cwd) {
-  try {
-    return execFileSync('git', ['branch', '--show-current'], { cwd, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return '';
-  }
-}
 
 async function readStdin() {
   const chunks = [];
@@ -201,11 +194,12 @@ async function planFinishStep(rest) {
         if ((await planState([path.relative(project, f)], { quiet: true, cwd: project })) === 1) throw new Error(`the marker and the Progress line are written but the State section is not (see above); nothing is committed. Fix that, then run it again to write State, commit and push: ${again}`);
       },
     });
+    // Red or green, this plan is being worked on from here: the run keeps the branch.
+    noteBranch(project, path.relative(project, file).split(path.sep).join('/'), branchOf(project));
     if (!r.ok) {
       console.error(`${id}: check failed (${r.check}); marker unchanged\n${r.output}`);
       return 1;
     }
-    noteBranch(project, path.relative(project, file).split(path.sep).join('/'), currentBranch(project));
     console.log(r.line ?? `${id}: already done`);
     return 0;
   } catch (e) {
@@ -319,6 +313,13 @@ const DEPRECATED = (what) => `plan ${what}: deprecated, use go-getter plan run (
 // `plan run [plan] [--through N] [--hours H] [--grant <id>]... [--json]` (plan step S5): the one verb that acts. With a run record it applies the
 // record's caps, grants and stops; with none and an approved plan it opens a record from the project's answers and acts; with none and an
 // unapproved plan it stops as `owner` (plan-unapproved) naming the approval act. The deprecated spellings call this function.
+// Why a run on another plan was not replaced, as the part of the refusal that says what to do instead.
+function refusalHint(run, branch, kept) {
+  if (kept) return `It was left behind, but ${kept}. `;
+  if (!branch && run.branches?.length) return 'HEAD is detached: switch to your own branch and run this again, and a run left behind is replaced. ';
+  return '';
+}
+
 async function planRun(rest, deprecated) {
   if (deprecated) console.error(DEPRECATED(deprecated));
   const o = { grants: [] };
@@ -341,21 +342,25 @@ async function planRun(rest, deprecated) {
     const project = repoRoot(cwd);
     let active = activeRun(project);
     const opening = o.through !== undefined || o.hours !== undefined || o.grants.length > 0;
-    const branch = currentBranch(project);
+    const branch = branchOf(project);
     // A reused worktree: another plan is named and the folder is on a branch the run never had. That run is replaced when the new one opens.
     const other = !!active && !!positional[0] && !isRunPlan(active, project, cwd, positional[0]);
     // The command line cannot be trusted to show what is being opened (a `cd`, xargs, another verb), so the replacement is gated
     // here on the file itself: a plan under docs/plans with a recorded approval, and no --grant.
     let stale = null;
+    let kept = '';
     if (other && leftBehind(active, branch)) {
       const file = resolvePlan(cwd, positional[0]);
       const listed = realpathSync(path.dirname(file)) === realpathSync(path.join(project, 'docs', 'plans'));
-      if (listed && !o.grants.length && approvalStatus(file).state === 'approved') stale = active;
+      if (!listed) kept = 'only a plan under docs/plans replaces a run';
+      else if (o.grants.length) kept = 'a plan run with --grant never replaces a run';
+      else if (approvalStatus(file).state !== 'approved') kept = `${positional[0]} has no recorded approval; a person approves it: go-getter plan approve ${positional[0]}`;
+      else stale = active;
     }
     if (stale) active = null;
     if (active) {
-      if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; a person ends it with: go-getter plan stop ${active.plan}`);
-      if (other) throw new Error(`a run is active on ${active.plan}, not ${positional[0]} (started ${active.startedAt}${active.branches ? ` on ${active.branches.join(', ')}` : ''}); once nothing is working it, end it with: go-getter plan stop ${active.plan}`);
+      if (opening) throw new Error(`a run is already active (plan ${active.plan}); --through, --hours and --grant apply only when a run opens; end it with: go-getter plan stop ${active.plan}`);
+      if (other) throw new Error(`a run is active on ${active.plan}, not ${positional[0]} (started ${active.startedAt}${active.branches ? ` on ${active.branches.join(', ')}` : ''}); ${refusalHint(active, branch, kept)}if you took over this folder for new work, end it with: go-getter plan stop ${active.plan}; if another session is working here, use another worktree`);
     } else {
       const file = resolvePlan(cwd, positional[0]);
       const rel = path.relative(cwd, file);
@@ -384,6 +389,8 @@ async function planRun(rest, deprecated) {
       (o.json ? console.error : console.log)(`run started: ${describeRun(record)}`);
     }
     if (active && positional[0]) noteBranch(project, active.plan, branch);
+    const running = activeRun(project);
+    if (running && !existsSync(path.join(project, running.plan))) throw new Error(`the active run's plan ${running.plan} is not on this branch; switch back to its branch, or end it with: go-getter plan stop ${running.plan} and name your plan`);
     const { code, result, error } = advanceRun(project);
     if (error) {
       console.error(`plan run: ${error}`);
@@ -553,7 +560,7 @@ export default async function planCommand({ args, shared, io }) {
       }
       // the plans share one staleness check, so the fetch and the warning happen once, not once per plan
       const stale = planStaleness(root);
-      const warning = staleWarning(stale, currentBranch(cwd));
+      const warning = staleWarning(stale, branchOf(cwd));
       if (warning) console.error(warning);
       let code = 0;
       let anyReady = false;
@@ -581,6 +588,8 @@ export default async function planCommand({ args, shared, io }) {
       const known = await callSource(source, 'list');
       const states = known.ok ? new Map(known.result.steps.map((s) => [s.id, s.state])) : undefined;
       const r = startStep(cwd, file, opts.id, { worktree: opts.worktree, states });
+      const here = repoRoot(cwd);
+      noteBranch(here, path.relative(here, realpathSync(file)).split(path.sep).join('/'), branchOf(here));
       if (r.worktree) console.log(`${r.worktree.path} (${r.worktree.branch})`);
       console.log(r.changed ? `${opts.id}: [~] in ${path.relative(cwd, r.file)}` : `${opts.id}: already in progress`);
       console.log(`\n${formatBrief(r.file, opts.id, r.worktree ? r.worktree.path : repoRoot(cwd))}`);
@@ -603,7 +612,7 @@ export default async function planCommand({ args, shared, io }) {
       return 1;
     }
     const stale = shared?.stale ?? planStaleness(repoRoot(cwd));
-    const warning = shared ? null : staleWarning(stale, currentBranch(cwd));
+    const warning = shared ? null : staleWarning(stale, branchOf(cwd));
     if (warning) err(warning);
     if (opts.fromDefault && stale.base) {
       const plan = planFromDefault(repoRoot(cwd), file, stale.base);

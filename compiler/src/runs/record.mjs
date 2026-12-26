@@ -10,6 +10,8 @@
 // per-step numbers for the stop rules: { attempts: { <step>: n }, denials: { <step>: { <guardrail id>: n } } }.
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { cleanGitEnv } from '../git-env.mjs';
 import { storeDir } from '../secrets/approvals.mjs';
 
 const VERSION = 1;
@@ -90,6 +92,16 @@ export const isRunPlan = (run, project, cwd, arg) => real(path.resolve(cwd, arg)
 // Whether the worktree has moved on from `run`: it is on a branch the run was never worked on. A detached HEAD, or a run that
 // recorded no branch, proves nothing.
 export const leftBehind = (run, branch) => !!branch && !!run?.branches?.length && !run.branches.includes(branch);
+
+// The branch of `dir`, or '' when HEAD is detached. Recording and comparing both use this: `rev-parse --abbrev-ref` answers
+// `heads/<name>` when a tag has the same name, which read as another branch.
+export function branchOf(dir) {
+  try {
+    return execFileSync('git', ['branch', '--show-current'], { cwd: dir, env: cleanGitEnv(process.env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
 
 // Adds `branch` to the branches of the active run on `plan` (a run may change branch between its steps). Called only where the
 // plan is named or a step of it is finished: a bare `plan run` in a reused worktree must not tie the old run to the new branch.

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { claimSettings, clockNow, identity } from '../work/ops.mjs';
 import { readRecord, updateRecord } from '../work/ledger.mjs';
+import { endRun } from '../runs/record.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
@@ -121,6 +122,8 @@ export function free(main, slot, lease, baseSha, { merged = false } = {}) {
   const dir = slotDir(main, slot);
   const claims = releaseClaims(main, dir);
   if (existsSync(dir)) {
+    // The run is keyed to the folder, so it goes with the slot's work. An unwritable run store does not keep the slot claimed.
+    try { endRun(dir, { reason: 'slot released' }); } catch { /* the branch rule of plan run still covers it */ }
     run(dir, 'reset', '-q', '--hard');
     run(dir, 'clean', '-qfd');
     run(dir, 'checkout', '-q', '--detach', baseSha);

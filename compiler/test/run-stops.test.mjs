@@ -222,7 +222,7 @@ test('the refusal of plan run on another plan names the stop command with the ac
     s.start();
     const r = s.cli('plan', 'run', 'docs/plans/other.md');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md \(started [^)]+\); once nothing is working it, end it with: go-getter plan stop docs\/plans\/p\.md/);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md \(started [^)]+\); if you took over this folder for new work, end it with: go-getter plan stop docs\/plans\/p\.md/);
   } finally { s.cleanup(); }
 });
 
@@ -284,6 +284,7 @@ test('the same plan spelled through a symlink never replaces its own run', () =>
   const s = setup();
   try {
     symlinkSync(path.join(s.dir, 'docs'), path.join(s.dir, 'alias'));
+    approve(s, 'docs/plans/p.md');
     onBranch(s, 'feat/a');
     s.start({ branch: 'feat/a' });
     onBranch(s, 'feat/b');
@@ -394,5 +395,73 @@ test('the hook lets an agent in a subdirectory continue the run naming its plan 
     const run = (command, cwd) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command }, cwd }, 'codex') ?? null);
     assert.doesNotMatch(run('go-getter plan run ../plans/p.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
     assert.match(run('go-getter plan run ../plans/q.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
+  } finally { s.cleanup(); }
+});
+
+test('a run opened by plan run records its branch, a same-named tag or not, and is replaced only from another', () => {
+  const s = setup();
+  try {
+    other(s);
+    approve(s, 'docs/plans/p.md');
+    onBranch(s, 'v1');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    git(s, 'tag', 'v1');
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    assert.deepEqual(activeRun(s.dir).branches, ['v1']);
+    assert.equal(s.cli('plan', 'run', 'docs/plans/other.md').status, 1);
+    git(s, 'switch', '-qc', 'feat/b');
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+  } finally { s.cleanup(); }
+});
+
+test('plan start and a red finish-step keep the branch', () => {
+  const s = setup(PLAN([step(1), step(2)]).replace('Check: `true`', 'Check: `false`'));
+  try {
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/start');
+    s.cli('plan', 'start', '2', 'docs/plans/p.md');
+    onBranch(s, 'feat/red');
+    assert.equal(s.cli('plan', 'finish-step', '1', 'docs/plans/p.md', '--no-push').status, 1);
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/start', 'feat/red']);
+  } finally { s.cleanup(); }
+});
+
+test('startRun replaces only the run it was told to', () => {
+  const s = setup();
+  try {
+    const first = s.start();
+    assert.throws(() => startRun(s.dir, { plan: 'docs/plans/p.md', steps: ['1'] }, { replace: '2000-01-01T00:00:00.000Z' }), /already active/);
+    assert.equal(activeRun(s.dir).startedAt, first.startedAt);
+  } finally { s.cleanup(); }
+});
+
+test('the hook checks next --auto --json naming another plan as a start', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    s.start();
+    const r = evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command: 'go-getter plan next --auto --json docs/plans/unapproved.md' } }, 'codex');
+    assert.match(JSON.stringify(r ?? null), /blocked/);
+  } finally { s.cleanup(); }
+});
+
+test('the refusal says what stops a replacement, and a plan missing from the branch is named', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    onBranch(s, 'feat/a');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    assert.match(s.cli('plan', 'run', 'docs/plans/unapproved.md').stderr, /left behind, but docs\/plans\/unapproved\.md has no recorded approval/);
+    onBranch(s, 'feat/a');
+    git(s, 'checkout', '-q', '--detach');
+    assert.match(s.cli('plan', 'run', 'docs/plans/unapproved.md').stderr, /HEAD is detached: switch to your own branch/);
+    rmSync(path.join(s.dir, 'docs/plans/p.md'));
+    assert.match(s.cli('plan', 'run').stderr, /the active run's plan docs\/plans\/p\.md is not on this branch/);
   } finally { s.cleanup(); }
 });

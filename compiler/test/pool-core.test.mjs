@@ -1,4 +1,5 @@
 // WP2 of docs/plans/worktree-pool.md: config, state, lock, lease, acquire and release, on a throwaway origin.
+import { startRun, activeRun, lastRun } from '../src/runs/record.mjs';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -177,4 +178,13 @@ test('a live claim still gates a change outside its scope', () => {
   assert.equal(r.code, 1, 'the live claim gates, and the expired claim\'s scope (docs/) does not widen it');
   assert.match(r.out, /plan#1: outside the claimed scope: docs\/unrelated\.md/);
   assert.match(r.out, /plan#9.*expired/);
+});
+
+test('releasing a slot ends the run keyed to it, so the next worker is not refused in its name', () => {
+  fx = poolFixture();
+  const slot = ok(fx.pool('acquire', '--branch', 'feat/run-in-slot', '--json')).json();
+  startRun(slot.path, { plan: 'docs/plans/p.md', steps: ['1'] });
+  ok(fx.pool('release', path.basename(slot.path)));
+  assert.equal(activeRun(slot.path), null);
+  assert.equal(lastRun(slot.path).endReason, 'slot released');
 });
