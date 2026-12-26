@@ -13,7 +13,7 @@ import { planStaleness, planFromDefault, staleWarning } from '../plan-stale.mjs'
 import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
-import { activeRun, isRunPlan, leftBehind, noteBranch, branchOf } from '../runs/record.mjs';
+import { activeRun, isRunPlan, leftBehind, noteBranch, branchOf, owesReport } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
 import { classOf } from '../runs/stop-classes.mjs';
@@ -434,9 +434,9 @@ async function autonomy(sub, rest) {
   if (sub === 'stop' && rest.length <= 1 && !rest[0]?.startsWith('--')) {
     if (rest.length) {
       const project = repoRoot(process.cwd());
-      const run = activeRun(project) ?? (lastRun(project)?.endReason === 'timeout' ? lastRun(project) : null);
+      const run = activeRun(project) ?? (owesReport(lastRun(project)) ? lastRun(project) : null);
       if (run && ![process.cwd(), project].some((dir) => isRunPlan(run, project, dir, rest[0]))) {
-        console.error(`plan stop: the ${run.endedAt ? 'run that timed out' : 'active run'} is on ${run.plan}, not ${rest[0]}; nothing is ended. End that run with: go-getter plan stop ${run.plan}`);
+        console.error(`plan stop: the ${run.endReason === 'timeout' ? 'run that timed out' : run.endedAt ? 'run of the released slot' : 'active run'} is on ${run.plan}, not ${rest[0]}; nothing is ended. End that run with: go-getter plan stop ${run.plan}`);
         return 1;
       }
     }

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluatePreTool } from '../src/hook.mjs';
-import { startRun, activeRun, lastRun } from '../src/runs/record.mjs';
+import { startRun, activeRun, lastRun, endRun } from '../src/runs/record.mjs';
 import { recordApproval } from '../src/plan-approval.mjs';
 import { nextInRun } from '../src/runs/next.mjs';
 
@@ -495,5 +495,16 @@ test('a plan that arrives with the default branch merge is not reported as missi
     const r = s.cli('plan', 'run');
     assert.doesNotMatch(r.stderr, /is not on this branch/);
     assert.match(r.stdout, /next: step 1/);
+  } finally { s.cleanup(); }
+});
+
+test('plan stop still reports a run that went with its released pool slot', () => {
+  const s = setup();
+  try {
+    s.start();
+    endRun(s.dir, { reason: 'slot released' });
+    const r = s.cli('plan', 'stop', 'docs/plans/p.md');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /run ended: plan docs\/plans\/p\.md/);
   } finally { s.cleanup(); }
 });

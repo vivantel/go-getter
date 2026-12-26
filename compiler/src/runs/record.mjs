@@ -114,6 +114,9 @@ export function noteBranch(project, plan, branch, { env = process.env, now = () 
   write(data, env);
 }
 
+// Ended without anyone asking for its report: `plan stop` still writes it.
+export const owesReport = (run) => run?.endReason === 'timeout' || run?.endReason === 'slot released';
+
 // Ends the active run; returns the finished record, or null when none was active.
 export function endRun(project, { reason = 'ended', env = process.env, now = () => new Date() } = {}) {
   const t = now();
