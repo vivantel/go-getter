@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluatePreTool } from '../src/hook.mjs';
-import { startRun, activeRun } from '../src/runs/record.mjs';
+import { startRun, activeRun, lastRun } from '../src/runs/record.mjs';
 import { nextInRun } from '../src/runs/next.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -222,5 +222,54 @@ test('the refusal of plan run on another plan names the stop command with the ac
     const r = s.cli('plan', 'run', 'docs/plans/other.md');
     assert.equal(r.status, 1);
     assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md; a person ends it with: go-getter plan stop docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+// A pool slot is reused: the run on the earlier work stays keyed to the folder, and must not refuse the next plan.
+const onBranch = (s, name) => execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${name}`], { cwd: s.dir });
+const other = (s) => writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+
+test('plan run on another plan replaces a run whose branches the worktree has left', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a', grants: ['pr-create'] });
+    onBranch(s, 'feat/b');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.match(r.stderr, /the run on docs\/plans\/p\.md was left on feat\/a and this worktree is on feat\/b; it is ended as replaced/);
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+    assert.deepEqual(activeRun(s.dir).grants, [], 'no permission carries over');
+    assert.equal(lastRun(s.dir).endReason, 'replaced');
+  } finally { s.cleanup(); }
+});
+
+test('a run that changed branch between its steps is still not replaced from any of them', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/step-2');
+    s.cli('plan', 'run');
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/step-2']);
+    for (const b of ['feat/a', 'feat/step-2']) {
+      onBranch(s, b);
+      const r = s.cli('plan', 'run', 'docs/plans/other.md');
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+    }
+  } finally { s.cleanup(); }
+});
+
+test('the run stays when the other plan cannot open', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1, '', 'x')]));
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
   } finally { s.cleanup(); }
 });

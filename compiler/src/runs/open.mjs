@@ -8,6 +8,7 @@ import { approvalStatus } from '../plan-approval.mjs';
 import { settleSpend } from '../spend/index.mjs';
 import { nextInRun } from './next.mjs';
 import { syncRunBranch } from '../plan-stale.mjs';
+import { currentBranch } from '../ci.mjs';
 import { APPROVABLE, isApprovable, normaliseFree } from '../gate.mjs';
 import { loadPolicy } from '../routing/policy.mjs';
 import { adoptedData, packageCapabilities } from '../governance.mjs';
@@ -49,7 +50,7 @@ export function openRun(project, file, o = {}, hooks = {}) {
   if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off. To turn it on, answer the telemetry pack (its recommended answers follow): write a file holding {"acceptedBy":"<who answers>","answers":{"recording":"metadata-log","retention":"30","export":"none"}}, run \`go-getter render-pack telemetry --answers <that file>\` and commit what it writes under docs/; or remove the cap`);
   // A host with no spend reader cannot bind the cap (decision 0144): say so plainly and start anyway.
   const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
-  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
+  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null, branch: currentBranch(project) }, { replace: !!o.replace });
   if (coverage.notice) console.error(`run: ${coverage.notice}`);
   // The preflight runs once, here, where the run opens: a later `plan run` on the active run does not repeat it.
   const preflight = runPreflight(project, file, { route: hooks.route });
