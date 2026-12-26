@@ -188,3 +188,12 @@ test('releasing a slot ends the run keyed to it, so the next worker is not refus
   assert.equal(activeRun(slot.path), null);
   assert.equal(lastRun(slot.path).endReason, 'slot released');
 });
+
+test('a session end frees a slot and leaves its run', () => {
+  fx = poolFixture();
+  const slot = ok(fx.pool('acquire', '--session', 's-1', '--json')).json();
+  startRun(slot.path, { plan: 'docs/plans/p.md', steps: ['1'] });
+  ok(fx.pool('end-session', 's-1'));
+  assert.equal(fx.readLease(1), null, 'the slot is freed');
+  assert.equal(activeRun(slot.path).plan, 'docs/plans/p.md');
+});

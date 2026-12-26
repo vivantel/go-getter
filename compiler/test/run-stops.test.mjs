@@ -465,3 +465,35 @@ test('the refusal says what stops a replacement, and a plan missing from the bra
     assert.match(s.cli('plan', 'run').stderr, /the active run's plan docs\/plans\/p\.md is not on this branch/);
   } finally { s.cleanup(); }
 });
+
+test('plan stop takes the plan named from the root while in a subdirectory', () => {
+  const s = setup();
+  try {
+    s.start();
+    const r = spawnSync(process.execPath, [cli, 'plan', 'stop', 'docs/plans/p.md'], { cwd: path.join(s.dir, 'docs'), encoding: 'utf8', env: process.env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(activeRun(s.dir), null);
+  } finally { s.cleanup(); }
+});
+
+test('a plan that arrives with the default branch merge is not reported as missing', () => {
+  const s = setup();
+  try {
+    const origin = path.join(s.dir, '..', 'origin.git');
+    git(s, 'config', 'user.name', 't');
+    git(s, 'config', 'user.email', 't@example.com');
+    git(s, 'commit', '-qm', 'empty', '--allow-empty');
+    git(s, 'branch', 'feat/old');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'plan');
+    git(s, 'init', '-q', '--bare', '-b', 'main', origin);
+    git(s, 'remote', 'add', 'origin', origin);
+    git(s, 'push', '-q', 'origin', 'main');
+    git(s, 'remote', 'set-head', 'origin', 'main');
+    git(s, 'switch', '-q', 'feat/old');
+    s.start({ branch: 'feat/old' });
+    const r = s.cli('plan', 'run');
+    assert.doesNotMatch(r.stderr, /is not on this branch/);
+    assert.match(r.stdout, /next: step 1/);
+  } finally { s.cleanup(); }
+});

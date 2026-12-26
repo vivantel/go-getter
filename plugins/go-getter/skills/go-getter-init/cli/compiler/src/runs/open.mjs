@@ -63,6 +63,8 @@ export function advanceRun(project) {
   const active = activeRun(project);
   const synced = active ? syncRunBranch(project) : { ok: true };
   if (!synced.ok) return { code: 1, error: synced.reason };
+  // After the sync: the plan may reach this branch only with that merge.
+  if (active && !existsSync(path.join(project, active.plan))) return { code: 1, error: `the active run's plan ${active.plan} is not on this branch; switch back to its branch, or end it with: go-getter plan stop ${active.plan} and name your plan` };
   if (active?.spendCapUsd) settleSpend(project, active);
   const result = nextInRun(project);
   return { code: result.step || result.done ? 0 : 1, result };

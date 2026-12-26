@@ -12,7 +12,7 @@ import { callSource } from '../trackers/worksource.mjs';
 import { planStaleness, planFromDefault, staleWarning } from '../plan-stale.mjs';
 import { cleanGitEnv } from '../git-env.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { activeRun, isRunPlan, leftBehind, noteBranch, branchOf } from '../runs/record.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
@@ -389,8 +389,6 @@ async function planRun(rest, deprecated) {
       (o.json ? console.error : console.log)(`run started: ${describeRun(record)}`);
     }
     if (active && positional[0]) noteBranch(project, active.plan, branch);
-    const running = activeRun(project);
-    if (running && !existsSync(path.join(project, running.plan))) throw new Error(`the active run's plan ${running.plan} is not on this branch; switch back to its branch, or end it with: go-getter plan stop ${running.plan} and name your plan`);
     const { code, result, error } = advanceRun(project);
     if (error) {
       console.error(`plan run: ${error}`);
@@ -437,7 +435,7 @@ async function autonomy(sub, rest) {
     if (rest.length) {
       const project = repoRoot(process.cwd());
       const run = activeRun(project) ?? (lastRun(project)?.endReason === 'timeout' ? lastRun(project) : null);
-      if (run && path.resolve(process.cwd(), rest[0]) !== path.resolve(project, run.plan)) {
+      if (run && ![process.cwd(), project].some((dir) => isRunPlan(run, project, dir, rest[0]))) {
         console.error(`plan stop: the ${run.endedAt ? 'run that timed out' : 'active run'} is on ${run.plan}, not ${rest[0]}; nothing is ended. End that run with: go-getter plan stop ${run.plan}`);
         return 1;
       }
