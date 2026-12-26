@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, lstatSync, readlinkSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
-import { installedPluginVersion } from './plugin-pin.mjs';
+import { installedPlugin } from './plugin-pin.mjs';
 import { userView } from './hosts/hook-events.mjs';
 import { same, at, blockOf, hashContent } from './reconcile.mjs';
 
@@ -170,10 +170,17 @@ export function drift(manifest, installed) {
   return older || packs.length ? { version: older, packs } : null;
 }
 
-export function driftLine(d, installedVersion, manifest) {
+export function driftLine(d, installedVersion, manifest, upgrade = 'go-getter update') {
   if (!d) return '';
   const what = d.version ? `project at ${manifest.version}` : `pack${d.packs.length > 1 ? 's' : ''} ${d.packs.join(', ')} older than installed`;
-  return `go-getter ${installedVersion} installed, ${what}: run go-getter update`;
+  return `go-getter ${installedVersion} installed, ${what}: run ${upgrade}`;
+}
+
+// The command that brings a project up to a plugin newer than the running CLI: `go-getter update` would run the project's
+// own copy, which only knows its own version. The plugin carries the newer CLI (decision 0093).
+function upgradeFrom(plugin) {
+  const cli = plugin.installPath && path.join(plugin.installPath, 'skills/go-getter-init/cli/compiler/bin/go-getter.mjs');
+  return cli && existsSync(cli) ? `node "${cli}" update` : `npx --yes github:vivantel/go-getter#v${plugin.version} update`;
 }
 
 // The installed package: its version and the version of every pack it ships.
@@ -203,7 +210,8 @@ export function driftNudge(project, root) {
   const manifest = readManifest(project);
   const installed = installedPackage(root);
   // The CLI running here is often the project's own copy, so a newer installed plugin counts as installed too.
-  const plugin = installedPluginVersion(project);
-  if (plugin && installed.version && olderThan(installed.version, plugin)) installed.version = plugin;
-  return driftLine(drift(manifest, installed), installed.version, manifest);
+  const plugin = installedPlugin(project);
+  const newer = plugin && installed.version && olderThan(installed.version, plugin.version);
+  if (newer) installed.version = plugin.version;
+  return driftLine(drift(manifest, installed), installed.version, manifest, newer ? upgradeFrom(plugin) : undefined);
 }
