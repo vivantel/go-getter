@@ -186,6 +186,7 @@ test('update leaves a pack with an unrecorded basic answer, and names the gap-on
     const { notes } = runUpdate(dir, { root: fake, date: '2026-10-31' });
     const note = notes.find((n) => n.startsWith('pack tiered:'));
     assert.match(note, /no recorded answer for limit/);
+    assert.match(note, /reconfigure, unlike update, overwrites hand edits/);
     assert.match(note, /interview next tiered --current/);
     assert.match(note, /reconfigure tiered --answers/);
     assert.match(note, /update --accept-defaults/);
