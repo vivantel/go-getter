@@ -548,7 +548,9 @@ function approvalsStoreRefusal(project, payload) {
         // Naming another plan can open a run (a reused worktree replaces the one left behind), so it is checked as a start; the
         // branch is not consulted here, since the same command line may switch it first.
         const named = runArgs.filter((a, i) => !a.startsWith('--') && !['--through', '--hours'].includes(runArgs[i - 1]));
-        const continuing = !!active && named.every((a) => isRunPlan(active, project, project, a));
+        // A name may be typed from the root or from the shell's own directory; the CLI checks the file again before replacing.
+        const dirs = [project, ...(typeof payload?.cwd === 'string' ? [payload.cwd] : [])];
+        const continuing = !!active && named.every((a) => dirs.some((dir) => isRunPlan(active, project, dir, a)));
         const why = call.args.includes('--grant') ? 'blocked: go-getter plan run --grant widens what the run may do (the grants come from the project\'s run-grants answer), so a person runs it; ask the user to run it themselves'
           : wrapped ? 'blocked: go-getter plan run is allowed for an agent only as a plain command, not under go-getter watch; ask the user to run it themselves or to approve the plan once: ! go-getter plan approve <plan>'
           : continuing ? null : agentStartRefusal(project, command, runArgs.filter((a) => a !== '--json'));

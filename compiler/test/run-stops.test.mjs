@@ -333,3 +333,66 @@ test('only an approved plan under docs/plans replaces a run, however the command
     }
   } finally { s.cleanup(); }
 });
+
+const git = (s, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: s.dir, encoding: 'utf8' });
+
+test('a successful finish-step records the branch, so the run is not replaced from it', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    git(s, 'config', 'user.name', 't');
+    git(s, 'config', 'user.email', 't@example.com');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    git(s, 'switch', '-qc', 'feat/step-1');
+    const done = s.cli('plan', 'finish-step', '1', 'docs/plans/p.md', '--no-push');
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/step-1']);
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+test('a detached HEAD never replaces a run', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    git(s, 'checkout', '-q', '--detach');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('a run with no recorded branch is never replaced, nor given one later', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start();
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    assert.equal(activeRun(s.dir).branches, undefined);
+    onBranch(s, 'feat/b');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+test('the hook lets an agent in a subdirectory continue the run naming its plan relatively', () => {
+  const s = setup();
+  try {
+    s.start();
+    const run = (command, cwd) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command }, cwd }, 'codex') ?? null);
+    assert.doesNotMatch(run('go-getter plan run ../plans/p.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
+    assert.match(run('go-getter plan run ../plans/q.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
+  } finally { s.cleanup(); }
+});
