@@ -2,7 +2,7 @@
 // An autonomous run (decisions 0130, 0186): started on an approved plan or by a person; the record is read by the pre-tool hook. `end` and
 // `--grant` change what an agent may do, so a person runs them; the hook refuses an agent's call to either.
 import path from 'node:path';
-import { activeRun, lastRun, endRun, noteEvent, noteExternal } from '../runs/record.mjs';
+import { activeRun, lastRun, endRun, noteEvent, noteExternal, owesReport } from '../runs/record.mjs';
 import { repoRoot } from '../plan.mjs';
 import { openRun, advanceRun, printAdvance, describeRun } from '../runs/open.mjs';
 import { buildReport, reportStep, runPlanPath } from '../runs/report.mjs';
@@ -65,8 +65,8 @@ export default async function runCommand({ args, quiet }) {
       return 0;
     }
     if (sub === 'end' && !rest.length) {
-      // A run that timed out is no longer active but still owes its report.
-      const done = endRun(project, { reason: 'ended' }) ?? (lastRun(project)?.endReason === 'timeout' ? lastRun(project) : null);
+      // A run that timed out, or went with its released pool slot, is no longer active but still owes its report.
+      const done = endRun(project, { reason: 'ended' }) ?? (owesReport(lastRun(project)) ? lastRun(project) : null);
       if (!done) {
         console.log('no run is active');
         return 1;
