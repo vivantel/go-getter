@@ -29,6 +29,6 @@ export function stampRendered(content) {
 }
 
 // `content` with `generated-by` moved to `by` and every other byte as it was: re-serialising would drop comments.
-export const withGeneratedBy = (content, by) => content.replace(FENCED, (head) => head.replace(/^([ \t]+generated-by:[ \t]*)[^\s#]+/m, (_, key) => `${key}${by}`));
+export const withGeneratedBy = (content, by) => content.replace(FENCED, (head) => head.replace(/^(go-getter:[ \t]*\r?\n(?:(?:[ \t#].*)?\r?\n)*?[ \t]+generated-by:[ \t]*)[^\s#]+/m, (_, key) => `${key}${by}`));
 
 export const recordedHash = (content) => parseFrontmatter(content).data['go-getter']?.rendered;

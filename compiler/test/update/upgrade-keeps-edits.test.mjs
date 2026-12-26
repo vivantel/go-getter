@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planApply, applyPlan, runnerScript, cliDir } from '../../src/apply.mjs';
+import { withGeneratedBy } from '../../src/rendered.mjs';
 import { hashContent } from '../../src/reconcile.mjs';
 import { runUpdate } from '../../src/update.mjs';
 import { upsert } from '../../src/hosts/hook-events.mjs';
@@ -246,4 +247,14 @@ test('an upgrade from the flat layout runs the new copy and keeps the edited gua
   mkdirSync(path.join(dir, path.dirname(stale)), { recursive: true });
   writeFileSync(path.join(dir, stale), 'console.log("stale")\n');
   assert.equal(run().stdout.trim(), 'npx-ran');
+});
+
+// Runners started together each find no copy; one that has just been moved into place must not be removed by another.
+test('the runner removes only a copy it found in place and incomplete', () => {
+  assert.match(runnerScript('9.9.9'), /\[ ! -e "\$ROOT\/[^"]+" \] \|\| \{ [^}]+; \} \|\| rm -rf/);
+});
+
+test('moving generated-by touches the go-getter key only, not the same text elsewhere in the frontmatter', () => {
+  const content = '---\nnote: |\n  generated-by: my own words\ngo-getter:\n  # why\n  generated-by: p@1.0.0\n---\n\nbody\n';
+  assert.equal(withGeneratedBy(content, 'p@2.0.0'), content.replace('p@1.0.0', 'p@2.0.0'));
 });

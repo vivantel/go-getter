@@ -54,7 +54,7 @@ fi`;
     ? `if command -v git >/dev/null 2>&1 && mkdir -p "$ROOT/${VENDORED_CLI}" 2>/dev/null && TMP=$(mktemp -d "$ROOT/${VENDORED_CLI}/.restore.XXXXXX" 2>/dev/null); then
   if git clone --quiet --depth 1 --branch v${version} "\${GO_GETTER_REPO:-${CLI_REPO}}" "$TMP" >/dev/null 2>&1 \\
     && [ -f "$TMP/${CLI_ENTRY}" ] && [ -f "$TMP/${CLI_LAST}" ] && rm -rf "$TMP/.git" && chmod 755 "$TMP"; then
-    { ${complete}; } || rm -rf "$ROOT/${dir}"
+    [ ! -e "$ROOT/${dir}" ] || { ${complete}; } || rm -rf "$ROOT/${dir}"
     mv "$TMP" "$ROOT/${dir}" 2>/dev/null && echo "go-getter: restored the CLI copy in ${dir} (v${version})" >&2
     rm -rf "$ROOT/${dir}/\${TMP##*/}"
   fi
