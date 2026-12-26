@@ -20,7 +20,7 @@
       "hash": "sha256:b5e3757fa6dfb80804d71b876862226e8e698cb230cc8f6a0ebc43b93a9ddb52"
     },
     ".claude/agents/implementer.md": {
-      "hash": "sha256:ae8d09e8acb9b32d6c45bfeeea690d8fb5a7e4022b058e127159305ebf49636c"
+      "hash": "sha256:6e1bfe1ee18ca832db99a6affa3ee7b154aaf0a660dea44d9582582ae14ec85a"
     },
     ".claude/agents/planner.md": {
       "hash": "sha256:5dc81a2e2d108e3198207341df2532cfb332780b8e518bc14fcfe2383d26279d"
@@ -29,7 +29,7 @@
       "hash": "sha256:e21e399113fd76297ff802805b3c3ae198f61bffe62b41fd6da0ca93d0729615"
     },
     ".claude/agents/tester.md": {
-      "hash": "sha256:078bd5dc87b9ece4f705f7f4116d05f41dbc72c3bf1c357fe1c55b59bc7cab56"
+      "hash": "sha256:859df254a4d21f49073fd5fa2feefa7c991e10aefdc9f4eff1b5655865476cf1"
     },
     ".githooks/pre-commit": {
       "hash": "sha256:29c07f01ce4716ad83628b52d69441ee3340662279c52ceabe2626ca2d368d1a",

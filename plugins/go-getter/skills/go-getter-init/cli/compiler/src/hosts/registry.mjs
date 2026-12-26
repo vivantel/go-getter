@@ -7,6 +7,9 @@ import opencode from './opencode.mjs';
 import { wrapperAdapter } from './wrapper.mjs';
 
 export const OPERATIONS = ['describe', 'agent', 'hookSettings', 'projectFiles', 'respond', 'respondPostTool'];
+// What a host needs for `plan drive` to start its sessions (runs/drive.mjs); a host without them answers `{ missing }` to each.
+export const HEADLESS_OPERATIONS = ['agentFile', 'headlessSession', 'sessionEvent'];
+export const headlessHosts = () => hostIds().filter((h) => HEADLESS_OPERATIONS.every((op) => typeof ADAPTERS[h][op] === 'function'));
 
 const ADAPTERS = {
   'claude-code': claudeCode,

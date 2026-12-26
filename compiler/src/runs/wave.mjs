@@ -33,9 +33,30 @@ function ownOf(step) {
   return paths.length ? paths.join(', ') : NOT_NAMED;
 }
 
+// The 1-based line ranges of the plan a worker needs, the step's section first: the parser keeps only a field's first line, and
+// `Accept` and the plan's notes are in no other line of the tail. Notes are the text above the first `##`, every `##` section
+// without a step, and the introduction of the step's own phase; the generated State section is none of them.
+function planLines(text, step) {
+  const lines = text.replace(/\n$/, '').split('\n');
+  const sections = [{ from: 0, title: '', steps: [] }];
+  lines.forEach((line, i) => {
+    if (/^##\s/.test(line)) sections.push({ from: i, title: line.slice(2).trim(), steps: [] });
+    else if (line.startsWith('### ')) sections.at(-1).steps.push(i);
+  });
+  const at = step.line - 1;
+  let end = at + 1;
+  while (end < lines.length && !/^(#{1,3}\s|---\s*$)/.test(lines[end])) end++;
+  const notes = sections.flatMap((s, i) => {
+    const to = sections[i + 1]?.from ?? lines.length;
+    if (s.title === 'State' || (s.steps.length && !s.steps.includes(at) && i > 0)) return [];
+    return [[s.from, s.steps[0] ?? to]];
+  });
+  return [[at, end], ...notes].filter(([a, b]) => b > a).map(([a, b]) => `${a + 1}-${b}`).join(', ');
+}
+
 // The brief of delegation.md ("Brief") for one step. `rel` is the plan's path from its repository root. The head holds nothing of the
 // step (no id, no goal), so it is byte-identical for every step of a cluster and of the plan; the tail is the step's own.
-export function stepDelegation(step, rel) {
+export function stepDelegation(step, rel, text = null) {
   const f = step.fields ?? {};
   const head = briefHead(rel);
   const check = step.check ? `\`${step.check}\`` : null;
@@ -48,6 +69,7 @@ export function stepDelegation(step, rel) {
     `Known: ${f.Context ?? NOT_NAMED}`,
     `Checks: ${check ?? NOT_NAMED}`,
     ...(f.Limits ? [`Limits: ${f.Limits}`] : []),
+    ...(text === null ? [] : [`Plan: lines ${planLines(text, step)} (your step whole, then the plan's notes; a field above is its first line only)`]),
   ].join('\n');
   return { head, tail };
 }

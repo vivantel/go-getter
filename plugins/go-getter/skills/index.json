@@ -289,6 +289,7 @@
         "cli/compiler/src/routing/registry.mjs",
         "cli/compiler/src/runs/brief-format.mjs",
         "cli/compiler/src/runs/delivery.mjs",
+        "cli/compiler/src/runs/drive.mjs",
         "cli/compiler/src/runs/finish.mjs",
         "cli/compiler/src/runs/next.mjs",
         "cli/compiler/src/runs/open.mjs",

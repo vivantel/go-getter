@@ -3,9 +3,9 @@ name: run-plan
 description: Runs an approved plan from its State section to the next stop with one command, `go-getter plan run`, then stops with a short report. Use when asked to run, continue or resume a plan, e.g. "run the plan", "continue the run", "work through docs/plans/x.md", "resume from the State section".
 ---
 
-Run the plan the person names (a path under `docs/plans`, optionally a branch). Read `../../shared/delegation.md` first; its rules bind your own inline work too.
+Run the plan the person names (path under `docs/plans`, optionally a branch). First read `../../shared/delegation.md`: it binds your inline work too. Read a command's `--help` only after it refuses a call.
 
-A run has one entry point, `go-getter plan run [plan]`, and one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: allowed command shapes, long-lead owner actions, defaults, caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), and never ask for a mode. Any actor may end a run with `go-getter plan stop [plan]`; it refuses a plan that is not the active run's.
+One entry point, `go-getter plan run [plan]`; one act of authority: a person approved the plan's **start sheet** (`go-getter plan approve <plan>` prints and records it: allowed command shapes, long-lead owner actions, defaults, caps, `delivery`, `empty-run`). Nothing else widens a run. The caps and grants are the sheet's; you never pass `--grant`, never edit an `Approval` line (it is ignored), and never ask for a mode. Any actor may end a run with `go-getter plan stop [plan]`; it refuses a plan that is not the active run's.
 
 Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter plan wave` groups them; below that agent only read-only explorers. An agent never spawns a writing agent.
 
@@ -13,8 +13,8 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 
 1. `git fetch origin`. Pick the branch, first match: the argument; the `branch:` header line of the plan on the one non-default `origin/*` branch that holds the plan; the header on the default branch; else a new branch `<type>/<slug>` of the project's pattern, only if no commit touches the plan's State. Two or more candidates, or State commits and no branch: queue a `blocking` item listing them (`go-getter plan queue add --class blocking ...`) and stop as `owner`. Say which branch you chose.
 2. Take a working directory with the project's `slot-tool` answer (`pool`: reuse the branch's slot, else acquire one; `worktree`: `go-getter worktree new`; `none`: the current checkout). A slot that is claimed is never taken. Merge `origin/<branch>` if it exists, else cut from the default branch; then merge the default branch. Only the branch's copy of the plan is state.
-3. In the directory read the project instructions, the plan and its State section, the only resume point. If State is absent, `go-getter plan state` writes it. A plan with no `branch:` header gets one in the first commit.
-4. Check free disk against `disk-floor-mb` before a build; below it, queue a `blocking` item and stop that work.
+3. There read the project instructions, the plan and its State section, the only resume point. If State is absent, `go-getter plan state` writes it. Add a missing `branch:` header in the first commit.
+4. Before a build check free disk; below `disk-floor-mb` queue `blocking` and stop that work.
 5. Long-lead owner actions are asked once, now: approving the start sheet is that ask for those it lists; ask only what it does not list. `plan run` runs a preflight when it opens the run and queues what it finds.
 
 ## Before spawning
@@ -25,7 +25,7 @@ Levels: `plan run` picks the step; you run one agent per cluster, as `go-getter 
 - `go-getter plan brief <step> <plan>` prints each brief as a shared head and the step's tail: paths, never pasted content. Add the slot and the tracking file. An agent role that writes already holds the head: send it the tail only.
 - `warm` marks three or more groups with one head: spawn one warmer, then the rest after its first tool call.
 - A writing agent's or reviewer's handoff is checked by `go-getter hook handoff-check`, by the hook only in the checkout that opened the run (`../../shared/delegation.md`, Parent): read the verdict line, never a transcript.
-- A BLOCKED handoff gets a fresh agent with the original brief plus that handoff, at most 2 per task; then the task is queued and the rest goes on.
+- A BLOCKED handoff an instruction clears: message that agent. Bad work: a fresh one, brief plus handoff, at most 2 per task; then queue it and go on.
 
 ## Loop
 

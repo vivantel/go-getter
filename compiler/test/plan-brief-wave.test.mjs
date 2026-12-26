@@ -310,3 +310,16 @@ test('with routing adopted, a class whose start tier no eligible model reaches g
   assert.doesNotMatch(formatWaves(s.waves, s.held), /unrouted/);
   assert.equal(routerOf(dir, null)('implement'), null, 'not adopted: no model, and no person either');
 });
+
+test('the tail points at the plan lines of the whole step and the notes, never at another step or State', async () => {
+  const { stepDelegation } = await import('../src/runs/wave.mjs');
+  const text = `# P — plan\nnote for all\n\n## Phase 1\nintro one\n\n${st(1, 'Needs: none')}\n## Phase 2\nintro two\n\n${st(2, 'Needs: 1', 'Accept: a\n  continued\n')}\n## Rules\nkeep\n\n## State\nDone: none\n`;
+  const dir = project(text);
+  const step = readPlan(path.join(dir, REL)).steps.find((s) => s.id === '2');
+  const line = /^Plan: lines ([\d, -]+)/m.exec(stepDelegation(step, REL, text).tail)[1];
+  const lines = text.split('\n');
+  const shown = line.split(', ').flatMap((r) => { const [a, b] = r.split('-').map(Number); return lines.slice(a - 1, b); }).join('\n');
+  for (const want of ['note for all', '### 2 S2', '  continued', 'intro two', 'keep']) assert.ok(shown.includes(want), `${want} is missing`);
+  for (const not of ['### 1 S1', 'intro one', 'Done: none']) assert.ok(!shown.includes(not), `${not} is shown`);
+  assert.doesNotMatch(stepDelegation(step, REL).tail, /^Plan:/m);
+});
