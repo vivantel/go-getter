@@ -584,6 +584,11 @@ test('the hook gates plan drive for an agent as it gates plan run', async () => 
   const s = setup({}, { plan: ONE });
   const saved = process.env.GO_GETTER_HOME;
   process.env.GO_GETTER_HOME = path.join(s.base, 'home');
+  // The hook resolves a bare `go-getter` through PATH, which a CI runner lacks.
+  const savedPath = process.env.PATH;
+  mkdirSync(path.join(s.base, 'on-path'));
+  symlinkSync(cli, path.join(s.base, 'on-path', 'go-getter'));
+  process.env.PATH = `${path.join(s.base, 'on-path')}:${savedPath}`;
   try {
     const ask = (command) => evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'claude-code');
     assert.ok(ask('go-getter plan drive docs/plans/p.md').deny, 'a plan no person approved');
@@ -600,6 +605,7 @@ test('the hook gates plan drive for an agent as it gates plan run', async () => 
     ]) assert.ok(ask(command).deny, command);
   } finally {
     saved === undefined ? delete process.env.GO_GETTER_HOME : (process.env.GO_GETTER_HOME = saved);
+    process.env.PATH = savedPath;
     s.cleanup();
   }
 });
