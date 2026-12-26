@@ -1,6 +1,7 @@
 // go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot> [--expect <branch|->] [--force] [--backup] | status [--json]
 import { fileURLToPath } from 'node:url';
 import { acquire, claimsNote, poolStatus, release } from '../pool/slots.mjs';
+import { endRun } from '../runs/record.mjs';
 import { reap, reapInBackground } from '../pool/reap.mjs';
 import { endSession, name, slotOf } from '../pool/session.mjs';
 import { readLease } from '../pool/lease.mjs';
@@ -25,6 +26,11 @@ export default function poolCommand({ args }) {
       const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
       const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup'), expect: flag('--expect') });
+      // Only this command ends the slot's run: a session end, `reap` and `ship` free slots whose run is still being worked.
+      // An unwritable run store does not undo the release.
+      let ended = null;
+      try { ended = endRun(done.path, { reason: 'slot released' }); } catch { /* the branch rule of plan run still covers it */ }
+      if (ended) console.error(`pool release: the run on ${ended.plan} in this slot is ended`);
       console.log(json ? JSON.stringify(done, null, 2) : `released ${done.slot}${done.lostLease ? ` (no lease; HEAD ${done.branch ?? 'detached'})` : ''}${done.backup ? `; work saved in ${done.backup}` : ''}${claimsNote(done.claims)}`);
       return 0;
     }

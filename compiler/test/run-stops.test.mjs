@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluatePreTool } from '../src/hook.mjs';
-import { startRun, activeRun } from '../src/runs/record.mjs';
+import { startRun, activeRun, lastRun, endRun } from '../src/runs/record.mjs';
+import { recordApproval } from '../src/plan-approval.mjs';
 import { nextInRun } from '../src/runs/next.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -221,6 +222,289 @@ test('the refusal of plan run on another plan names the stop command with the ac
     s.start();
     const r = s.cli('plan', 'run', 'docs/plans/other.md');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md; a person ends it with: go-getter plan stop docs\/plans\/p\.md/);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md, not docs\/plans\/other\.md \(started [^)]+\); if you took over this folder for new work, end it with: go-getter plan stop docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+// A pool slot is reused: the run on the earlier work stays keyed to the folder, and must not refuse the next plan.
+const onBranch = (s, name) => execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${name}`], { cwd: s.dir });
+const approve = (s, rel) => recordApproval(path.join(s.dir, rel), { by: 'a person' });
+const other = (s) => {
+  writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1)]));
+  approve(s, 'docs/plans/other.md');
+};
+
+test('plan run on another plan replaces a run whose branches the worktree has left', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a', grants: ['pr-create'] });
+    onBranch(s, 'feat/b');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.match(r.stderr, /the run on docs\/plans\/p\.md was left on feat\/a and this worktree is on feat\/b; it is ended as replaced/);
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+    assert.deepEqual(activeRun(s.dir).grants, [], 'no permission carries over');
+    assert.equal(lastRun(s.dir).endReason, 'replaced');
+  } finally { s.cleanup(); }
+});
+
+test('a run that changed branch between its steps is still not replaced from any of them', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/step-2');
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/step-2']);
+    for (const b of ['feat/a', 'feat/step-2']) {
+      onBranch(s, b);
+      const r = s.cli('plan', 'run', 'docs/plans/other.md');
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+    }
+  } finally { s.cleanup(); }
+});
+
+test('the run stays when the other plan cannot open', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/other.md'), PLAN([step(1, '', 'x')]));
+    approve(s, 'docs/plans/other.md');
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('the same plan spelled through a symlink never replaces its own run', () => {
+  const s = setup();
+  try {
+    symlinkSync(path.join(s.dir, 'docs'), path.join(s.dir, 'alias'));
+    approve(s, 'docs/plans/p.md');
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run', 'alias/plans/p.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('a bare plan run on a new branch does not tie the old run to it', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    s.cli('plan', 'run');
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a']);
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+  } finally { s.cleanup(); }
+});
+
+test('the hook checks an agent naming another plan during a run as a start', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    s.start();
+    const denied = (command) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command } }, 'codex') ?? null);
+    for (const command of ['go-getter plan run docs/plans/unapproved.md', 'git switch -c x && go-getter plan run docs/plans/unapproved.md --hours 72']) assert.match(denied(command), /blocked/, command);
+    for (const command of ['go-getter plan run', 'go-getter plan run docs/plans/p.md']) assert.doesNotMatch(denied(command), /blocked/, command);
+  } finally { s.cleanup(); }
+});
+
+test('only an approved plan under docs/plans replaces a run, however the command names it', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    writeFileSync(path.join(s.dir, 'evil.md'), PLAN([step(1)]));
+    approve(s, 'evil.md');
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    for (const args of [['run', 'docs/plans/unapproved.md'], ['run', 'evil.md'], ['run', 'docs/plans/other.md', '--grant', 'pr-create'], ['next', '--auto', '--json', 'evil.md']]) {
+      s.cli('plan', ...args);
+      assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md', args.join(' '));
+    }
+  } finally { s.cleanup(); }
+});
+
+const git = (s, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: s.dir, encoding: 'utf8' });
+
+test('a successful finish-step records the branch, so the run is not replaced from it', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    git(s, 'config', 'user.name', 't');
+    git(s, 'config', 'user.email', 't@example.com');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    git(s, 'switch', '-qc', 'feat/step-1');
+    const done = s.cli('plan', 'finish-step', '1', 'docs/plans/p.md', '--no-push');
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/step-1']);
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+test('a detached HEAD never replaces a run', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    git(s, 'checkout', '-q', '--detach');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/p.md');
+  } finally { s.cleanup(); }
+});
+
+test('a run with no recorded branch is never replaced, nor given one later', () => {
+  const s = setup();
+  try {
+    other(s);
+    onBranch(s, 'feat/a');
+    s.start();
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    assert.equal(activeRun(s.dir).branches, undefined);
+    onBranch(s, 'feat/b');
+    const r = s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a run is active on docs\/plans\/p\.md/);
+  } finally { s.cleanup(); }
+});
+
+test('the hook lets an agent in a subdirectory continue the run naming its plan relatively', () => {
+  const s = setup();
+  try {
+    s.start();
+    const run = (command, cwd) => JSON.stringify(evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command }, cwd }, 'codex') ?? null);
+    assert.doesNotMatch(run('go-getter plan run ../plans/p.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
+    assert.match(run('go-getter plan run ../plans/q.md', path.join(s.dir, 'docs/guardrails')), /blocked/);
+  } finally { s.cleanup(); }
+});
+
+test('a run opened by plan run records its branch, a same-named tag or not, and is replaced only from another', () => {
+  const s = setup();
+  try {
+    other(s);
+    approve(s, 'docs/plans/p.md');
+    onBranch(s, 'v1');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    git(s, 'tag', 'v1');
+    s.cli('plan', 'run', 'docs/plans/p.md');
+    assert.deepEqual(activeRun(s.dir).branches, ['v1']);
+    assert.equal(s.cli('plan', 'run', 'docs/plans/other.md').status, 1);
+    git(s, 'switch', '-qc', 'feat/b');
+    s.cli('plan', 'run', 'docs/plans/other.md');
+    assert.equal(activeRun(s.dir).plan, 'docs/plans/other.md');
+  } finally { s.cleanup(); }
+});
+
+test('plan start and a red finish-step keep the branch', () => {
+  const s = setup(PLAN([step(1), step(2)]).replace('Check: `true`', 'Check: `false`'));
+  try {
+    onBranch(s, 'feat/a');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/start');
+    s.cli('plan', 'start', '2', 'docs/plans/p.md');
+    onBranch(s, 'feat/red');
+    assert.equal(s.cli('plan', 'finish-step', '1', 'docs/plans/p.md', '--no-push').status, 1);
+    assert.deepEqual(activeRun(s.dir).branches, ['feat/a', 'feat/start', 'feat/red']);
+  } finally { s.cleanup(); }
+});
+
+test('startRun replaces only the run it was told to', () => {
+  const s = setup();
+  try {
+    const first = s.start();
+    assert.throws(() => startRun(s.dir, { plan: 'docs/plans/p.md', steps: ['1'] }, { replace: '2000-01-01T00:00:00.000Z' }), /already active/);
+    assert.equal(activeRun(s.dir).startedAt, first.startedAt);
+  } finally { s.cleanup(); }
+});
+
+test('the hook checks next --auto --json naming another plan as a start', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    s.start();
+    const r = evaluatePreTool(s.dir, { tool_name: 'Bash', tool_input: { command: 'go-getter plan next --auto --json docs/plans/unapproved.md' } }, 'codex');
+    assert.match(JSON.stringify(r ?? null), /blocked/);
+  } finally { s.cleanup(); }
+});
+
+test('the refusal says what stops a replacement, and a plan missing from the branch is named', () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.dir, 'docs/plans/unapproved.md'), PLAN([step(1)]));
+    onBranch(s, 'feat/a');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'base');
+    s.start({ branch: 'feat/a' });
+    onBranch(s, 'feat/b');
+    assert.match(s.cli('plan', 'run', 'docs/plans/unapproved.md').stderr, /left behind, but docs\/plans\/unapproved\.md has no recorded approval/);
+    onBranch(s, 'feat/a');
+    git(s, 'checkout', '-q', '--detach');
+    assert.match(s.cli('plan', 'run', 'docs/plans/unapproved.md').stderr, /HEAD is detached: switch to your own branch/);
+    rmSync(path.join(s.dir, 'docs/plans/p.md'));
+    assert.match(s.cli('plan', 'run').stderr, /the active run's plan docs\/plans\/p\.md is not on this branch/);
+  } finally { s.cleanup(); }
+});
+
+test('plan stop takes the plan named from the root while in a subdirectory', () => {
+  const s = setup();
+  try {
+    s.start();
+    const r = spawnSync(process.execPath, [cli, 'plan', 'stop', 'docs/plans/p.md'], { cwd: path.join(s.dir, 'docs'), encoding: 'utf8', env: process.env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(activeRun(s.dir), null);
+  } finally { s.cleanup(); }
+});
+
+test('a plan that arrives with the default branch merge is not reported as missing', () => {
+  const s = setup();
+  try {
+    const origin = path.join(s.dir, '..', 'origin.git');
+    git(s, 'config', 'user.name', 't');
+    git(s, 'config', 'user.email', 't@example.com');
+    git(s, 'commit', '-qm', 'empty', '--allow-empty');
+    git(s, 'branch', 'feat/old');
+    git(s, 'add', '-A');
+    git(s, 'commit', '-qm', 'plan');
+    git(s, 'init', '-q', '--bare', '-b', 'main', origin);
+    git(s, 'remote', 'add', 'origin', origin);
+    git(s, 'push', '-q', 'origin', 'main');
+    git(s, 'remote', 'set-head', 'origin', 'main');
+    git(s, 'switch', '-q', 'feat/old');
+    s.start({ branch: 'feat/old' });
+    const r = s.cli('plan', 'run');
+    assert.doesNotMatch(r.stderr, /is not on this branch/);
+    assert.match(r.stdout, /next: step 1/);
+  } finally { s.cleanup(); }
+});
+
+test('plan stop still reports a run that went with its released pool slot', () => {
+  const s = setup();
+  try {
+    s.start();
+    endRun(s.dir, { reason: 'slot released' });
+    const r = s.cli('plan', 'stop', 'docs/plans/p.md');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /run ended: plan docs\/plans\/p\.md/);
   } finally { s.cleanup(); }
 });

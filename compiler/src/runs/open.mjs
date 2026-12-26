@@ -2,7 +2,7 @@
 // `plan next --auto`, `run start`, `run next`), plan step S5. openRun throws on a refusal; the callers print it.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { startRun, activeRun, DEFAULT_HOURS } from './record.mjs';
+import { startRun, activeRun, DEFAULT_HOURS, branchOf } from './record.mjs';
 import { readPlan, unapprovedReason } from '../plan.mjs';
 import { approvalStatus } from '../plan-approval.mjs';
 import { settleSpend } from '../spend/index.mjs';
@@ -49,7 +49,7 @@ export function openRun(project, file, o = {}, hooks = {}) {
   if (spendCapUsd && telemetryConfig(project).recording !== 'metadata-log') throw new Error(`the project sets a spend cap of $${spendCapUsd}, which is read from the telemetry metadata log, and telemetry recording is off. To turn it on, answer the telemetry pack (its recommended answers follow): write a file holding {"acceptedBy":"<who answers>","answers":{"recording":"metadata-log","retention":"30","export":"none"}}, run \`go-getter render-pack telemetry --answers <that file>\` and commit what it writes under docs/; or remove the cap`);
   // A host with no spend reader cannot bind the cap (decision 0144): say so plainly and start anyway.
   const coverage = spendCoverage(detect(project).hostAgents, packageCapabilities(), spendCapUsd);
-  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null });
+  const record = startRun(project, { plan: path.relative(project, file).split(path.sep).join('/'), steps, through: steps.at(-1), hours: o.hours ?? sheet?.hours ?? DEFAULT_HOURS, spendCapUsd, grants, approval: approval.state === 'approved' ? approval.id : null, spendMetered: spendCapUsd ? coverage.metered : null, branch: branchOf(project) }, { replace: o.replace });
   if (coverage.notice) console.error(`run: ${coverage.notice}`);
   // The preflight runs once, here, where the run opens: a later `plan run` on the active run does not repeat it.
   const preflight = runPreflight(project, file, { route: hooks.route });
@@ -63,6 +63,8 @@ export function advanceRun(project) {
   const active = activeRun(project);
   const synced = active ? syncRunBranch(project) : { ok: true };
   if (!synced.ok) return { code: 1, error: synced.reason };
+  // After the sync: the plan may reach this branch only with that merge.
+  if (active && !existsSync(path.join(project, active.plan))) return { code: 1, error: `the active run's plan ${active.plan} is not on this branch; switch back to its branch, or end it with: go-getter plan stop ${active.plan} and name your plan` };
   if (active?.spendCapUsd) settleSpend(project, active);
   const result = nextInRun(project);
   return { code: result.step || result.done ? 0 : 1, result };
