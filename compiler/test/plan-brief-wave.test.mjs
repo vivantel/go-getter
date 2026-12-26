@@ -286,6 +286,16 @@ test('a step the router sends to a person is held and never delegated; the text 
   assert.doesNotMatch(text.split('\n').find((l) => /step 1;/.test(l)), /data/);
 });
 
+test('the model named for a review step is that of a standard review, or of a deep one with Data', async () => {
+  const { routerOf } = await import('../src/runs/wave.mjs');
+  const dir = project(P(st(1, 'Needs: none')));
+  const price = { input: 1, cache_write_5m: 1.25, cache_write_1h: 2, cache_read: 0.1, output: 5 };
+  const models = [{ id: 'medium-1', provider: 'p', ...price }, { id: 'large-1', provider: 'p', ...price }];
+  const route = routerOf(dir, { policy: { classes: {}, startTiers: { review: 'large' }, efforts: {}, maxEscalations: 2, cacheTtl: {} }, models, tiers: { medium: ['medium-1'], large: ['large-1'] }, hostProviders: null, registry: { providers: [{ id: 'p' }] }, dataClass: 'public' });
+  assert.equal(route('review'), 'medium-1');
+  assert.equal(route('review', { data: 'public' }), 'large-1');
+});
+
 test('with routing adopted, a class whose start tier no eligible model reaches goes to a person, never out as unrouted', async () => {
   const { routerOf, planSchedule, formatWaves } = await import('../src/runs/wave.mjs');
   const dir = project(P(st(1, 'Needs: none')));
