@@ -1,5 +1,5 @@
-// `pool doctor`: repairs what a crash or a hand-made change left behind, and never deletes a directory. A non-worktree directory in a
-// slot's place is moved aside to `orphan-<slot>-<time>`; a lease that points at nothing is dropped; a pending lease is finished when its
+// `pool doctor`: repairs what a crash or a hand-made change left behind, and never deletes a directory. A non-worktree directory in the
+// place of a slot the pool recorded is moved aside to `orphan-<slot>-<time>`; a lease that points at nothing is dropped; a pending lease is finished when its
 // slot is a worktree and dropped otherwise; dead worktree records are pruned. A second run finds nothing to do.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { cleanGitEnv } from '../git-env.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { dropLease, leaseDir, pendingSlots, readLease, writeLease } from './lease.mjs';
+import { dropLease, isRecorded, leaseDir,pendingSlots, readLease, writeLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { forgetGoneSlots, goneReason } from './gone.mjs';
 import { slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
@@ -44,7 +44,11 @@ export function doctor(cwd, { dryRun = false } = {}) {
       const dir = slotDir(main, slot);
       const lease = readLease(main, slot);
       // Above the pool size nothing is moved: those directories may be another tool's.
-      if (n <= config.size && existsSync(dir) && !isTree(dir)) {
+      const ours = isRecorded(main, slot, dir);
+      if (n <= config.size && existsSync(dir) && isTree(dir) && !ours && !trees.find((t) => real(t.path) === real(dir)).branch) {
+        out.push({ action: 'flag', slot, reason: `not a slot the pool made; if it is free to use, run "go-getter pool adopt ${slot} --free"; nothing changed` });
+      }
+      if (n <= config.size && existsSync(dir) && !isTree(dir) && ours) {
         const to = path.join(slotsRoot(main), `orphan-${String(n).padStart(2, '0')}-${stamp}`);
         act({ action: 'move-aside', slot, path: dir, to, reason: 'a directory that is not a worktree sits in the slot', bytes: size(dir) }, () => renameSync(dir, to));
       }

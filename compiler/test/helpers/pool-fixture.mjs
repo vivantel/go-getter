@@ -63,11 +63,14 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
       git(main, 'worktree', 'add', '-q', '--detach', slot(n), `origin/${base}`);
       return slot(n);
     },
-    // The "free" state: the same, with the pool's record that it made the slot (`<main>/.go-getter/pool/slots/pool-NN`).
+    // The "free" state: the same, with the pool's record that it made the slot (`<main>/.go-getter/pool/slots/pool-NN`) and its marker in
+    // the worktree's git dir.
     freeSlot(n) {
       mkdirSync(path.join(main, '.go-getter', 'pool', 'slots'), { recursive: true });
       writeFileSync(path.join(main, '.go-getter', 'pool', 'slots', `pool-${pad(n)}`), '');
-      return fx.foreignSlot(n);
+      const dir = fx.foreignSlot(n);
+      writeFileSync(path.join(git(dir, 'rev-parse', '--absolute-git-dir'), 'go-getter-pool'), '');
+      return dir;
     },
     write(cwd, file, content = 'x\n') {
       mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });

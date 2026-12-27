@@ -34,26 +34,43 @@ export const hasPending = (main, slot) => existsSync(pending(main, slot));
 export const pendingSlots = (main) => (existsSync(leaseDir(main)) ? readdirSync(leaseDir(main)).filter((f) => f.endsWith('.pending.json')).map((f) => f.replace('.pending.json', '')) : []);
 
 // The pool's record that it made a slot, written before the directory is made: only a recorded slot is ever free. Another pool manager
-// may use the same directory names. A slot holding a go-getter lease file is the pool's too.
+// may use the same directory names, and may remove a slot and make it again, so a worktree also carries a marker in its git dir, which
+// goes with the worktree. The record by name speaks only for a directory with no `.git`. A slot holding a go-getter lease file is the
+// pool's too.
 const recordDir = (main) => path.join(poolRoot(main), 'slots');
 const record = (main, slot) => path.join(recordDir(main), slot);
-export const isRecorded = (main, slot) => [record(main, slot), held(main, slot), pending(main, slot)].some((f) => existsSync(f));
+function gitDirOf(dir) {
+  const dot = path.join(dir, '.git');
+  if (!existsSync(dot)) return null;
+  try { return path.resolve(dir, readFileSync(dot, 'utf8').replace(/^gitdir:\s*/, '').trim()); } catch { return dot; }
+}
+const marker = (gitDir) => path.join(gitDir, 'go-getter-pool');
+export function isRecorded(main, slot, dir) {
+  if (existsSync(held(main, slot)) || existsSync(pending(main, slot))) return true;
+  const gitDir = gitDirOf(dir);
+  return existsSync(gitDir ? marker(gitDir) : record(main, slot));
+}
 export const recordedSlots = (main) => (existsSync(recordDir(main)) ? readdirSync(recordDir(main)) : []);
-export function recordSlot(main, slot) {
+export function recordSlot(main, slot, dir) {
   ensurePoolRoot(main);
   mkdirSync(recordDir(main), { recursive: true });
   writeFileSync(record(main, slot), '');
+  const gitDir = gitDirOf(dir);
+  if (gitDir && existsSync(gitDir)) writeFileSync(marker(gitDir), '');
 }
 export const forgetSlot = (main, slot) => rmSync(record(main, slot), { force: true });
-// Records `slot`, then runs `make` to create its directory; a failure leaves no record.
-export function makingSlot(main, slot, make) {
-  recordSlot(main, slot);
+// Records `slot`, runs `make` to create `dir`, then marks it. A failure that leaves the directory (a failing post-checkout hook) keeps
+// the slot recorded, unless git says something else was there first.
+export function makingSlot(main, slot, dir, make) {
+  recordSlot(main, slot, dir);
   try {
     make();
   } catch (err) {
-    forgetSlot(main, slot);
+    if (!existsSync(dir)) forgetSlot(main, slot);
+    else if (!/fatal: '.*' already exists/.test(String(err.stderr))) recordSlot(main, slot, dir);
     throw err;
   }
+  recordSlot(main, slot, dir);
 }
 
 export function writeLease(main, slot, record, { env = process.env } = {}) {

@@ -37,7 +37,7 @@ export function warm(cwd, { log = () => {} } = {}) {
       } else if (s.state === 'cold') {
         ensurePoolRoot(main);
         mkdirSync(slotsRoot(main), { recursive: true });
-        makingSlot(main, s.slot, () => git(main, 'worktree', 'add', '--detach', s.dir, sha));
+        makingSlot(main, s.slot, s.dir, () =>git(main, 'worktree', 'add', '--detach', s.dir, sha));
         free++;
         out.created.push(s.slot);
         runWarm(s);

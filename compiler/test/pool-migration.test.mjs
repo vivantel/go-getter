@@ -1,7 +1,7 @@
 // WP15 of the worktree-pool plan: the pool never takes a slot it did not hand out.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { poolFixture } from './helpers/pool-fixture.mjs';
 
@@ -98,6 +98,51 @@ test('a slot the pool creates is recorded, and the record goes with the director
   ok(fx.pool('doctor'));
   fx.foreignSlot(1);
   assert.equal(slotState('pool-01').state, 'unmanaged');
+});
+
+const recordFile = (n) => path.join(fx.main, '.go-getter', 'pool', 'slots', `pool-0${n}`);
+
+test('doctor leaves a directory in a slot\'s place that the pool did not make', () => {
+  fx = poolFixture();
+  fx.write(fx.slot(1), 'theirs.txt', 'theirs\n');
+  ok(fx.pool('doctor'));
+  assert.equal(readFileSync(path.join(fx.slot(1), 'theirs.txt'), 'utf8'), 'theirs\n');
+});
+
+test('a recorded slot that another tool removed and made again is not the pool\'s', () => {
+  fx = poolFixture();
+  ok(fx.pool('acquire', '--branch', 'feat/a'));
+  ok(fx.pool('release', 'pool-01'));
+  fx.git(fx.main, 'worktree', 'remove', '--force', fx.slot(1));
+  fx.foreignSlot(1);
+  assert.equal(slotState('pool-01').reason, 'not-made-by-the-pool');
+  const r = fx.pool('release', 'pool-01', '--force');
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.err, /pool adopt/);
+});
+
+test('the full pool and doctor point at adopt --free for slots the pool did not record', () => {
+  fx = poolFixture({ config: { size: 1 } });
+  fx.foreignSlot(1);
+  assert.match(fx.pool('acquire', '--branch', 'feat/a').err, /pool adopt pool-01 --free/);
+  assert.match(fx.pool('doctor').out, /pool adopt pool-01 --free/);
+});
+
+test('a failing post-checkout hook leaves the slot it made recorded', () => {
+  fx = poolFixture();
+  const hook = path.join(fx.main, '.git', 'hooks', 'post-checkout');
+  fx.write(path.dirname(hook), 'post-checkout', '#!/bin/sh\nexit 1\n');
+  chmodSync(hook, 0o755);
+  assert.notEqual(fx.pool('acquire', '--branch', 'feat/a').code, 0);
+  assert.equal(slotState('pool-01').state, 'free');
+});
+
+test('a failed worktree add leaves no record', () => {
+  fx = poolFixture();
+  writeFileSync(path.join(fx.main, '.git', 'worktrees'), 'not a directory\n');
+  assert.notEqual(fx.pool('acquire', '--branch', 'feat/a').code, 0);
+  assert.ok(!existsSync(fx.slot(1)));
+  assert.ok(!existsSync(recordFile(1)));
 });
 
 test('slots numbered above pool-size are listed, reaped and ended, never handed out', () => {

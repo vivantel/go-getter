@@ -95,7 +95,7 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   const tree = trees.find((t) => real(t.path) === real(dir));
   if (!tree) return { slot, dir, state: 'unmanaged', reason: 'not-a-worktree' };
   if (tree.branch) return { slot, dir, state: 'unmanaged', reason: 'no-lease-has-branch', branch: tree.branch };
-  if (!isRecorded(main, slot)) return { slot, dir, state: 'unmanaged', reason: 'not-made-by-the-pool' };
+  if (!isRecorded(main, slot, dir)) return { slot, dir, state: 'unmanaged', reason: 'not-made-by-the-pool' };
   const why = whyNotFree(dir, config, base);
   if (why) return { slot, dir, state: 'unmanaged', reason: why.reason, ...(why.files && { files: why.files }) };
   // Never handed out: the pool was shrunk below this number.

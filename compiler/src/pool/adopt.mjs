@@ -83,7 +83,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
       if (tree.branch) throw new Error(`${slot} is on branch ${tree.branch}; adopt it without --free`);
       const why = whyNotFree(dir, config, baseSha);
       if (why) throw new Error(`${slot} cannot be recorded as free: ${why.reason}${why.files ? ` (${why.files.join(', ')})` : ''}; adopt it without --free`);
-      recordSlot(main, slot);
+      recordSlot(main, slot, dir);
       return { action: 'recorded-free', slot, path: dir, branch: null };
     }
     const done = mergedInto(main, dir, tree.branch, targetRef);
@@ -104,7 +104,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     } else {
       const cold = poolStatus(main).slots.find((s) => s.state === 'cold');
       if (!cold) throw new Error('the pool has no cold slot to move this worktree into; release one first');
-      makingSlot(main, cold.slot, () => git(main, 'worktree', 'move', dir, cold.dir));
+      makingSlot(main, cold.slot, cold.dir, () =>git(main, 'worktree', 'move', dir, cold.dir));
       slot = cold.slot;
       slotPath = cold.dir;
     }

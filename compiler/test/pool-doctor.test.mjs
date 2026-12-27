@@ -51,6 +51,9 @@ test('remove: refuses the main checkout and pool slots, saves dirty files with -
 
 test('doctor: moves a non-worktree directory aside, never deletes, and is idempotent', () => {
   fx = poolFixture();
+  // A slot the pool made, then left as a plain directory.
+  fx.freeSlot(2);
+  fx.git(fx.main, 'worktree', 'remove', '--force', fx.slot(2));
   mkdirSync(fx.slot(2), { recursive: true });
   writeFileSync(path.join(fx.slot(2), 'precious.txt'), 'data\n');
   const dry = fx.pool('doctor', '--dry-run', '--json').json();
