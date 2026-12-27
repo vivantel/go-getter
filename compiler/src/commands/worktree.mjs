@@ -1,8 +1,8 @@
-// go-getter worktree new <slug> [--branch <name>] [--from <ref>] | list [--json] | clean [--dry-run]
+// go-getter worktree new <slug> [--branch <name>] [--from <ref>] [--session <id>] | list [--json] | clean [--dry-run]
 import { poolStatus } from '../pool/state.mjs';
 import { newWorktree, listWorktrees, cleanWorktrees, poolMode } from '../worktree.mjs';
 
-const USAGE = 'usage: go-getter worktree new <slug> [--branch <name>] [--from <ref>] | list [--json] | clean [--dry-run]';
+const USAGE = 'usage: go-getter worktree new <slug> [--branch <name>] [--from <ref>] [--session <id>] | list [--json] | clean [--dry-run]';
 
 export default function worktreeCommand({ args }) {
   const [sub, ...rest] = args;

@@ -1128,7 +1128,7 @@
             "title": "A session claim lapses after {{answer.pool-session-ttl}} seconds",
             "tags": ["practice-packs", "agent-roles", "harness"],
             "frontmatter": { "track": "process", "go-getter": { "pool-session-ttl": "{{answer.pool-session-ttl}}" } },
-            "body": "## Decision\n\nA branch still at its creation commit, or a claim whose owner has not beaten for {{answer.pool-session-ttl}} seconds, may be reaped. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nWork is never freed on a guess: only unsaved-work-free slots lapse.\n"
+            "body": "## Decision\n\nA branch still at its creation commit may be reaped once claimed for {{answer.pool-session-ttl}} seconds, and only when its owner has lapsed. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nWork is never freed on a guess: a live owner keeps its slot whatever its age, and only unsaved-work-free slots lapse.\n"
           }
         ]
       }

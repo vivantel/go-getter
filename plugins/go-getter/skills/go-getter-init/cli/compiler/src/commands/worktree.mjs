@@ -1,15 +1,15 @@
-// go-getter worktree new <slug> [--branch <name>] [--from <ref>] | list [--json] | clean [--dry-run]
+// go-getter worktree new <slug> [--branch <name>] [--from <ref>] [--session <id>] | list [--json] | clean [--dry-run]
 import { poolStatus } from '../pool/state.mjs';
 import { newWorktree, listWorktrees, cleanWorktrees, poolMode } from '../worktree.mjs';
 
-const USAGE = 'usage: go-getter worktree new <slug> [--branch <name>] [--from <ref>] | list [--json] | clean [--dry-run]';
+const USAGE = 'usage: go-getter worktree new <slug> [--branch <name>] [--from <ref>] [--session <id>] | list [--json] | clean [--dry-run]';
 
 export default function worktreeCommand({ args }) {
   const [sub, ...rest] = args;
   const flag = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
   try {
     if (sub === 'new') {
-      const made = newWorktree(process.cwd(), rest[0], { branch: flag('--branch'), from: flag('--from') });
+      const made = newWorktree(process.cwd(), rest[0], { branch: flag('--branch'), from: flag('--from'), session: flag('--session') });
       console.log(`${made.path} (${made.branch})${made.existing ? ' (already exists)' : ''}`);
       return 0;
     }

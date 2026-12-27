@@ -19,6 +19,7 @@ import { wrapWatch } from '../watch.mjs';
 import { recordHookError } from '../telemetry/block-outcome.mjs';
 import { recordHostSpend } from '../spend/index.mjs';
 import { poolSessionStart, poolSessionEnd } from '../pool/hooks.mjs';
+import { beat } from '../pool/session.mjs';
 import { evaluateSubagentStop, respondSubagentStop, parentCheck, savedVerdict } from '../handoff.mjs';
 
 // Without --project: the nearest ancestor of `from` that holds the project's go-getter state, else `from` itself.
@@ -201,6 +202,11 @@ export default async function hookCommand({ root, args }) {
     return failClosed(host, dir, payload, e, 'internal-error');
   }
   recordQuietly(dir, hookRecord('pre-tool', host, payload, decision));
+  try {
+    beat(payload.cwd ? path.resolve(payload.cwd) : dir, payload, { record: !decision.deny });
+  } catch {
+    // the heartbeat is best effort: it never changes the decision
+  }
   if (!decision.deny) {
     let routed = null;
     try {

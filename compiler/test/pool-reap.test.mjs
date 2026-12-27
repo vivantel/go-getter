@@ -134,7 +134,7 @@ test('with gh unavailable, a deleted remote branch alone does not free a slot wh
   assert.equal(r.action, 'keep');
   assert.equal(r.keep, 'unknown-pr');
   assert.ok(fx.readLease(1));
-  assert.equal(by(reap(), 1).keep, 'not-merged', 'once gh answers, a deleted remote branch alone still proves nothing');
+  assert.equal(by(reap(), 1).keep, 'orphaned', 'once gh answers, a deleted remote branch alone still proves nothing: the lapsed owner\'s unpushed commits stay');
 });
 
 test('a pushed branch with an open pull request frees its slot only after the owner has been gone for the pushed-free delay', () => {

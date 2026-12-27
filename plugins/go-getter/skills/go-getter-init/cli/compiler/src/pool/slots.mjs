@@ -1,7 +1,7 @@
 // Pool slots: `<main>-wt/pool-NN` (the sibling location of decision 0041). A slot is cold (no directory), free (detached on the base,
 // clean, no lease), claimed (a lease) or unmanaged (anything else, with a reason). WP3 refines the free test and the reasons.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { claimSettings, clockNow, identity } from '../work/ops.mjs';
@@ -10,7 +10,7 @@ import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
 import { backupDir, dropLease, ensurePoolRoot, readLease, writeLease } from './lease.mjs';
-import { baseRef, mainCheckout, poolStatus, slotDir, slotsRoot } from './state.mjs';
+import { baseRef, mainCheckout, operations, poolStatus, slotDir, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
 import { dropGoneLeases } from './gone.mjs';
@@ -22,7 +22,7 @@ const tryRun = (cwd, ...args) => { try { return run(cwd, ...args); } catch { ret
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
 // Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
-export function acquire(cwd, { branch, session } = {}) {
+export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION || undefined } = {}) {
   if (!branch && !session) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
@@ -65,26 +65,79 @@ export function acquire(cwd, { branch, session } = {}) {
   }
 }
 
-// Work in a slot that exists nowhere else: uncommitted changes, or commits neither in the base nor on any remote branch.
-export function unsaved(dir, baseSha) {
-  const dirty = runRaw(dir, 'status', '--porcelain', '-uall').split('\n').filter(Boolean);
-  const unpushed = run(dir, 'rev-list', 'HEAD', '--not', baseSha, '--remotes').split('\n').filter(Boolean);
-  return { dirty, unpushed };
+// `status -z` entries as "XY path": names are never quoted or escaped, and a rename's old name (a field of its own) is dropped.
+function statusEntries(dir) {
+  const fields = runRaw(dir, 'status', '--porcelain', '-z', '-uall').split('\0').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < fields.length; i++) {
+    out.push(fields[i]);
+    if (/[RC]/.test(fields[i].slice(0, 2))) i++;
+  }
+  return out;
 }
 
-// Writes what would be lost to <main>/.go-getter/pool/backup/<slot>-<stamp>/: every changed or untracked file at its path, a patch of
-// the tracked changes, and a bundle of the unpushed commits. Returns the directory.
-export function backup(main, slot, dir, baseSha, { dirty, unpushed }) {
+// The commits an unfinished operation points at, which the bundle must hold too.
+function operationHeads(found) {
+  return found.flatMap((o) => ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge/orig-head', 'rebase-apply/orig-head']
+    .map((f) => path.join(o.gitDir, f))
+    .filter((f) => existsSync(f))
+    .flatMap((f) => readFileSync(f, 'utf8').split(/\s+/).filter(Boolean)));
+}
+
+// Work in a slot that exists nowhere else: uncommitted changes, an unfinished operation, or commits neither in the base nor on any
+// remote branch. `branch` also counts that branch's commits, for a caller about to delete it.
+export function unsaved(dir, baseSha, { branch } = {}) {
+  const dirty = statusEntries(dir);
+  const busy = operations(dir);
+  const ref = branch && tryRun(dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`) ? `refs/heads/${branch}` : null;
+  const tips = ['HEAD', ...(ref ? [ref] : []), ...new Set(operationHeads(busy))];
+  const unpushed = run(dir, 'rev-list', ...tips, '--not', baseSha, '--remotes').split('\n').filter(Boolean);
+  return { dirty, unpushed, operations: busy, tips };
+}
+
+export const holdsWork = (found) => Boolean(found.dirty.length || found.unpushed.length || found.operations?.length);
+
+export function describeWork({ dirty, unpushed, operations: busy = [] }) {
+  return [`${dirty.length} changed files`, `${unpushed.length} unpushed commits`, ...busy.map((o) => `a ${o.op} in progress`)].join(', ');
+}
+
+// Writes what would be lost to <main>/.go-getter/pool/backup/<slot>-<stamp>/: every changed or untracked file at its path, patches of
+// the tracked and the staged changes, the state of an unfinished operation, and a bundle of the unpushed commits. Returns the
+// directory. Throws when anything could not be saved, so the caller does not free the slot.
+export function backup(main, slot, dir, baseSha, { dirty, unpushed, operations: busy = [], tips = ['HEAD'] }) {
   const out = path.join(backupDir(main), `${slot}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(path.join(out, 'files'), { recursive: true });
-  for (const line of dirty) {
-    const file = line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop();
+  for (const entry of dirty) {
+    const file = entry.slice(3);
     const from = path.join(dir, file);
-    if (existsSync(from)) cpSync(from, path.join(out, 'files', file), { recursive: true });
+    if (lstatSync(from, { throwIfNoEntry: false })) cpSync(from, path.join(out, 'files', file), { recursive: true, verbatimSymlinks: true });
+    else if (!entry.slice(0, 2).includes('D')) throw new Error(`${slot}: ${file} could not be saved`);
   }
-  const patch = tryRun(dir, 'diff', '--binary', 'HEAD');
-  if (patch) writeFileSync(path.join(out, 'work.patch'), `${patch}\n`);
-  if (unpushed.length) run(dir, 'bundle', 'create', path.join(out, 'commits.bundle'), 'HEAD', '--not', baseSha);
+  // git writes the patch itself: untrimmed, and not bounded by a pipe buffer.
+  for (const [name, args] of [['work.patch', ['HEAD']], ['staged.patch', ['--cached']]]) {
+    const file = path.join(out, name);
+    run(dir, 'diff', '--binary', '--no-ext-diff', `--output=${file}`, ...args);
+    if (!statSync(file).size) rmSync(file);
+  }
+  for (const o of busy) {
+    for (const f of o.files) cpSync(path.join(o.gitDir, f), path.join(out, 'operation', f), { recursive: true });
+  }
+  if (unpushed.length) {
+    // A bundle holds refs, not bare commits: the operation's commits get a ref of their own while it is written.
+    const temp = [];
+    try {
+      const refs = tips.map((tip) => {
+        if (!/^[0-9a-f]{40,}$/.test(tip)) return tip;
+        const ref = `refs/go-getter/backup/${slot}/${tip}`;
+        run(dir, 'update-ref', ref, tip);
+        temp.push(ref);
+        return ref;
+      });
+      run(dir, 'bundle', 'create', path.join(out, 'commits.bundle'), ...refs, '--not', baseSha);
+    } finally {
+      for (const ref of temp) tryRun(dir, 'update-ref', '-d', ref);
+    }
+  }
   return out;
 }
 
@@ -121,8 +174,11 @@ export function free(main, slot, lease, baseSha, { merged = false } = {}) {
   const dir = slotDir(main, slot);
   const claims = releaseClaims(main, dir);
   if (existsSync(dir)) {
+    const busy = operations(dir).map((o) => o.op);
+    for (const op of busy) if (op !== 'bisect') run(dir, op, '--quit');
     run(dir, 'reset', '-q', '--hard');
     run(dir, 'clean', '-qfd');
+    if (busy.includes('bisect')) run(dir, 'bisect', 'reset', 'HEAD');
     run(dir, 'checkout', '-q', '--detach', baseSha);
   }
   if (merged && lease.branch) tryRun(main, 'branch', '-D', lease.branch);
@@ -130,8 +186,9 @@ export function free(main, slot, lease, baseSha, { merged = false } = {}) {
   return claims;
 }
 
-// Frees a claimed slot: refuses unsaved or unique work unless forced; `backup` archives it first (and implies force).
-export function release(cwd, target, { force = false, backup: doBackup = false, expect } = {}) {
+// Frees a claimed slot: refuses unsaved or unique work unless forced; `backup` archives it first (and implies force). `landed` is a
+// HEAD the caller has proved merged: its unpushed commits are not unique work.
+export function release(cwd, target, { force = false, backup: doBackup = false, expect, landed } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   const slot = path.basename(target);
@@ -149,16 +206,17 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
       // Lost lease (row 40): say what the slot holds; free it only when that loses nothing.
       if (!existsSync(dir)) throw new Error(`${slot} holds no lease and has no directory`);
       const found = unsaved(dir, baseSha);
-      const lost = found.dirty.length + found.unpushed.length > 0;
-      if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits; commit and push it, or use --backup or --force`);
+      const lost = holdsWork(found);
+      if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${describeWork(found)}; commit and push it, or use --backup or --force`);
       const saved = lost && doBackup ? backup(main, slot, dir, baseSha, found) : null;
       const claims = free(main, slot, {}, baseSha);
       return { slot, path: dir, branch: head, backup: saved, lostLease: true, claims };
     }
     const found = existsSync(dir) ? unsaved(dir, lease.base ?? baseSha) : { dirty: [], unpushed: [] };
-    const lost = found.dirty.length + found.unpushed.length > 0;
+    if (landed && found.unpushed.length && run(dir, 'rev-parse', 'HEAD') === landed) found.unpushed = [];
+    const lost = holdsWork(found);
     let saved = null;
-    if (lost && !force && !doBackup) throw new Error(`${slot} holds work that exists nowhere else (${found.dirty.length} changed files, ${found.unpushed.length} unpushed commits); commit and push it, or use --backup or --force`);
+    if (lost && !force && !doBackup) throw new Error(`${slot} holds work that exists nowhere else (${describeWork(found)}); commit and push it, or use --backup or --force`);
     if (lost && doBackup) saved = backup(main, slot, dir, lease.base ?? baseSha, found);
     const claims = free(main, slot, lease, baseSha);
     return { slot, path: dir, branch: lease.branch ?? null, backup: saved, claims };

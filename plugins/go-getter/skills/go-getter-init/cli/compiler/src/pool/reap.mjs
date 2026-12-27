@@ -12,7 +12,7 @@ import { poolConfig } from './config.mjs';
 import { ensurePoolRoot, poolRoot, readLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { decide } from './merged.mjs';
-import { backup, free, unsaved } from './slots.mjs';
+import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
 import { ownerOf } from './owner.mjs';
 import { baseRef, mainCheckout, poolStatus, slotDir } from './state.mjs';
 
@@ -29,7 +29,7 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
   const now = clockNow();
   const plan = poolStatus(main).slots
     .filter((s) => s.state === 'claimed')
-    .map((s) => ({ slot: s.slot, dir: s.dir, lease: s.lease, ...endedOwner(main, target, s, decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) })) }));
+    .map((s) => ({ slot: s.slot, dir: s.dir, lease: s.lease, ...liveOwner(main, s.lease, endedOwner(main, target, s, decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) }))) }));
   const results = [];
   for (const p of plan) {
     if (onlyMerged && p.keepBranch) continue;
@@ -42,13 +42,16 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
         const lease = readLease(main, p.slot);
         // Claimed again (or released) since the decision: leave it.
         if (!lease || lease.claimedAt !== p.lease.claimedAt || lease.branch !== p.lease.branch) return { slot: p.slot, action: 'keep', keep: 'changed', reason: 'the lease changed since it was read' };
+        // The owner may have woken since the decision.
+        const still = liveOwner(main, lease, p);
+        if (!still.merged) return { slot: p.slot, action: 'keep', keep: still.keep, reason: still.reason };
         const baseSha = git(main, 'rev-parse', `${target}^{commit}`);
         const dir = slotDir(main, p.slot);
-        const found = unsaved(dir, baseSha);
-        // A lapsed owner's slot is freed only while it still holds nothing unsaved: the owner may have woken since the decision.
-        if (p.keepBranch && (found.dirty.length || found.unpushed.length)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
+        // A branch about to be deleted counts too: HEAD may have left it.
+        const found = unsaved(dir, baseSha, { branch: p.keepBranch ? null : lease.branch });
+        if (p.keepBranch && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
         let saved = null;
-        if (found.dirty.length || found.unpushed.length) saved = backup(main, p.slot, dir, baseSha, found);
+        if (holdsWork(found)) saved = backup(main, p.slot, dir, baseSha, found);
         const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch });
         return { slot: p.slot, action: 'freed', reason: p.reason, ...(claims.length && { claims }), ...(saved && { backup: saved, saved: { files: found.dirty.length, commits: found.unpushed.length } }) };
       }));
@@ -58,6 +61,12 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
     }
   }
   return results;
+}
+
+// No slot is freed while its owner is alive, however its work was proved finished; the owner's own `release` does not pass here.
+function liveOwner(main, lease, d) {
+  if (!d.merged || ownerOf(main, lease).state !== 'live') return d;
+  return { merged: false, keep: 'live-owner', reason: `${d.reason}, but its owner is alive; it releases the slot itself` };
 }
 
 // A lapsed owner (no sign of life past its lease and the claim grace) frees a slot that holds nothing unsaved, unless a pull request still
@@ -70,7 +79,7 @@ function endedOwner(main, target, s, d) {
   const wait = d.keep === 'open-pr' ? config.pushedFreeSeconds : config.claimGraceSeconds;
   if (owner.state !== 'lapsed' || owner.ageSeconds < wait) return d;
   const found = unsaved(s.dir, git(main, 'rev-parse', `${target}^{commit}`));
-  if (found.dirty.length || found.unpushed.length) return { merged: false, keep: 'orphaned', reason: `owner ended ${Math.round(owner.ageSeconds / 60)} min ago; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay` };
+  if (holdsWork(found)) return { merged: false, keep: 'orphaned', reason: `owner ended ${Math.round(owner.ageSeconds / 60)} min ago; ${describeWork(found)} stay` };
   return { merged: true, keepBranch: true, reason: `owner ended ${Math.round(owner.ageSeconds / 60)} min ago; work is pushed and clean${d.keep === 'open-pr' ? ` (${d.reason}; acquire resumes the branch)` : ''}` };
 }
 

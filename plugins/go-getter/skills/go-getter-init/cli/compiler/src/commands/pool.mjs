@@ -10,7 +10,7 @@ import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
 
-const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release <slot> [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] | remove <path> [--force] [--backup] | doctor [--dry-run]';
+const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release <slot> [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] [--session <id>] | remove <path> [--force] [--backup] | doctor [--dry-run]';
 
 export default function poolCommand({ args }) {
   const [sub, ...rest] = args;
@@ -55,7 +55,7 @@ export default function poolCommand({ args }) {
     if (sub === 'adopt' || sub === 'remove') {
       const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--branch');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
-      const done = sub === 'adopt' ? adopt(process.cwd(), target, { branch: flag('--branch') }) : remove(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup') });
+      const done = sub === 'adopt' ? adopt(process.cwd(), target, { branch: flag('--branch'), session: flag('--session') }) : remove(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup') });
       console.log(json ? JSON.stringify(done, null, 2) : sub === 'adopt' ? `${done.action} ${done.slot ?? done.path}${done.branch ? ` (${done.branch})` : ''}` : `removed ${done.path}${done.backup ? `; work saved in ${done.backup}` : ''}`);
       return 0;
     }
