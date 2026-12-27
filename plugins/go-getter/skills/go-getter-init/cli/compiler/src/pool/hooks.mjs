@@ -27,7 +27,7 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (config.only && session && !slotOf(cwd)) {
     try {
-      const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.lease?.session === session);
+      const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.lease?.session === session && s.lease.sessionFrom !== 'call');
       const got = held ? { path: held.dir, slot: held.slot } : acquire(main, { session });
       lines.push(`go-getter pool: this checkout is read-only for work; your slot is ${got.path}. Edit and run commands there (cd ${got.path}); name its branch with \`go-getter pool name <type/slug>\`.`);
     } catch (err) {

@@ -41,14 +41,18 @@ export function isScratch(file, patterns) {
 // The operations git has half done in a worktree, with the state files each keeps: [{ op, gitDir, files }].
 const OPERATIONS = {
   merge: { markers: ['MERGE_HEAD'], files: ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE'] },
-  rebase: { markers: ['rebase-merge', 'rebase-apply'], files: ['rebase-merge', 'rebase-apply'] },
-  'cherry-pick': { markers: ['CHERRY_PICK_HEAD', 'sequencer'], files: ['CHERRY_PICK_HEAD', 'MERGE_MSG', 'sequencer'] },
+  // `git am` shares rebase-apply/ with a rebase and marks it `applying`; `rebase --quit` refuses it.
+  am: { markers: ['rebase-apply/applying'], files: ['rebase-apply'] },
+  rebase: { markers: ['rebase-merge', 'rebase-apply'], unless: 'am', files: ['rebase-merge', 'rebase-apply'] },
+  revert: { markers: ['REVERT_HEAD'], files: ['REVERT_HEAD', 'MERGE_MSG', 'sequencer'] },
+  'cherry-pick': { markers: ['CHERRY_PICK_HEAD', 'sequencer'], unless: 'revert', files: ['CHERRY_PICK_HEAD', 'MERGE_MSG', 'sequencer'] },
   bisect: { markers: ['BISECT_LOG'], files: ['BISECT_LOG', 'BISECT_START', 'BISECT_TERMS', 'BISECT_NAMES'] },
 };
 export function operations(dir) {
   const gitDir = raw(dir, 'rev-parse', '--absolute-git-dir').trim();
   const there = (f) => existsSync(path.join(gitDir, f));
-  return Object.entries(OPERATIONS).filter(([, o]) => o.markers.some(there)).map(([op, o]) => ({ op, gitDir, files: o.files.filter(there) }));
+  const marked = (o) => o.markers.some(there);
+  return Object.entries(OPERATIONS).filter(([, o]) => marked(o) && !(o.unless && marked(OPERATIONS[o.unless]))).map(([op, o]) => ({ op, gitDir, files: o.files.filter(there) }));
 }
 
 // What stops a slot with no lease from being free, or null when it is free. `base` is the base commit.

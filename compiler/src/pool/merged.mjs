@@ -80,6 +80,7 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
     return { merged: false, keep: 'not-merged', reason: `not merged into ${target}` };
   }
   // Still at its creation commit: nothing to merge; idle slots are reclaimed only after the session TTL.
-  if (age >= ttlSeconds) return { merged: true, reason: 'no work since the claim, past the session ttl' };
+  // `ageOnly`: age proves no merge, so `reap` keeps such a slot when it holds unsaved work.
+  if (age >= ttlSeconds) return { merged: true, ageOnly: true, reason: 'no work since the claim, past the session ttl' };
   return { merged: false, keep: 'idle', reason: 'no work yet; kept until the session ttl' };
 }

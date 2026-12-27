@@ -33,7 +33,7 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     run(main, 'worktree', 'prune'); // a registered worktree whose directory is gone would make `worktree add` refuse
     const status = poolStatus(main);
     // The session's own claim is returned again (a session holds one slot; the branch of its own claim is not "already exists").
-    const own = status.slots.find((s) => s.state === 'claimed' && ((session && s.lease.session === session && (!branch || s.branch === branch))));
+    const own = status.slots.find((s) => s.state === 'claimed' && ((session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.branch === branch))));
     if (own) return { slot: own.slot, path: own.dir, ...own.lease };
     // A branch a slot still holds is refused; one left behind by a released slot is resumed (release never deletes branches).
     const exists = branch && tryRun(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
@@ -78,7 +78,8 @@ function statusEntries(dir) {
 
 // The commits an unfinished operation points at, which the bundle must hold too.
 function operationHeads(found) {
-  return found.flatMap((o) => ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge/orig-head', 'rebase-apply/orig-head']
+  // BISECT_START names where the bisect began (a branch or a commit): `bisect reset` is the only way back to detached commits.
+  return found.flatMap((o) => ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'BISECT_START', 'rebase-merge/orig-head', 'rebase-apply/orig-head']
     .map((f) => path.join(o.gitDir, f))
     .filter((f) => existsSync(f))
     .flatMap((f) => readFileSync(f, 'utf8').split(/\s+/).filter(Boolean)));
@@ -97,8 +98,10 @@ export function unsaved(dir, baseSha, { branch } = {}) {
 
 export const holdsWork = (found) => Boolean(found.dirty.length || found.unpushed.length || found.operations?.length);
 
+export const opNote = (o) => `${o.op === 'am' ? 'an' : 'a'} ${o.op} in progress`;
+
 export function describeWork({ dirty, unpushed, operations: busy = [] }) {
-  return [`${dirty.length} changed files`, `${unpushed.length} unpushed commits`, ...busy.map((o) => `a ${o.op} in progress`)].join(', ');
+  return [`${dirty.length} changed files`, `${unpushed.length} unpushed commits`, ...busy.map(opNote)].join(', ');
 }
 
 // Writes what would be lost to <main>/.go-getter/pool/backup/<slot>-<stamp>/: every changed or untracked file at its path, patches of
@@ -116,7 +119,7 @@ export function backup(main, slot, dir, baseSha, { dirty, unpushed, operations: 
   // git writes the patch itself: untrimmed, and not bounded by a pipe buffer.
   for (const [name, args] of [['work.patch', ['HEAD']], ['staged.patch', ['--cached']]]) {
     const file = path.join(out, name);
-    run(dir, 'diff', '--binary', '--no-ext-diff', `--output=${file}`, ...args);
+    run(dir, 'diff', '--binary', '--no-ext-diff', '--no-textconv', `--output=${file}`, ...args);
     if (!statSync(file).size) rmSync(file);
   }
   for (const o of busy) {

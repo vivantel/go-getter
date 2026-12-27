@@ -29,7 +29,7 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
   const now = clockNow();
   const plan = poolStatus(main).slots
     .filter((s) => s.state === 'claimed')
-    .map((s) => ({ slot: s.slot, dir: s.dir, lease: s.lease, ...liveOwner(main, s.lease, endedOwner(main, target, s, decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) }))) }));
+    .map((s) => ({ slot: s.slot, dir: s.dir, lease: s.lease, ...liveOwner(main, s.lease, endedOwner(main, target, s, idleWork(main, target, s, decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) })))) }));
   const results = [];
   for (const p of plan) {
     if (onlyMerged && p.keepBranch) continue;
@@ -49,7 +49,7 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
         const dir = slotDir(main, p.slot);
         // A branch about to be deleted counts too: HEAD may have left it.
         const found = unsaved(dir, baseSha, { branch: p.keepBranch ? null : lease.branch });
-        if (p.keepBranch && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
+        if ((p.keepBranch || p.ageOnly) && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
         let saved = null;
         if (holdsWork(found)) saved = backup(main, p.slot, dir, baseSha, found);
         const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch });
@@ -67,6 +67,13 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
 function liveOwner(main, lease, d) {
   if (!d.merged || ownerOf(main, lease).state !== 'live') return d;
   return { merged: false, keep: 'live-owner', reason: `${d.reason}, but its owner is alive; it releases the slot itself` };
+}
+
+// Age alone never frees a slot with unsaved work: only a proved merge does.
+function idleWork(main, target, s, d) {
+  if (!d.ageOnly) return d;
+  const found = unsaved(s.dir, git(main, 'rev-parse', `${target}^{commit}`), { branch: s.lease.branch });
+  return holdsWork(found) ? { merged: false, keep: 'orphaned', reason: `past the session ttl, but ${describeWork(found)} stay` } : d;
 }
 
 // A lapsed owner (no sign of life past its lease and the claim grace) frees a slot that holds nothing unsaved, unless a pull request still

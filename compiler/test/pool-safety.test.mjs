@@ -2,7 +2,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { poolFixture } from './helpers/pool-fixture.mjs';
@@ -54,15 +54,40 @@ test('a backup writes the patch untrimmed, so it still applies', () => {
   fx.git(dir, 'apply', '--check', path.join(saved(1), 'work.patch'));
 });
 
-test('a free fails when something could not be saved', () => {
+// A name that is not valid UTF-8 is listed by `status` but cannot be found again by its decoded name, so it cannot be copied.
+test('a free fails when something could not be saved', { skip: process.platform !== 'linux' }, () => {
   fx = poolFixture();
   const dir = claimed(1, 'feat/unsavable');
-  fx.write(dir, 'locked.txt', 'unsaved\n');
-  chmodSync(path.join(dir, 'locked.txt'), 0o000);
+  const file = Buffer.concat([Buffer.from(`${dir}/bad-`), Buffer.from([0xff])]);
+  writeFileSync(file, 'unsaved\n');
   const r = fx.pool('release', 'pool-01', '--backup');
   assert.notEqual(r.code, 0, r.out);
+  assert.match(r.err, /could not be saved/);
   assert.ok(fx.readLease(1));
-  assert.ok(existsSync(path.join(dir, 'locked.txt')));
+  assert.ok(existsSync(file));
+});
+
+test('a backup patch is not rewritten by a textconv filter, so it still applies', () => {
+  fx = poolFixture();
+  const dir = claimed(1, 'feat/textconv');
+  fx.git(fx.main, 'config', 'diff.upper.textconv', 'tr a-z A-Z <');
+  fx.commit(dir, '.gitattributes', '*.txt diff=upper\n', 'chore: attributes');
+  fx.write(dir, 'feat-textconv.txt', 'changed\n');
+  ok(fx.pool('release', 'pool-01', '--backup'));
+  fx.git(dir, 'checkout', '-q', 'feat/textconv');
+  fx.git(dir, 'apply', '--check', path.join(saved(1), 'work.patch'));
+});
+
+test('a bisect from detached local commits saves them', () => {
+  fx = poolFixture();
+  const dir = claimed(1, 'feat/bisected');
+  fx.git(dir, 'checkout', '-q', '--detach');
+  const good = fx.git(dir, 'rev-parse', 'HEAD');
+  fx.commit(dir, 'one.txt', '1\n');
+  const tip = fx.commit(dir, 'two.txt', '2\n');
+  fx.git(dir, 'bisect', 'start', tip, good);
+  ok(fx.pool('release', 'pool-01', '--backup'));
+  assert.match(fx.git(fx.main, 'bundle', 'list-heads', path.join(saved(1), 'commits.bundle')), new RegExp(tip));
 });
 
 test('a patch too large for a pipe buffer is saved, not dropped', () => {
@@ -90,6 +115,12 @@ for (const [op, start] of [
   ['rebase', (dir) => assert.throws(() => fx.git(dir, 'rebase', '--exec', 'false', 'HEAD~1'))],
   ['cherry-pick', (dir) => assert.throws(() => fx.git(dir, 'cherry-pick', 'origin/main'))],
   ['bisect', (dir) => fx.git(dir, 'bisect', 'start')],
+  ['am', (dir) => assert.throws(() => fx.git(dir, 'am', fx.git(fx.main, 'format-patch', '-1', '-o', fx.parent)))],
+  ['revert', (dir) => {
+    fx.commit(dir, 'back.txt', '1\n');
+    fx.commit(dir, 'back.txt', '2\n');
+    assert.throws(() => fx.git(dir, 'revert', '--no-edit', 'HEAD~1'));
+  }],
 ]) {
   test(`a slot with a ${op} in progress holds unsaved work; a forced free saves it and quits it`, () => {
     fx = poolFixture();
@@ -103,7 +134,7 @@ for (const [op, start] of [
     ok(fx.pool('release', 'pool-01', '--backup'));
     assert.ok(readdirSync(path.join(saved(1), 'operation')).length);
     const gitDir = fx.git(dir, 'rev-parse', '--absolute-git-dir');
-    for (const f of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply']) assert.equal(existsSync(path.join(gitDir, f)), false, f);
+    for (const f of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply']) assert.equal(existsSync(path.join(gitDir, f)), false, f);
     assert.equal(fx.git(dir, 'status', '--porcelain'), '');
   });
 }
@@ -156,6 +187,19 @@ test('reap frees no slot whose owner is alive, by age or by merge', () => {
   assert.ok(existsSync(path.join(merged, 'wip.txt')));
 });
 
+test('age alone never frees a slot with unsaved work', () => {
+  fx = poolFixture();
+  const dir = fx.freeSlot(1);
+  fx.git(dir, 'switch', '-qc', 'feat/idle-dirty');
+  fx.writeLease(1, { branch: 'feat/idle-dirty', claimedAt: new Date(Date.now() - 30 * HOUR).toISOString() });
+  fx.write(dir, 'wip.txt', 'unsaved\n');
+  const dry = ok(fx.run(['pool', 'reap', '--sync', '--dry-run', '--json'], { env: at(5 * HOUR) })).json();
+  assert.equal(dry[0].action, 'keep');
+  assert.equal(reap()[0].action, 'keep');
+  assert.ok(existsSync(path.join(dir, 'wip.txt')));
+  assert.ok(fx.readLease(1));
+});
+
 test('a deleted remote branch counts only with its patch in the base or a merged pull request holding the tip', () => {
   fx = poolFixture();
   const dir = claimed(1, 'feat/deleted');
@@ -205,6 +249,18 @@ test('a session started in the main checkout keeps a slot it reaches by cd or fi
   assert.deepEqual(r.map((x) => x.action), ['keep', 'keep']); // a lapsed owner's pushed, clean slot would be freed
   assert.equal(fx.readLease(1).session, 's-main');
   assert.equal(fx.readLease(2).session, 's-main');
+});
+
+test('a session recorded from a tool call does not own the slot: its end frees nothing', () => {
+  fx = poolFixture();
+  const dir = claimed(1, 'feat/owned');
+  call('bystander', 'Bash', { command: `git -C ${dir} log` }, fx.main, 0);
+  assert.equal(fx.readLease(1).session, 'bystander');
+  ok(fx.pool('end-session', 'bystander'));
+  assert.ok(fx.readLease(1), 'the slot is still claimed');
+  assert.equal(fx.readLease(1).ended, undefined);
+  const got = ok(fx.pool('acquire', '--session', 'bystander', '--json')).json();
+  assert.notEqual(got.slot, 'pool-01');
 });
 
 test('adopt and --session record the caller session', () => {

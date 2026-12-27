@@ -10,7 +10,7 @@ import { poolConfig } from './config.mjs';
 import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
 import { leaseDir, readLease, updateLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
-import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
+import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -66,7 +66,8 @@ function placesOfCall(cwd, payload) {
 }
 
 // Any tool call is a sign of life (pre-tool hook): it beats every slot its session holds, and every slot its directory, `cd` target or
-// file paths are in. A call that runs or writes in a slot whose lease names no session records its own (`record`, off when denied).
+// file paths are in. A call that runs or writes in a slot whose lease names no session records its own (`record`, off when denied),
+// marked `sessionFrom: 'call'`: it may be a bystander's, so it never owns the slot (no session end or `acquire` acts on it).
 // Best effort, at most one write per slot and minute, never waits for the lock.
 export function beat(cwd, payload, { record = true } = {}) {
   const main = mainCheckout(cwd);
@@ -85,7 +86,11 @@ export function beat(cwd, payload, { record = true } = {}) {
     const mine = record && session && !lease.session && acted.has(slot);
     if (!mine && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
     try {
-      withLock(main, () => updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(mine && { session }) }), { waitMs: 300 });
+      withLock(main, () => {
+        // Read again under the lock: a session recorded since then stays.
+        const record = mine && !readLease(main, slot)?.session;
+        updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(record && { session, sessionFrom: 'call' }) });
+      }, { waitMs: 300 });
     } catch {
       // the next call beats again
     }
@@ -119,7 +124,8 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   return withLock(main, () => {
-    const names = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`).filter((s) => readLease(main, s)?.session === session);
+    const owns = (lease) => lease?.session === session && lease.sessionFrom !== 'call';
+    const names = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`).filter((s) => owns(readLease(main, s)));
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
     const results = names.map((slot) => {
@@ -132,7 +138,7 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
       if (holdsWork(found)) {
         if (!doBackup) {
           updateLease(main, slot, { ended: clockNow().toISOString() });
-          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, a ${o.op} in progress`).join('') ?? ''} stay in ${slot}` };
+          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, ${opNote(o)}`).join('') ?? ''} stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
         const kept = free(main, slot, lease, baseSha);
