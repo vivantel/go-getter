@@ -12,8 +12,7 @@ import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } fro
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
-import { ownerSession } from './pool/owner.mjs';
-import { clockNow } from './work/ops.mjs';
+import { clockNow, identity } from './work/ops.mjs';
 
 // A stray GIT_DIR or GIT_WORK_TREE (set by a git hook) must not redirect a removal to another repository.
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -92,30 +91,47 @@ export function poolMode(main) {
   }
 }
 
+// Hands the claimed slot holding `name` back to the caller, or null when no slot holds it. The caller holds the lock.
+function resumeSlot(main, slug, name, session) {
+  const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
+  if (!held) return null;
+  // One owner: a live slot of another session is refused, however that session was recorded (one from a tool call may be a
+  // bystander's, which frees nothing, but may as well be the owner's). With an id missing there is nothing to compare.
+  const caller = session || process.env.GO_GETTER_SESSION || null;
+  const owner = held.lease.session;
+  const over = held.owner.state !== 'live' || Boolean(held.lease.ended);
+  if (caller && owner && caller !== owner && !over) {
+    throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (session ${owner}, ${held.dir}); only that session resumes it (go-getter worktree new ${slug} --branch ${name}, with its own --session) or releases it (go-getter pool release ${held.slot}), and it can be taken over once that session has been silent past its lease; take another branch, or stop and ask the owner to release it`), { code: WORKTREE_CLAIMED });
+  }
+  // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
+  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
+  const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
+  const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
+  if (holdsWork(found)) {
+    const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
+    throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
+  }
+  // Every resume is a sign of life, or a reap could free the slot before the caller's first tool call. A takeover replaces the owner:
+  // the old session no longer holds it, even when the caller has no id to record.
+  let worker = {};
+  if (over || (caller && caller !== owner)) {
+    try {
+      const { id, kind } = identity(held.dir);
+      worker = { worker: id, workerKind: kind };
+    } catch {
+      worker = { worker: null, workerKind: null };
+    }
+  }
+  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
+  return { path: held.dir, branch: name, slot: held.slot, existing: true };
+}
+
 function newPoolWorktree(main, slug, branch, from, session) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
-  const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
-  if (held) {
-    // One owner: a live slot of another session is refused. With an id missing there is nothing to compare (the worker id names
-    // the slot, not the caller).
-    const caller = session || process.env.GO_GETTER_SESSION || null;
-    const owner = ownerSession(held.lease);
-    if (caller && owner && caller !== owner && held.owner.state === 'live' && !held.lease.ended) {
-      throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (${held.dir}); take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
-    }
-    // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
-    // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
-    const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
-    const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
-    if (holdsWork(found)) {
-      const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
-      throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
-    }
-    // The caller takes the slot over (or resumes its own): it is the owner from now on.
-    if (caller) withLock(main, () => updateLease(main, held.slot, { session: caller, sessionFrom: undefined, ended: undefined, heartbeatAt: clockNow().toISOString() }));
-    return { path: held.dir, branch: name, slot: held.slot, existing: true };
-  }
+  // Check, re-check and takeover under one lock, so two callers cannot both resume a slot and a reap or release cannot come between.
+  const resumed = withLock(main, () => resumeSlot(main, slug, name, session));
+  if (resumed) return resumed;
   let got;
   try {
     got = acquire(main, { branch: name, session });

@@ -15,9 +15,6 @@ export function lastBeat(main, lease) {
   return Math.max(...beats.filter(Number.isFinite));
 }
 
-// The session that owns the lease, or null. One recorded from a tool call may be a bystander's, so it is no owner id.
-export const ownerSession = (lease) => (lease.sessionFrom === 'call' ? null : lease.session || null);
-
 // { state: 'live' | 'lapsed', ageSeconds, note? }. `live` while the last beat is inside the lease of the worker's kind (plus the clock margin).
 export function ownerOf(main, lease, { now = clockNow(), settings = claimSettings(main) } = {}) {
   const kind = lease.workerKind ?? 'agent';
