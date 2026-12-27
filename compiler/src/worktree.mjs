@@ -12,6 +12,8 @@ import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } fro
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
+import { ownerSession } from './pool/owner.mjs';
+import { clockNow } from './work/ops.mjs';
 
 // A stray GIT_DIR or GIT_WORK_TREE (set by a git hook) must not redirect a removal to another repository.
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -95,6 +97,13 @@ function newPoolWorktree(main, slug, branch, from, session) {
   const name = branch ?? `feat/${slug}`;
   const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
   if (held) {
+    // One owner: a live slot of another session is refused. With an id missing there is nothing to compare (the worker id names
+    // the slot, not the caller).
+    const caller = session || process.env.GO_GETTER_SESSION || null;
+    const owner = ownerSession(held.lease);
+    if (caller && owner && caller !== owner && held.owner.state === 'live' && !held.lease.ended) {
+      throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (${held.dir}); take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
+    }
     // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
     // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
     const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
@@ -103,6 +112,8 @@ function newPoolWorktree(main, slug, branch, from, session) {
       const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
       throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
     }
+    // The caller takes the slot over (or resumes its own): it is the owner from now on.
+    if (caller) withLock(main, () => updateLease(main, held.slot, { session: caller, sessionFrom: undefined, ended: undefined, heartbeatAt: clockNow().toISOString() }));
     return { path: held.dir, branch: name, slot: held.slot, existing: true };
   }
   let got;

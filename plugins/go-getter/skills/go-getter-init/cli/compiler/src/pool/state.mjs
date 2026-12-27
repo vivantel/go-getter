@@ -7,7 +7,7 @@ import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { hasPending, readLease } from './lease.mjs';
+import { corruptLease, hasPending, readLease } from './lease.mjs';
 import { ownerOf } from './owner.mjs';
 
 const raw = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) });
@@ -64,8 +64,9 @@ export function whyNotFree(dir, config, base) {
   if (tracked.length) return { reason: 'dirty-tracked', files: tracked.slice(0, 3).map((l) => l.slice(3)) };
   const strange = lines.filter((l) => l.startsWith('??')).map((l) => l.slice(3).replace(/^"|"$/g, '')).filter((f) => !isScratch(f, config.scratch));
   if (strange.length) return { reason: 'untracked-unknown', files: strange.slice(0, 3) };
-  const ahead = (tryRun(dir, 'rev-list', '--count', 'HEAD', '--not', base) ?? '0') !== '0';
-  if (ahead) return { reason: 'no-lease-has-commits' };
+  const ahead = tryRun(dir, 'rev-list', '--count', 'HEAD', '--not', base);
+  if (ahead === null) return { reason: 'rev-list-failed' };
+  if (ahead !== '0') return { reason: 'no-lease-has-commits' };
   return null;
 }
 
@@ -77,6 +78,10 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
     const head = existsSync(dir) && lease.branch ? tryRun(dir, 'branch', '--show-current') ?? '' : null;
     const mismatch = head !== null && head !== lease.branch;
     return { slot, dir, state: 'claimed', lease, branch: lease.branch ?? null, owner: ownerOf(main, lease), ...(lease.ended && { orphaned: 'owner ended' }), ...(mismatch && { flag: 'lease-head-mismatch', head: head || 'detached' }) };
+  }
+  if (corruptLease(main, slot)) {
+    const branch = trees.find((t) => real(t.path) === real(dir))?.branch;
+    return { slot, dir, state: 'unmanaged', reason: 'corrupt-lease', ...(branch && { branch }) };
   }
   if (hasPending(main, slot)) return { slot, dir, state: 'unmanaged', reason: 'pending-lease' };
   if (!existsSync(dir)) return { slot, dir, state: 'cold' };

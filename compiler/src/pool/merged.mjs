@@ -44,8 +44,25 @@ export function pullRequests(main, branch) {
   }
 }
 
+// Is origin a forge `gh` serves? Asked of the configuration only, never the network: github.com, GH_HOST, or a host `gh` holds a
+// token for. Both the written URL and the one `insteadOf` rewrites it to count.
+function ghServes(main) {
+  const urls = [tryGit(main, 'config', '--get', 'remote.origin.url'), tryGit(main, 'remote', 'get-url', 'origin')];
+  return urls.some((url) => {
+    const host = (/^[a-z+]+:\/\/(?:[^@/]*@)?([^/:]+)/i.exec(url ?? '') ?? /^(?:[^@/]+@)?([^/:]{2,}):/.exec(url ?? ''))?.[1]?.toLowerCase();
+    if (!host || url.startsWith('file:')) return false;
+    if (['github.com', 'ssh.github.com', process.env.GH_HOST?.toLowerCase()].includes(host) || host.endsWith('.ghe.com')) return true;
+    try {
+      execFileSync('gh', ['auth', 'token', '--hostname', host], { cwd: main, stdio: 'ignore', timeout: 10000, env: cleanGitEnv(process.env) });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 // Decides one claimed slot. `lease` is its lease, `dir` its worktree, `target` the base ref, `now` a Date.
-// Returns { merged: true, reason } or { merged: false, keep: 'open-pr' | 'closed-unmerged' | 'not-merged' | 'session' | 'young' | 'idle', reason }.
+// Returns { merged: true, reason } or { merged: false, keep: 'open-pr' | 'closed-unmerged' | 'unknown-pr' | 'not-merged' | 'session' | 'young' | 'idle', reason }.
 export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds, prs = pullRequests }) {
   const age = (now - new Date(lease.claimedAt)) / 1000;
   const branch = lease.branch;
@@ -54,6 +71,8 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
   const tip = tryGit(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`);
   const gone = tryGit(main, 'for-each-ref', '--format=%(upstream:track)', `refs/heads/${branch}`) === '[gone]';
   const asked = prs(main, branch);
+  // A forge that cannot be asked now may hold an open or closed pull request: nothing is decided without it.
+  if (asked === null && ghServes(main)) return { merged: false, keep: 'unknown-pr', reason: 'the pull request could not be read (gh unavailable)' };
   const list = asked ?? [];
   const open = list.find((p) => p.state === 'OPEN');
   if (open) return { merged: false, keep: 'open-pr', reason: `pull request #${open.number} is open` };

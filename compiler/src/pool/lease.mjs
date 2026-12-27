@@ -20,11 +20,15 @@ const pending = (main, slot) => path.join(leaseDir(main), `${slot}.pending.json`
 
 export function readLease(main, slot) {
   try {
-    return JSON.parse(readFileSync(held(main, slot), 'utf8'));
+    const lease = JSON.parse(readFileSync(held(main, slot), 'utf8'));
+    return typeof lease?.claimedAt === 'string' ? lease : null;
   } catch {
     return null;
   }
 }
+
+// A lease file that cannot be read as a lease: the slot may be someone's, so it is never free.
+export const corruptLease = (main, slot) => existsSync(held(main, slot)) && !readLease(main, slot);
 
 export const hasPending = (main, slot) => existsSync(pending(main, slot));
 export const pendingSlots = (main) => (existsSync(leaseDir(main)) ? readdirSync(leaseDir(main)).filter((f) => f.endsWith('.pending.json')).map((f) => f.replace('.pending.json', '')) : []);

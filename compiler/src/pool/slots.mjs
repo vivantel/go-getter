@@ -9,7 +9,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { backupDir, dropLease, ensurePoolRoot, readLease, writeLease } from './lease.mjs';
+import { backupDir, corruptLease, dropLease, ensurePoolRoot, readLease, writeLease } from './lease.mjs';
 import { baseRef, mainCheckout, operations, poolStatus, slotDir, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
@@ -207,8 +207,9 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
     if (!lease) {
       // Lost lease (row 40): say what the slot holds; free it only when that loses nothing.
-      if (!existsSync(dir)) throw new Error(`${slot} holds no lease and has no directory`);
-      const found = unsaved(dir, baseSha);
+      // A corrupt lease with no directory behind it has nothing to lose: releasing it is its way back.
+      if (!existsSync(dir) && !corruptLease(main, slot)) throw new Error(`${slot} holds no lease and has no directory`);
+      const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
       const lost = holdsWork(found);
       if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${describeWork(found)}; commit and push it, or use --backup or --force`);
       const saved = lost && doBackup ? backup(main, slot, dir, baseSha, found) : null;
