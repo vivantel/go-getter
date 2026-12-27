@@ -57,11 +57,17 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
   const fx = {
     parent, origin, main, slots, base, git, slot,
     leaseFile: (n) => path.join(main, '.go-getter', 'pool', 'leases', `pool-${pad(n)}.json`),
-    // A clean, detached slot on the base: the "free" state, made without the pool code.
-    freeSlot(n) {
+    // A slot made without the pool code, as another tool makes it: clean, detached, on the base, and not recorded by the pool.
+    foreignSlot(n) {
       mkdirSync(slots, { recursive: true });
       git(main, 'worktree', 'add', '-q', '--detach', slot(n), `origin/${base}`);
       return slot(n);
+    },
+    // The "free" state: the same, with the pool's record that it made the slot (`<main>/.go-getter/pool/slots/pool-NN`).
+    freeSlot(n) {
+      mkdirSync(path.join(main, '.go-getter', 'pool', 'slots'), { recursive: true });
+      writeFileSync(path.join(main, '.go-getter', 'pool', 'slots', `pool-${pad(n)}`), '');
+      return fx.foreignSlot(n);
     },
     write(cwd, file, content = 'x\n') {
       mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
