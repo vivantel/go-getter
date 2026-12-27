@@ -149,10 +149,53 @@ Done-when: a week of this repo's own PRs went through the pool (`go-getter metri
 Progress 2026-11-22 · feat/team-ee-sharing-gaps · go-getter-wt/team-ee-sharing-gaps · WP10 commit · done: the owner accepted the plan values (size 10, warm 2, base `master`, `pool-only` on, other answers at defaults) and this repo is reconfigured to `worktree-pool` by `reconfigure orchestration` (decision 0215 supersedes 0040; guardrails `work-happens-in-pool-worktrees` and `release-the-slot-when-work-is-done` and the skill `using-the-worktree-pool` rendered by the pack and active at once, not `draft`: the self-adoption check blocks any release that names the pack until this repo adopts it) · next: a week of use, then `go-getter metrics day` shows no raw `git worktree`, then WP11
 Notes: reconfigure rewrote four orchestration guardrails without their derived tier-3 checks (`max-worktrees`, `reviewer-read-only`) and the repo-specific text, so those files were restored from git with their old `generated-by`; the pack should render those derived entries itself (a follow-up for the pack, not done here). `apply` dropped `additionalDirectories` for the sibling directory once 0041 was deprecated, so it now keeps it for `worktree-pool` too. The dogfood gate tests switch the pool gate off, since their temp checkout would be refused under `pool-only`.
 
+## Phase 1b — Hardening before termenbox moves (review of 2026-12-27)
+
+Two read-only reviews of `compiler/src/pool/` at v0.13.1 (safety and leaks; speed and extension points), checked against the code. All 99 `pool-*` tests passed at the time, so each defect below is one no test covers. Reproduced in a throwaway repository: the non-ASCII backup loss and the age-only merge of a dirty slot. The rest comes from reading the code; each step starts with a failing test that confirms or drops its items. Steps have no issue yet (creating one needs the owner's approval).
+
+The contract every step below serves:
+- **No lost work.** The pool resets a slot holding uncommitted or unpushed work only when that work is proved merged, and only after a complete backup (the accepted rule of 2026-11-21: merged-but-dirty is archived, then freed).
+- **One owner.** A slot is never handed to a second owner while the first may be alive.
+- **No leaks.** Every slot, lease, branch, backup, log and per-slot resource has a path back.
+- **Fast.** No command or network call of unbounded length runs under the lock.
+
+### WP13 Never destroy work — [ ]
+Class: implement · Effort: high · Needs: none · Human: none left, the owner accepted on 2026-12-27 that WP13 replaces two rules (it files the superseding decision before the code changes): a deleted remote branch alone proves a merge (item 2 of `draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it`), and a branch still at its creation commit may be reaped although its owner is alive (0221) · Scope: `compiler/src/pool/{merged,reap,slots,adopt}.mjs`, the ship release in `compiler/src/worktree.mjs` · Check: `node --test compiler/test/pool-safety.test.mjs`
+Context: the accepted rules stand apart from those two: merged-but-dirty is archived then freed, and a moved branch already in the base is merged (failure 3 of WP1 tests both). What protects a live owner's uncommitted work is the owner check below; today `merged.mjs` and `reap.mjs` free by age or ancestry without asking. Do: `adopt` checks for a lease before its free path (`adopt.mjs`); `backup` reads `status -z` so escaped names are not skipped, writes the patch untrimmed, and fails the free when anything could not be saved; bundle the lease branch as well as HEAD before `branch -D`; `ship` releases without `--force`.
+Also: `reap` frees no slot whose owner is alive, by age or by merge (the owner's own `release` is unaffected, so finished work is still released at once), and a deleted remote branch counts only with a merged pull request or an equivalent patch in the base.
+Done-when: each case is a test that fails on v0.13.1 and passes, or is recorded here as not reproducible.
+
+### WP14 One owner per slot — [ ]
+Class: implement · Effort: high · Needs: WP13 · Scope: `compiler/src/pool/{owner,session,hooks,lease}.mjs`, `compiler/src/pool/state.mjs`, `bin/go-getter.mjs`, `worktree new` in `compiler/src/worktree.mjs` · Check: `node --test compiler/test/pool-ownership.test.mjs`
+Do: beat the heartbeat from any tool call of the owning session, by the hook payload's directory and session id, not only from go-getter verbs run inside the slot; `worktree new` refuses a slot another live owner holds; a corrupt lease or a failed `rev-list` reads as `unmanaged`, never `free`; with `gh` unavailable, a lapsed slot whose pull request state is unknown is kept.
+Done-when: a session that only edits and tests for 2 hours keeps its slot in a test.
+
+### WP15 Never take a slot the pool did not hand out — [ ]
+Class: implement · Effort: medium · Needs: WP14 · Scope: `compiler/src/pool/{state,adopt,config,doctor}.mjs`, `compiler/src/commands/pool.mjs` · Check: `node --test compiler/test/pool-migration.test.mjs`
+Context: another pool manager may have used the same `<main>-wt/pool-NN` directories with its own leases and lock. Today its detached, clean, claimed slot reads as `free`.
+Do: the pool records the slots it created; any other directory is `unmanaged` until adopted; `adopt` takes a detached slot for a session; `status` lists and `reap` considers slots numbered above `pool-size`.
+Done-when: with 30 slots made by another tool and size 10, no command frees, reuses or hides any of them.
+
+### WP16 Nothing leaks — [ ]
+Class: implement · Effort: high · Needs: WP15 · Scope: `compiler/src/pool/{reap,doctor,session}.mjs`, `compiler/src/commands/hook.mjs` · Check: `node --test compiler/test/pool-leaks.test.mjs`
+Do: reap a dead owner's clean unnamed session slot; one missing slot directory must not abort the whole reap (`reap.mjs:32`); record session-end errors instead of swallowing them, and retry at the next reap; `doctor` or `reap` recovers `pending-lease` and `no-lease-has-branch` after a crash; delete branches proved merged whose slot is already released; rotate logs; list backups and `orphan-*` directories with their age and size in `doctor`, and prune them only when an age answer is set (off by default, since a backup may be the only copy); report processes whose directory is inside a freed slot (report, never kill).
+Done-when: a soak test of 500 random acquire, crash, release and reap operations ends with no unexplained slot, lease, pending file or lock.
+
+### WP17 Fast and bounded — [ ]
+Class: implement · Effort: high · Needs: WP16 · Scope: `compiler/src/pool/` · Check: `node --test compiler/test/pool-speed.test.mjs`
+Do: run the warm command outside the global lock, the slot marked `warming` (today up to 10 minutes per slot, while other commands give up after 15 s); take a warm free slot before creating a cold one; one batched pull request query instead of one `gh` call per claimed slot; one reap and one warm at a time; load config and claims once per command; `acquire` reads leases, not the status of every slot; a timeout on every git call; a lock error names the holder, its age and the command; no 1 MiB output limit; timestamps in the logs.
+Done-when: at 30 slots with 25 claimed, tests assert spawn counts (not wall time): `status` under 2 git calls a slot and no full status inside `acquire`. Proposed targets, the owner's to change: `status` under 1 s and `acquire` of a warm slot under 3 s without the fetch, both measured once and written here.
+
+### WP18 Project hooks and the main checkout — [ ]
+Class: implement · Effort: medium · Needs: WP17 · Scope: `compiler/src/pool/{config,slots,warm}.mjs`, `src/packs/orchestration/pack.json` · Check: `node --test compiler/test/pool-project-hooks.test.mjs`
+Do: `pool-on-claim` and `pool-on-release` command answers (slot, branch and epoch in the environment; bounded, outside the lock, a failure never blocks the claim or release; release runs for `release`, `reap` and session end); an option to move a detached, clean main checkout to the base on `warm`; `acquire` warms a slot it creates; a failed warm command marks the slot and is retried.
+Done-when: a test project records a claim and a release and deletes a per-slot cache through the answers alone.
+
 ### WP11 Migrate termenbox and retire its copy — [ ]
-Class: plan · Effort: medium · Needs: WP10 · Human: the termenbox repository is the owner's; its session performs the edits, this repo waits for the release · Check: in termenbox, `go-getter apply --check` and its own full check
+Class: plan · Effort: medium · Needs: WP10, WP18 · Human: the termenbox repository is the owner's; its session performs the edits, this repo waits for the release · Check: in termenbox, `go-getter apply --check` and its own full check
 Re-entry: in termenbox, `ls scripts/pool.sh .claude/hooks/pool-*.py`: files still present are the remaining work.
-Do: write the termenbox side as a handoff back (a file named like the one this plan came from): set pool answers (size 20, base `develop`, scratch `dist-tenon/`, warm command, `pool-only`), replace `TERMENBOX_POOL_ONLY` with the answer, delete `scripts/pool.sh`, `pool.test.sh`, the three hooks and their `settings.json` entries, point `scripts/land.sh` at `go-getter pool release` after merge, update `AGENTS.md`/`CLAUDE.md` highlights and the `docs/plans/*` mentions, mark decision 0150 `superseded` by the adopted pack decision, and add `dist-tenon/` to the base `.gitignore`. Run the old test scenarios as acceptance against the new verbs.
+Cutover: one switch, never both pools live on the same directories. With no run active, adopt every claimed slot, compare the two `status` outputs, then remove `pool.sh`. Scripts and checks there that name `pool.sh` move in the same change.
+Do: write the termenbox side as a handoff back (a file named like the one this plan came from): set pool answers (size 30 and warm 3 as of 2026-12-27, on-claim and on-release for its ledger and build cache, main-checkout sync, base `develop`, scratch `dist-tenon/`, warm command, `pool-only`), replace `TERMENBOX_POOL_ONLY` with the answer, delete `scripts/pool.sh`, `pool.test.sh`, the three hooks and their `settings.json` entries, point `scripts/land.sh` at `go-getter pool release` after merge, update `AGENTS.md`/`CLAUDE.md` highlights and the `docs/plans/*` mentions, mark decision 0150 `superseded` by the adopted pack decision, and add `dist-tenon/` to the base `.gitignore`. Run the old test scenarios as acceptance against the new verbs.
 Done-when: termenbox has no pool script or pool hook, every scenario of its old `pool.test.sh` has an equivalent passing test here or there, and `pool status` on its repository shows the live slots (the five named in the handoff) adopted with no work lost.
 
 ### WP12 Release and close — [ ]
@@ -161,6 +204,8 @@ Do: `go-getter:lint`, `go-getter:capture`, `go-getter:changelog`; move this plan
 Done-when: the plan is archived, the changelog names the pool, and the roadmap row is removed.
 
 ## Order and parallelism
+
+Since 2026-12-27: `WP13` to `WP18` run in that order (their files overlap) before `WP11`; `WP10` can finish beside them.
 
 `WP0` and `WP1` start together. `WP2` next. Then `WP3`, `WP4`, `WP5` in parallel (disjoint scopes), `WP6` after `WP3` and `WP4`, `WP7` after `WP2` and `WP4`, `WP8` after `WP5` and `WP7`, `WP9` after `WP8`, then `WP10`, `WP11`, `WP12` in sequence. Never more than the pool or `max-concurrent` agents at once (`max-concurrent-agents-rule`).
 
