@@ -9,7 +9,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { backupDir, corruptLease, dropLease, ensurePoolRoot, readLease, writeLease } from './lease.mjs';
+import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
 import { baseRef, mainCheckout, operations, poolStatus, slotDir, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
@@ -44,7 +44,7 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     const baseSha = run(main, 'rev-parse', `${ref}^{commit}`);
     ensurePoolRoot(main);
     mkdirSync(slotsRoot(main), { recursive: true });
-    if (target.state === 'cold') run(main, 'worktree', 'add', '--detach', target.dir, baseSha);
+    if (target.state === 'cold') makingSlot(main, target.slot, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
     else run(target.dir, 'checkout', '-q', '--detach', baseSha);
     if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
     let worker = null;
@@ -185,6 +185,7 @@ export function free(main, slot, lease, baseSha, { merged = false } = {}) {
     run(dir, 'checkout', '-q', '--detach', baseSha);
   }
   if (merged && lease.branch) tryRun(main, 'branch', '-D', lease.branch);
+  if (existsSync(dir)) recordSlot(main, slot); // a slot leased before the record existed stays the pool's
   dropLease(main, slot);
   return claims;
 }
@@ -209,6 +210,8 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
       // Lost lease (row 40): say what the slot holds; free it only when that loses nothing.
       // A corrupt lease with no directory behind it has nothing to lose: releasing it is its way back.
       if (!existsSync(dir) && !corruptLease(main, slot)) throw new Error(`${slot} holds no lease and has no directory`);
+      // Not the pool's to reset, --force included: it may be another tool's claim.
+      if (existsSync(dir) && !isRecorded(main, slot)) throw new Error(`${slot} is not a slot the pool made; take it in with "go-getter pool adopt ${slot}" (add --free for a clean, detached one with nothing outside the base)`);
       const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
       const lost = holdsWork(found);
       if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${describeWork(found)}; commit and push it, or use --backup or --force`);

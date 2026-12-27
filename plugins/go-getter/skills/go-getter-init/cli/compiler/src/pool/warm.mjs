@@ -7,7 +7,8 @@ import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { ensurePoolRoot, poolRoot } from './lease.mjs';
+import { ensurePoolRoot, makingSlot, poolRoot } from './lease.mjs';
+import { forgetGoneSlots } from './gone.mjs';
 import { withLock } from './lock.mjs';
 import { baseRef, classify, mainCheckout, slotsRoot } from './state.mjs';
 
@@ -19,6 +20,7 @@ export function warm(cwd, { log = () => {} } = {}) {
   if (config.warm <= 0) return { created: [], refreshed: [], ran: [] };
   fetchOrigin(main); // outside the lock
   return withLock(main, () => {
+    forgetGoneSlots(main);
     const ref = baseRef(main, config);
     const sha = git(main, 'rev-parse', `${ref}^{commit}`);
     const out = { created: [], refreshed: [], ran: [] };
@@ -35,7 +37,7 @@ export function warm(cwd, { log = () => {} } = {}) {
       } else if (s.state === 'cold') {
         ensurePoolRoot(main);
         mkdirSync(slotsRoot(main), { recursive: true });
-        git(main, 'worktree', 'add', '--detach', s.dir, sha);
+        makingSlot(main, s.slot, () => git(main, 'worktree', 'add', '--detach', s.dir, sha));
         free++;
         out.created.push(s.slot);
         runWarm(s);

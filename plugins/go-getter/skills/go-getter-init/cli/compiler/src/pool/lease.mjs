@@ -33,6 +33,29 @@ export const corruptLease = (main, slot) => existsSync(held(main, slot)) && !rea
 export const hasPending = (main, slot) => existsSync(pending(main, slot));
 export const pendingSlots = (main) => (existsSync(leaseDir(main)) ? readdirSync(leaseDir(main)).filter((f) => f.endsWith('.pending.json')).map((f) => f.replace('.pending.json', '')) : []);
 
+// The pool's record that it made a slot, written before the directory is made: only a recorded slot is ever free. Another pool manager
+// may use the same directory names. A slot holding a go-getter lease file is the pool's too.
+const recordDir = (main) => path.join(poolRoot(main), 'slots');
+const record = (main, slot) => path.join(recordDir(main), slot);
+export const isRecorded = (main, slot) => [record(main, slot), held(main, slot), pending(main, slot)].some((f) => existsSync(f));
+export const recordedSlots = (main) => (existsSync(recordDir(main)) ? readdirSync(recordDir(main)) : []);
+export function recordSlot(main, slot) {
+  ensurePoolRoot(main);
+  mkdirSync(recordDir(main), { recursive: true });
+  writeFileSync(record(main, slot), '');
+}
+export const forgetSlot = (main, slot) => rmSync(record(main, slot), { force: true });
+// Records `slot`, then runs `make` to create its directory; a failure leaves no record.
+export function makingSlot(main, slot, make) {
+  recordSlot(main, slot);
+  try {
+    make();
+  } catch (err) {
+    forgetSlot(main, slot);
+    throw err;
+  }
+}
+
 export function writeLease(main, slot, record, { env = process.env } = {}) {
   ensurePoolRoot(main);
   writeFileSync(pending(main, slot), JSON.stringify({ version: LEASE_VERSION, ...record, state: 'pending' }, null, 2));

@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cleanGitEnv } from '../git-env.mjs';
 import { poolConfig } from './config.mjs';
-import { dropLease, readLease } from './lease.mjs';
-import { slotDir, slotName } from './state.mjs';
+import { dropLease, forgetSlot, readLease, recordedSlots } from './lease.mjs';
+import { slotDir, slotName, slotNumbers } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const tryGit = (cwd, ...args) => { try { return git(cwd, ...args); } catch { return null; } };
@@ -19,14 +19,20 @@ export function goneReason(main, slot) {
   return unpushed === '0' ? `the slot directory is gone and ${lease.branch} is pushed` : null;
 }
 
+// The record goes with the directory: whatever appears there later was not made by the pool. No lock: callers hold it.
+export function forgetGoneSlots(main) {
+  for (const slot of recordedSlots(main)) if (!existsSync(slotDir(main, slot))) forgetSlot(main, slot);
+}
+
 export function dropGoneLeases(main, { dryRun = false } = {}) {
   const out = [];
-  for (let n = 1; n <= poolConfig(main).size; n++) {
+  for (const n of slotNumbers(main, poolConfig(main))) {
     const slot = slotName(n);
     const reason = goneReason(main, slot);
     if (!reason) continue;
     out.push({ slot, reason });
     if (!dryRun) dropLease(main, slot);
   }
+  if (!dryRun) forgetGoneSlots(main);
   return out;
 }

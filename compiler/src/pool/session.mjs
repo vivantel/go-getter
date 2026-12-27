@@ -11,7 +11,7 @@ import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
 import { leaseDir, readLease, updateLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
-import { baseRef, mainCheckout, slotDir, slotsRoot } from './state.mjs';
+import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
@@ -125,7 +125,7 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
   const config = poolConfig(main);
   return withLock(main, () => {
     const owns = (lease) => lease?.session === session && lease.sessionFrom !== 'call';
-    const names = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`).filter((s) => owns(readLease(main, s)));
+    const names = slotNumbers(main, config).map(slotName).filter((s) => owns(readLease(main, s)));
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
     const results = names.map((slot) => {

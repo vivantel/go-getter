@@ -9,10 +9,10 @@ import { clockNow, identity } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
-import { readLease, writeLease } from './lease.mjs';
+import { corruptLease, hasPending, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
 import { squashMerged } from './merged.mjs';
 import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
-import { baseRef, poolStatus, slotDir, slotsRoot } from './state.mjs';
+import { baseRef, poolStatus, slotDir, slotsRoot, whyNotFree } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const tryGit = (cwd, ...args) => { try { return git(cwd, ...args); } catch { return null; } };
@@ -61,8 +61,11 @@ export function remove(cwd, target, { force = false, backup: doBackup = false } 
 
 // Takes a worktree of the repository into the pool. A pool slot with no lease is always claimed as it is, never reset and its branch
 // never deleted (another tool's claim has no lease here). A worktree elsewhere moves into a cold slot, or is removed when its work is
-// all in the base. A detached worktree with commits of its own needs `branch` to name them.
-export function adopt(cwd, target, { branch, session = process.env.GO_GETTER_SESSION || null } = {}) {
+// all in the base. A detached worktree with commits of its own needs `branch` to name them, or an explicit `session` for a pool slot to
+// take it unnamed. `free` claims nothing: it records a detached, clean slot with nothing outside the base as the pool's.
+export function adopt(cwd, target, { branch, session: given, free = false } = {}) {
+  const session = given || process.env.GO_GETTER_SESSION || null;
+  if (free && (branch || given)) throw new Error('pool adopt: --free records an unclaimed slot; give it no --branch or --session');
   const main = listWorktrees(cwd)[0].path;
   const config = poolConfig(main);
   const dir = real(/^pool-\d+$/.test(target) ? slotDir(main, target) : path.resolve(cwd, target));
@@ -73,6 +76,16 @@ export function adopt(cwd, target, { branch, session = process.env.GO_GETTER_SES
     const baseSha = git(main, 'rev-parse', `${targetRef}^{commit}`);
     const name = tree.branch ?? branch ?? null;
     const inSlot = isSlotPath(main, dir);
+    if (free) {
+      const slot = path.basename(dir);
+      if (!inSlot) throw new Error(`pool adopt --free takes a pool slot, not ${dir}`);
+      if (readLease(main, slot) || corruptLease(main, slot) || hasPending(main, slot)) throw new Error(`${slot} holds a lease; use release or doctor`);
+      if (tree.branch) throw new Error(`${slot} is on branch ${tree.branch}; adopt it without --free`);
+      const why = whyNotFree(dir, config, baseSha);
+      if (why) throw new Error(`${slot} cannot be recorded as free: ${why.reason}${why.files ? ` (${why.files.join(', ')})` : ''}; adopt it without --free`);
+      recordSlot(main, slot);
+      return { action: 'recorded-free', slot, path: dir, branch: null };
+    }
     const done = mergedInto(main, dir, tree.branch, targetRef);
     if (!inSlot && done && !holdsWork(unsaved(dir, baseSha))) {
       git(main, 'worktree', 'remove', '--force', dir);
@@ -80,7 +93,7 @@ export function adopt(cwd, target, { branch, session = process.env.GO_GETTER_SES
       return { action: 'removed', path: dir, reason: 'its work is in the base' };
     }
     // A slot detached on commits the base already holds has nothing to name: it is claimed unnamed.
-    if (!name && !(inSlot && done)) throw new Error(`${dir} is detached with work of its own; give it a name with --branch <name>`);
+    if (!name && !(inSlot && (done || given))) throw new Error(`${dir} is detached with work of its own; give it a name with --branch <name>`);
     if (name && !new RegExp(config.branchPattern).test(name)) throw new Error(`branch "${name}" does not match the pool's branch pattern ${config.branchPattern}`);
     let slot;
     let slotPath;
@@ -91,7 +104,7 @@ export function adopt(cwd, target, { branch, session = process.env.GO_GETTER_SES
     } else {
       const cold = poolStatus(main).slots.find((s) => s.state === 'cold');
       if (!cold) throw new Error('the pool has no cold slot to move this worktree into; release one first');
-      git(main, 'worktree', 'move', dir, cold.dir);
+      makingSlot(main, cold.slot, () => git(main, 'worktree', 'move', dir, cold.dir));
       slot = cold.slot;
       slotPath = cold.dir;
     }

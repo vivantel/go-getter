@@ -10,8 +10,8 @@ import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { dropLease, leaseDir, pendingSlots, readLease, writeLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
-import { goneReason } from './gone.mjs';
-import { slotDir, slotName, slotsRoot } from './state.mjs';
+import { forgetGoneSlots, goneReason } from './gone.mjs';
+import { slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
@@ -39,11 +39,12 @@ export function doctor(cwd, { dryRun = false } = {}) {
     const trees = listWorktrees(main);
     const isTree = (dir) => trees.some((t) => real(t.path) === real(dir));
     const stamp = clockNow().toISOString().replace(/[:.]/g, '-');
-    for (let n = 1; n <= config.size; n++) {
+    for (const n of slotNumbers(main, config)) {
       const slot = slotName(n);
       const dir = slotDir(main, slot);
       const lease = readLease(main, slot);
-      if (existsSync(dir) && !isTree(dir)) {
+      // Above the pool size nothing is moved: those directories may be another tool's.
+      if (n <= config.size && existsSync(dir) && !isTree(dir)) {
         const to = path.join(slotsRoot(main), `orphan-${String(n).padStart(2, '0')}-${stamp}`);
         act({ action: 'move-aside', slot, path: dir, to, reason: 'a directory that is not a worktree sits in the slot', bytes: size(dir) }, () => renameSync(dir, to));
       }
@@ -63,6 +64,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
         act({ action: 'finish-claim', slot, reason: 'a claim was interrupted after its slot was made' }, () => writeLease(main, slot, record));
       } else act({ action: 'drop-pending', slot, reason: 'an interrupted claim with no slot behind it' }, () => rmSync(file, { force: true }));
     }
+    if (!dryRun) forgetGoneSlots(main);
     return out;
   });
 }

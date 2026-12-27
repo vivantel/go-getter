@@ -2,12 +2,12 @@
 // every untracked file ignored or listed as scratch, no lease), claimed (a lease) and unmanaged (anything else; always with a reason,
 // and work is never freed on a guess). `available` is free plus cold, the one figure that says how many slots can be handed out.
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { corruptLease, hasPending, readLease } from './lease.mjs';
+import { corruptLease, hasPending, isRecorded, leaseDir, readLease } from './lease.mjs';
 import { ownerOf } from './owner.mjs';
 
 const raw = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) });
@@ -18,6 +18,13 @@ export const slotName = (n) => `pool-${String(n).padStart(2, '0')}`;
 export const mainCheckout = (cwd) => listWorktrees(cwd)[0].path;
 export const slotsRoot = (main) => path.join(path.dirname(main), `${path.basename(main)}-wt`);
 export const slotDir = (main, slot) => path.join(slotsRoot(main), slot);
+
+// 1..pool-size, then every higher number that has a directory or a lease file: a shrunk pool, or slots another tool made.
+export function slotNumbers(main, config) {
+  const names = [slotsRoot(main), leaseDir(main)].flatMap((d) => (existsSync(d) ? readdirSync(d) : []));
+  const over = names.map((f) => /^(pool-(\d+))(?:(?:\.pending)?\.json)?$/.exec(f)).filter((m) => m && slotName(Number(m[2])) === m[1] && Number(m[2]) > config.size).map((m) => Number(m[2]));
+  return [...Array.from({ length: config.size }, (_, i) => i + 1), ...[...new Set(over)].sort((a, b) => a - b)];
+}
 
 // The ref a slot starts from: the configured base on origin, else origin's default branch, else a local main or master.
 export function baseRef(main, config) {
@@ -88,8 +95,11 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   const tree = trees.find((t) => real(t.path) === real(dir));
   if (!tree) return { slot, dir, state: 'unmanaged', reason: 'not-a-worktree' };
   if (tree.branch) return { slot, dir, state: 'unmanaged', reason: 'no-lease-has-branch', branch: tree.branch };
+  if (!isRecorded(main, slot)) return { slot, dir, state: 'unmanaged', reason: 'not-made-by-the-pool' };
   const why = whyNotFree(dir, config, base);
   if (why) return { slot, dir, state: 'unmanaged', reason: why.reason, ...(why.files && { files: why.files }) };
+  // Never handed out: the pool was shrunk below this number.
+  if (n > config.size) return { slot, dir, state: 'unmanaged', reason: 'above-pool-size' };
   return { slot, dir, state: 'free' };
 }
 
@@ -98,7 +108,7 @@ export function poolStatus(cwd) {
   const config = poolConfig(main);
   const trees = listWorktrees(main);
   const base = baseRef(main, config);
-  const slots = Array.from({ length: config.size }, (_, i) => classify(main, config, i + 1, { trees, base }));
+  const slots = slotNumbers(main, config).map((n) => classify(main, config, n, { trees, base }));
   const counts = Object.fromEntries(['cold', 'free', 'claimed', 'unmanaged'].map((s) => [s, slots.filter((x) => x.state === s).length]));
   return { main, config, slots, counts, available: counts.free + counts.cold };
 }
