@@ -20,10 +20,10 @@ test('adopt: a detached slot with its own commits needs a name, then becomes a c
   assert.equal(st.slots[0].state, 'claimed');
 });
 
-test('adopt: a clean detached slot is freed, a worktree outside the pool moves into a cold slot', () => {
+test('adopt: a clean detached slot is claimed, a worktree outside the pool moves into a cold slot', () => {
   fx = poolFixture();
   fx.freeSlot(1);
-  assert.match(fx.pool('adopt', 'pool-01').out, /freed/);
+  assert.match(fx.pool('adopt', 'pool-01').out, /adopted pool-01/);
   const other = path.join(fx.slots, 'elsewhere');
   fx.git(fx.main, 'worktree', 'add', '-q', '-b', 'fix/elsewhere', other, 'origin/main');
   fx.commit(other, 'e.txt', 'e\n', 'fix: e');

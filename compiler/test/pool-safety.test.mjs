@@ -181,7 +181,7 @@ test('a `worktree new` slot stays through 2 hours of edits and tests from a sess
   ok(fx.run(['worktree', 'new', 'task'], { env: { GO_GETTER_SESSION: 's-new' } }));
   assert.equal(fx.readLease(1).session, 's-new');
   const r = worksFor2Hours((ms) => call('s-new', 'Bash', { command: 'npm test' }, fx.main, ms));
-  assert.equal(r[0].keep, 'live-owner');
+  assert.equal(r[0].action, 'keep'); // a lapsed owner's pushed, clean slot would be freed
   assert.ok(fx.readLease(1));
 });
 
@@ -202,7 +202,7 @@ test('a session started in the main checkout keeps a slot it reaches by cd or fi
     call('s-main', 'Bash', { command: `cd ${one} && npm test` }, fx.main, ms);
     call('s-main', 'Write', { file_path: path.join(two, 'new.txt'), content: 'x' }, fx.main, ms);
   });
-  assert.deepEqual(r.map((x) => x.keep), ['live-owner', 'live-owner']);
+  assert.deepEqual(r.map((x) => x.action), ['keep', 'keep']); // a lapsed owner's pushed, clean slot would be freed
   assert.equal(fx.readLease(1).session, 's-main');
   assert.equal(fx.readLease(2).session, 's-main');
 });

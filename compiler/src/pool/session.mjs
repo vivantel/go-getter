@@ -1,14 +1,16 @@
 // Sessions and heartbeats of pool slots: `name` turns an unnamed session slot into a branch, `end-session` frees a finished slot, and
 // `touch` (run after every go-getter verb, like the claim renewal) records that the owner is alive.
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
+import { commandWords, unwrapWords } from '../shell.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { poolConfig } from './config.mjs';
-import { readLease, updateLease } from './lease.mjs';
+import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
+import { leaseDir, readLease, updateLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
-import { backup, free, unsaved } from './slots.mjs';
+import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -34,6 +36,59 @@ export function touch(cwd) {
     return withLock(at.main, () => updateLease(at.main, at.slot, { heartbeatAt: now.toISOString() }), { waitMs: 300 });
   } catch {
     return false;
+  }
+}
+
+// Where one tool call acts: `ran`, the directories it runs in or files it writes, and `named`, every other path it mentions.
+function placesOfCall(cwd, payload) {
+  const input = payload.tool_input ?? payload.toolInput ?? {};
+  const tool = payload.tool_name ?? payload.toolName;
+  const raw = input.command ?? input.cmd;
+  const command = Array.isArray(raw) ? raw.join(' ') : raw;
+  const named = writePaths(input).map((p) => path.resolve(cwd, p));
+  const ran = isWriteTool(tool) ? [cwd, ...named] : [];
+  if (typeof command !== 'string' || isWriteTool(tool)) return { ran, named };
+  let here = path.resolve(cwd);
+  ran.push(here);
+  for (const words of commandWords(command) ?? []) {
+    const eff = stripShellKeywords(unwrapWords(words));
+    if (!eff.length) continue;
+    if (eff[0] === 'cd' || eff[0] === 'pushd') {
+      const to = eff.slice(1).find((a) => !a.startsWith('-'));
+      if (to) ran.push((here = path.resolve(here, to)));
+      continue;
+    }
+    const at = eff[0] === 'git' ? eff.indexOf('-C') : -1;
+    if (at > 0 && eff[at + 1]) ran.push(path.resolve(here, eff[at + 1]));
+    named.push(...eff.filter((w) => w.includes('/')).map((w) => path.resolve(here, w)));
+  }
+  return { ran, named };
+}
+
+// Any tool call is a sign of life (pre-tool hook): it beats every slot its session holds, and every slot its directory, `cd` target or
+// file paths are in. A call that runs or writes in a slot whose lease names no session records its own (`record`, off when denied).
+// Best effort, at most one write per slot and minute, never waits for the lock.
+export function beat(cwd, payload, { record = true } = {}) {
+  const main = mainCheckout(cwd);
+  if (!existsSync(leaseDir(main))) return;
+  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id ?? null;
+  const root = real(slotsRoot(main));
+  const slotsOf = (places) => new Set(places.map((p) => path.relative(root, real(p)).split(path.sep)[0]));
+  const { ran, named } = placesOfCall(cwd, payload);
+  const acted = slotsOf(ran);
+  const seen = slotsOf([cwd, ...ran, ...named]);
+  const now = clockNow();
+  for (const file of readdirSync(leaseDir(main))) {
+    const slot = /^(pool-\d+)\.json$/.exec(file)?.[1];
+    const lease = slot && readLease(main, slot);
+    if (!lease || !(seen.has(slot) || (session && lease.session === session))) continue;
+    const mine = record && session && !lease.session && acted.has(slot);
+    if (!mine && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
+    try {
+      withLock(main, () => updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(mine && { session }) }), { waitMs: 300 });
+    } catch {
+      // the next call beats again
+    }
   }
 }
 
@@ -73,11 +128,11 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
       let head = null;
       try { head = existsSync(dir) ? git(dir, 'branch', '--show-current') || 'detached' : null; } catch { /* unreadable */ }
       const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
-      const detail = { slot, leaseBranch: lease.branch ?? null, head, clean: !found.dirty.length, pushed: !found.unpushed.length };
-      if (found.dirty.length || found.unpushed.length) {
+      const detail = { slot, leaseBranch: lease.branch ?? null, head, clean: !found.dirty.length && !found.operations?.length, pushed: !found.unpushed.length };
+      if (holdsWork(found)) {
         if (!doBackup) {
           updateLease(main, slot, { ended: clockNow().toISOString() });
-          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay in ${slot}` };
+          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, a ${o.op} in progress`).join('') ?? ''} stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
         const kept = free(main, slot, lease, baseSha);

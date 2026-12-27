@@ -55,7 +55,7 @@ export default function poolCommand({ args }) {
     if (sub === 'adopt' || sub === 'remove') {
       const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--branch');
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
-      const done = sub === 'adopt' ? adopt(process.cwd(), target, { branch: flag('--branch') }) : remove(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup') });
+      const done = sub === 'adopt' ? adopt(process.cwd(), target, { branch: flag('--branch'), session: flag('--session') }) : remove(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup') });
       console.log(json ? JSON.stringify(done, null, 2) : sub === 'adopt' ? `${done.action} ${done.slot ?? done.path}${done.branch ? ` (${done.branch})` : ''}` : `removed ${done.path}${done.backup ? `; work saved in ${done.backup}` : ''}`);
       return 0;
     }

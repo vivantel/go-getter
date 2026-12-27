@@ -6,9 +6,9 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
 import { withLock } from './pool/lock.mjs';
-import { prMerged, squashMerged } from './pool/merged.mjs';
+import { prMerged, pullRequests, squashMerged } from './pool/merged.mjs';
 import { poolConfig } from './pool/config.mjs';
-import { acquire, release as releaseSlot, unsaved } from './pool/slots.mjs';
+import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } from './pool/slots.mjs';
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
@@ -90,7 +90,7 @@ export function poolMode(main) {
   }
 }
 
-function newPoolWorktree(main, slug, branch, from) {
+function newPoolWorktree(main, slug, branch, from, session) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
   const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
@@ -99,15 +99,15 @@ function newPoolWorktree(main, slug, branch, from) {
     // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
     const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
     const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
-    if (found.dirty.length || found.unpushed.length) {
-      const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+    if (holdsWork(found)) {
+      const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
       throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
     }
     return { path: held.dir, branch: name, slot: held.slot, existing: true };
   }
   let got;
   try {
-    got = acquire(main, { branch: name });
+    got = acquire(main, { branch: name, session });
   } catch (err) {
     if (/pool is full/.test(err.message)) throw Object.assign(new Error(`${err.message} (run "go-getter worktree clean" or finish a task)`), { code: WORKTREE_LIMIT });
     throw err;
@@ -116,10 +116,10 @@ function newPoolWorktree(main, slug, branch, from) {
   return { path: got.path, branch: name, slot: got.slot };
 }
 
-export function newWorktree(cwd, slug, { branch, from } = {}) {
+export function newWorktree(cwd, slug, { branch, from, session } = {}) {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug ?? '')) throw new Error('slug must be lowercase words joined by hyphens');
   const main = listWorktrees(cwd)[0].path;
-  if (poolMode(main)) return newPoolWorktree(main, slug, branch, from);
+  if (poolMode(main)) return newPoolWorktree(main, slug, branch, from, session);
   if (!from) fetchOrigin(main);
   return withLock(main, () => {
     const trees = listWorktrees(cwd);
@@ -207,15 +207,23 @@ export function cleanWorktrees(cwd, { dryRun = false, only, keepBranch = false }
 // After a merge: removes the linked worktree `cwd` is in, by the safe criteria of `cleanWorktrees` (remote branch gone or
 // merged, no uncommitted changes), from the main checkout. The local branch stays. { main, released, reason } or null when
 // `cwd` is not a linked worktree.
-// Pool mode: the merge is confirmed, so the slot's commits are in the base (a squash has other hashes); only uncommitted files can still be lost.
-// A slot with any is kept. A pool failure never fails the merge: the caller prints the reason.
+// Pool mode: a merge is confirmed, but the slot may hold more than it: freed only with no uncommitted file and HEAD at the merged pull
+// request's head, or HEAD's patches in the base. Else it is kept. A pool failure never fails the merge: the caller prints the reason.
 function releasePoolSlot(main, self) {
   const slot = poolStatus(main).slots.find((s) => s.dir === self.path || s.dir === realpathSync(self.path));
   if (!slot || slot.state !== 'claimed') return { main, path: self.path, branch: self.branch, released: false, reason: 'not a claimed pool slot' };
-  const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
-  const dirty = unsaved(slot.dir, base).dirty;
-  if (dirty.length) return { main, path: self.path, branch: self.branch, released: false, reason: `${dirty.length} uncommitted files stay in ${slot.slot}` };
-  releaseSlot(main, slot.slot, { force: true });
+  fetchOrigin(main);
+  const target = baseRef(main, poolConfig(main));
+  const base = tryGit(main, 'rev-parse', `${target}^{commit}`);
+  const kept = (reason) => ({ main, path: self.path, branch: self.branch, released: false, reason });
+  const found = unsaved(slot.dir, base);
+  if (found.operations.length) return kept(`${describeWork(found)}: the work stays in ${slot.slot}`);
+  if (found.dirty.length) return kept(`${found.dirty.length} uncommitted files stay in ${slot.slot}`);
+  const head = git(slot.dir, 'rev-parse', 'HEAD');
+  const inBase = () => tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null || squashMerged(main, head, target);
+  const atPrHead = () => self.branch && (pullRequests(main, self.branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head);
+  if (!atPrHead() && !inBase()) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
+  releaseSlot(main, slot.slot, { landed: head });
   return { main, path: self.path, branch: self.branch, released: true, slot: slot.slot };
 }
 

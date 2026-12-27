@@ -9,7 +9,7 @@ export default function worktreeCommand({ args }) {
   const flag = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
   try {
     if (sub === 'new') {
-      const made = newWorktree(process.cwd(), rest[0], { branch: flag('--branch'), from: flag('--from') });
+      const made = newWorktree(process.cwd(), rest[0], { branch: flag('--branch'), from: flag('--from'), session: flag('--session') });
       console.log(`${made.path} (${made.branch})${made.existing ? ' (already exists)' : ''}`);
       return 0;
     }

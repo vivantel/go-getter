@@ -45,7 +45,7 @@ test('failure 2: a squash-merged branch and a closed-but-landed pull request are
   fx.squashOntoBase('feat/closed-landed');
   fx.git(b, 'push', '-q', 'origin', '--delete', 'feat/closed-landed');
   fx.setPrs([{ number: 1, head: 'feat/closed-landed', state: 'CLOSED', mergedAt: null }]);
-  assert.equal(fx.pool('reap', '--sync').code, 0);
+  assert.equal(fx.run(['pool', 'reap', '--sync'], { env: { GO_GETTER_CLOCK_OFFSET_MS: String(48 * 3600e3) } }).code, 0);
   const st = status();
   for (const n of [1, 2]) assert.ok(['free', 'cold'].includes(slotState(st, n)), `pool-0${n} is ${slotState(st, n)}`);
   assert.equal(fx.readLease(1), null);
@@ -57,7 +57,7 @@ test('failure 3: a dirty slot whose branch is merged is archived to a backup, th
   const dir = claimed(1, 'fix/merged-but-dirty');
   fx.git(dir, 'push', '-q', 'origin', 'HEAD:main');
   fx.write(dir, 'scratch/.h-run.sh', 'echo hi\n');
-  assert.equal(fx.pool('reap', '--sync').code, 0);
+  assert.equal(fx.run(['pool', 'reap', '--sync'], { env: { GO_GETTER_CLOCK_OFFSET_MS: String(48 * 3600e3) } }).code, 0);
   assert.equal(fx.readLease(1), null);
   const backup = path.join(fx.main, '.go-getter', 'pool', 'backup');
   assert.ok(existsSync(backup) && readdirSync(backup, { recursive: true }).some((f) => String(f).endsWith('.h-run.sh')), 'the untracked file is in the backup');
@@ -70,7 +70,7 @@ test('failure 4: a lease whose branch ref is gone and whose commits are in the b
   fx.git(dir, 'switch', '-q', '--detach', 'origin/main');
   fx.git(fx.main, 'branch', '-D', 'chore/pr-sweep');
   fx.git(fx.main, 'push', '-q', 'origin', '--delete', 'chore/pr-sweep');
-  assert.equal(fx.pool('reap', '--sync').code, 0);
+  assert.equal(fx.run(['pool', 'reap', '--sync'], { env: { GO_GETTER_CLOCK_OFFSET_MS: String(48 * 3600e3) } }).code, 0);
   assert.equal(fx.readLease(1), null);
 });
 

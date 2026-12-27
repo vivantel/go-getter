@@ -74,7 +74,9 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
     if (closed) return { merged: false, keep: 'closed-unmerged', reason: `pull request #${closed.number} was closed without merging` };
     // A deleted remote branch says the work was merged or abandoned; only the pull request tells which. Without it, keep.
     if (gone && asked === null) return { merged: false, keep: 'unknown-pr', reason: 'remote branch deleted, but the pull request could not be read (gh unavailable)' };
-    if (gone) return { merged: true, reason: 'remote branch deleted' };
+    // Nor does a deleted branch prove anything alone: a merged pull request must hold the local tip.
+    if (gone && list.some((p) => p.state === 'MERGED' && tryGit(main, 'merge-base', '--is-ancestor', tip, p.headRefOid) !== null)) return { merged: true, reason: 'remote branch deleted and the merged pull request holds its tip' };
+    if (gone) return { merged: false, keep: 'not-merged', reason: `remote branch deleted, but its work is not in ${target}` };
     return { merged: false, keep: 'not-merged', reason: `not merged into ${target}` };
   }
   // Still at its creation commit: nothing to merge; idle slots are reclaimed only after the session TTL.

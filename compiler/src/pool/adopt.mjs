@@ -1,6 +1,6 @@
 // Worktrees of the repository that are not pool slots, and the verbs that take them in or remove them: `outside` for `status`, `adopt`
-// (a worktree becomes a claimed slot, or goes when its work is merged) and `remove` (the verb that replaces raw `git worktree remove`,
-// with the refusal rules of `release`).
+// (a worktree becomes a claimed slot; one outside the pool whose work is merged goes instead) and `remove` (the verb that replaces raw
+// `git worktree remove`, with the refusal rules of `release`).
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
 import { readLease, writeLease } from './lease.mjs';
 import { squashMerged } from './merged.mjs';
-import { backup, unsaved } from './slots.mjs';
+import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
 import { baseRef, poolStatus, slotDir, slotsRoot } from './state.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
@@ -50,8 +50,8 @@ export function remove(cwd, target, { force = false, backup: doBackup = false } 
   return withLock(main, () => {
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
     const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
-    const lost = found.dirty.length + found.unpushed.length > 0;
-    if (lost && !force && !doBackup) throw new Error(`${dir} holds work that exists nowhere else (${found.dirty.length} changed files, ${found.unpushed.length} unpushed commits); commit and push it, or use --backup or --force`);
+    const lost = holdsWork(found);
+    if (lost && !force && !doBackup) throw new Error(`${dir} holds work that exists nowhere else (${describeWork(found)}); commit and push it, or use --backup or --force`);
     const saved = lost && doBackup ? backup(main, path.basename(dir), dir, baseSha, found) : null;
     git(main, 'worktree', 'remove', '--force', dir);
     if (tree.branch) tryGit(main, 'branch', '-d', tree.branch);
@@ -59,10 +59,10 @@ export function remove(cwd, target, { force = false, backup: doBackup = false } 
   });
 }
 
-// Takes a worktree of the repository into the pool. A pool slot with no lease gets one; a worktree elsewhere moves into a cold slot.
-// A worktree whose work is all in the base is not worth a slot: it is freed (a slot) or removed (elsewhere). A detached worktree with
-// commits needs `branch` to name them.
-export function adopt(cwd, target, { branch } = {}) {
+// Takes a worktree of the repository into the pool. A pool slot with no lease is always claimed as it is, never reset and its branch
+// never deleted (another tool's claim has no lease here). A worktree elsewhere moves into a cold slot, or is removed when its work is
+// all in the base. A detached worktree with commits of its own needs `branch` to name them.
+export function adopt(cwd, target, { branch, session = process.env.GO_GETTER_SESSION || null } = {}) {
   const main = listWorktrees(cwd)[0].path;
   const config = poolConfig(main);
   const dir = real(/^pool-\d+$/.test(target) ? slotDir(main, target) : path.resolve(cwd, target));
@@ -72,24 +72,19 @@ export function adopt(cwd, target, { branch } = {}) {
     const targetRef = baseRef(main, config);
     const baseSha = git(main, 'rev-parse', `${targetRef}^{commit}`);
     const name = tree.branch ?? branch ?? null;
+    const inSlot = isSlotPath(main, dir);
     const done = mergedInto(main, dir, tree.branch, targetRef);
-    const found = unsaved(dir, baseSha);
-    if (done && !found.dirty.length) {
-      if (isSlotPath(main, dir)) {
-        git(dir, 'checkout', '-q', '--detach', baseSha);
-        git(dir, 'clean', '-qfd');
-        if (tree.branch) tryGit(main, 'branch', '-D', tree.branch);
-        return { action: 'freed', slot: path.basename(dir) };
-      }
+    if (!inSlot && done && !holdsWork(unsaved(dir, baseSha))) {
       git(main, 'worktree', 'remove', '--force', dir);
       if (tree.branch) tryGit(main, 'branch', '-d', tree.branch);
       return { action: 'removed', path: dir, reason: 'its work is in the base' };
     }
-    if (!name) throw new Error(`${dir} is detached with work of its own; give it a name with --branch <name>`);
-    if (!new RegExp(config.branchPattern).test(name)) throw new Error(`branch "${name}" does not match the pool's branch pattern ${config.branchPattern}`);
+    // A slot detached on commits the base already holds has nothing to name: it is claimed unnamed.
+    if (!name && !(inSlot && done)) throw new Error(`${dir} is detached with work of its own; give it a name with --branch <name>`);
+    if (name && !new RegExp(config.branchPattern).test(name)) throw new Error(`branch "${name}" does not match the pool's branch pattern ${config.branchPattern}`);
     let slot;
     let slotPath;
-    if (isSlotPath(main, dir)) {
+    if (inSlot) {
       slot = path.basename(dir);
       slotPath = dir;
       if (readLease(main, slot)) throw new Error(`${slot} already holds a lease`);
@@ -100,12 +95,12 @@ export function adopt(cwd, target, { branch } = {}) {
       slot = cold.slot;
       slotPath = cold.dir;
     }
-    if (!tree.branch) git(slotPath, 'switch', '-q', '-c', name);
+    if (name && !tree.branch) git(slotPath, 'switch', '-q', '-c', name);
     let worker = null;
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(slotPath)); } catch { /* no identity */ }
     const claimedAt = clockNow().toISOString();
-    const record = { branch: name, claimedAt, heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session: null, worker, workerKind };
+    const record = { branch: name, claimedAt, heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session, worker, workerKind };
     writeLease(main, slot, record);
     return { action: 'adopted', slot, path: slotPath, branch: name };
   });

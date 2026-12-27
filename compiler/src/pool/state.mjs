@@ -38,8 +38,23 @@ export function isScratch(file, patterns) {
   });
 }
 
+// The operations git has half done in a worktree, with the state files each keeps: [{ op, gitDir, files }].
+const OPERATIONS = {
+  merge: { markers: ['MERGE_HEAD'], files: ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE'] },
+  rebase: { markers: ['rebase-merge', 'rebase-apply'], files: ['rebase-merge', 'rebase-apply'] },
+  'cherry-pick': { markers: ['CHERRY_PICK_HEAD', 'sequencer'], files: ['CHERRY_PICK_HEAD', 'MERGE_MSG', 'sequencer'] },
+  bisect: { markers: ['BISECT_LOG'], files: ['BISECT_LOG', 'BISECT_START', 'BISECT_TERMS', 'BISECT_NAMES'] },
+};
+export function operations(dir) {
+  const gitDir = raw(dir, 'rev-parse', '--absolute-git-dir').trim();
+  const there = (f) => existsSync(path.join(gitDir, f));
+  return Object.entries(OPERATIONS).filter(([, o]) => o.markers.some(there)).map(([op, o]) => ({ op, gitDir, files: o.files.filter(there) }));
+}
+
 // What stops a slot with no lease from being free, or null when it is free. `base` is the base commit.
 export function whyNotFree(dir, config, base) {
+  const busy = operations(dir);
+  if (busy.length) return { reason: 'operation-in-progress', files: busy.map((o) => o.op) };
   const lines = raw(dir, 'status', '--porcelain', '-uall').split('\n').filter(Boolean);
   const tracked = lines.filter((l) => !l.startsWith('??'));
   if (tracked.length) return { reason: 'dirty-tracked', files: tracked.slice(0, 3).map((l) => l.slice(3)) };
