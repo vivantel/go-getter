@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
-import { beat, endFailedAll, endSession, resume, slotOf } from './session.mjs';
+import { forgetPools, heldPools } from './held.mjs';
+import { beat, endFailedAll, endSession, homeOf, resume, slotOf } from './session.mjs';
 import { acquire, claimsNote } from './slots.mjs';
 import { mainCheckout, poolStatus } from './state.mjs';
 import { warmInBackground } from './warm.mjs';
@@ -13,7 +14,7 @@ const cliPath = () => fileURLToPath(new URL('../../bin/go-getter.mjs', import.me
 const background = (env = process.env) => !(env.GO_GETTER_TEST_MODE === '1' && env.GO_GETTER_POOL_NO_BG === '1');
 
 // Text for the session's context, or ''. `cwd` is where the session started.
-export function poolSessionStart(cwd, payload = {}, env = process.env) {
+export function poolSessionStart(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
   let main;
   let config;
   try {
@@ -28,7 +29,7 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   if (session) {
     try { resume(main, session); } catch { /* reap sees the next heartbeat */ }
     // Beaten before the reap below starts: a resumed session's slot may have been silent past the session ttl.
-    try { beat(cwd, payload); } catch { /* the first tool call beats again */ }
+    try { beat(cwd, payload, { home }); } catch { /* the first tool call beats again */ }
   }
   if (config.only && session && !slotOf(cwd)) {
     try {
@@ -48,16 +49,25 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
 }
 
 // What the session end did, for the host's log: { action, slot?, line }, or null when the pool is off or the session held nothing.
-export function poolSessionEnd(cwd, payload = {}, env = process.env) {
-  let main;
+// The session's slots are looked for where the session is, where it started (`home`) and in every other repository it worked in.
+export function poolSessionEnd(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
+  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
+  if (!session) return null;
+  const from = homeOf(home);
+  const pools = new Set([homeOf(cwd), from, ...heldPools(from, session)].filter(Boolean));
+  const ended = [...pools].map((main) => endPool(main, session, env)).filter(Boolean);
+  forgetPools(from, session); // a failed end is marked in its own pool, which retries it
+  if (!ended.length) return null;
+  if (ended.length === 1) return ended[0];
+  return { ...ended[0], slots: ended.flatMap((r) => r.slots), line: ended.map((r) => r.line).join('\n') };
+}
+
+function endPool(main, session, env) {
   try {
-    main = mainCheckout(cwd);
     if (!poolConfig(main, env).enabled) return null;
   } catch {
     return null;
   }
-  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
-  if (!session) return null;
   let r;
   try {
     r = endSession(main, session, { wait: false }); // the host may cut a hook off at any time

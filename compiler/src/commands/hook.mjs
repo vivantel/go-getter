@@ -20,6 +20,7 @@ import { recordHookError } from '../telemetry/block-outcome.mjs';
 import { recordHostSpend } from '../spend/index.mjs';
 import { poolSessionStart, poolSessionEnd } from '../pool/hooks.mjs';
 import { beat } from '../pool/session.mjs';
+import { hostContext } from '../pool/caller.mjs';
 import { evaluateSubagentStop, respondSubagentStop, parentCheck, savedVerdict } from '../handoff.mjs';
 
 // Without --project: the nearest ancestor of `from` that holds the project's go-getter state, else `from` itself.
@@ -48,6 +49,9 @@ function failClosed(host, project, payload, err, trigger) {
   if (out.stderr) process.stderr.write(`${out.stderr}\n`);
   return out.code;
 }
+
+// Where the session started, whatever directory its shell is in now.
+const sessionHome = (fallback) => hostContext().projectDir ?? fallback;
 
 const HANDOFF_USAGE = 'usage: go-getter hook handoff-check [--agent <id> [--stdin]] [--reviewer|--worker] < handoff text';
 
@@ -81,7 +85,7 @@ export default async function hookCommand({ root, args }) {
     const text = sessionNudges(root, project);
     if (text) process.stdout.write(`${text}\n`);
     try {
-      const pool = poolSessionStart(payload.cwd ? path.resolve(payload.cwd) : project, payload);
+      const pool = poolSessionStart(payload.cwd ? path.resolve(payload.cwd) : project, payload, process.env, { home: sessionHome(project) });
       if (pool) process.stdout.write(`${pool}\n`);
     } catch {
       // the pool never blocks a session from starting
@@ -150,7 +154,7 @@ export default async function hookCommand({ root, args }) {
       // cleanup is best effort: the 24-hour sweep catches what this misses
     }
     try {
-      const ended = poolSessionEnd(payload.cwd ? path.resolve(payload.cwd) : dir, payload);
+      const ended = poolSessionEnd(payload.cwd ? path.resolve(payload.cwd) : dir, payload, process.env, { home: sessionHome(dir) });
       if (ended) process.stderr.write(`${ended.line}\n`);
     } catch (err) {
       process.stderr.write(`go-getter pool: the session end failed (${String(err.message).split('\n')[0]})\n`);
@@ -207,7 +211,7 @@ export default async function hookCommand({ root, args }) {
   }
   recordQuietly(dir, hookRecord('pre-tool', host, payload, decision));
   try {
-    beat(payload.cwd ? path.resolve(payload.cwd) : dir, payload, { record: !decision.deny });
+    beat(payload.cwd ? path.resolve(payload.cwd) : dir, payload, { record: !decision.deny, home: sessionHome(dir) });
   } catch {
     // the heartbeat is best effort: it never changes the decision
   }
