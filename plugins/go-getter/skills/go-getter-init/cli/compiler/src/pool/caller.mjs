@@ -10,5 +10,9 @@ export function hostContext(env = process.env) {
   return { session: null, projectDir: null };
 }
 
-// --session, then GO_GETTER_SESSION, then the host's own id.
-export const callerSession = (given, env = process.env) => given || env.GO_GETTER_SESSION || hostContext(env).session || null;
+// The session the caller named itself: --session, then GO_GETTER_SESSION. Only this is enough to take over unsaved work: a host's id
+// is shared by every agent of the session.
+export const namedSession = (given, env = process.env) => given || env.GO_GETTER_SESSION || null;
+
+// The named session, else the host's own id.
+export const callerSession = (given, env = process.env) => namedSession(given, env) ?? hostContext(env).session ?? null;

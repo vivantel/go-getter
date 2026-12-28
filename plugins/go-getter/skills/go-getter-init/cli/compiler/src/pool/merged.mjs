@@ -28,10 +28,12 @@ export function prMerged(main, branch) {
 }
 
 // Is all that `head` holds already in `target`? A merged pull request of `branch` has this very head, or the base has its commits or
-// their patch (a squash merge). What `ship`, `pr` and `release` accept as landed.
+// their patch (a squash merge). What `ship`, `pr` and `release` accept as landed. A patch match ignores whitespace, so it counts only
+// while `branch` holds `head`: the commits stay whatever the match missed.
 export function isLanded(main, branch, head, target) {
   return Boolean(branch && (pullRequests(main, branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head))
-    || tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null || squashMerged(main, head, target);
+    || tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null
+    || Boolean(branch && tryGit(main, 'merge-base', '--is-ancestor', head, `refs/heads/${branch}`) !== null && squashMerged(main, head, target));
 }
 
 // Every pull request with this head, any state: [{number, state, headRefOid, mergedAt}], or null when `gh` cannot be asked.

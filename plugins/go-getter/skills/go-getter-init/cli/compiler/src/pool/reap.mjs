@@ -15,7 +15,7 @@ import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
 import { lastBeat, ownerOf, ownerView } from './owner.mjs';
 import { endSession } from './session.mjs';
 import { baseRef, mainCheckout, poolStatus, processesIn, slotDir } from './state.mjs';
-import { git } from './git.mjs';
+import { git, tryGit } from './git.mjs';
 
 
 // [{slot, action: 'freed' | 'would-free' | 'keep', keep?, reason, backup?, claims?}] for every claimed slot. `claims` lists the work claims
@@ -45,7 +45,7 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given, wait =
     if (busy) return { merged: false, keep: busy, reason: `${busy}: its command still runs` };
     if (!existsSync(s.dir)) return { merged: false, keep: 'missing-dir', reason: 'the slot directory is gone and its lease stays; `pool doctor` drops it once nothing is lost, `pool release` frees it' };
     const d = decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, prs: asked });
-    return liveOwner(main, settings, s.lease, offLeaseWork(main, target, s, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d)))));
+    return liveOwner(main, settings, s.lease, keepUnproved(main, target, s, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d)))));
   };
   const plan = claimed
     .map((s) => {
@@ -78,8 +78,8 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given, wait =
         // A branch about to be deleted counts too: HEAD may have left it.
         const found = unsaved(dir, baseSha, { branch: p.keepBranch ? null : lease.branch });
         if ((p.keepBranch || p.ageOnly) && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
-        const elsewhere = workOffLease(dir, lease, baseSha);
-        if (elsewhere) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: elsewhere };
+        const unproved = p.keepBranch ? null : notProved(main, lease, dir, baseSha);
+        if (unproved) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: unproved };
         let saved = null;
         if (holdsWork(found)) saved = backup(main, p.slot, dir, baseSha, found);
         const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch, how: 'reaped', releases });
@@ -136,18 +136,21 @@ function runAlive(session) {
   }
 }
 
-// Why a slot whose HEAD left its lease branch stays: what it holds now is not what the lease branch's merge spoke of. Null otherwise.
-function workOffLease(dir, lease, baseSha) {
+// Why a slot whose merge is proved stays all the same, or null: what it holds is not what that proof spoke of. Either HEAD left the
+// lease branch and holds work, or the branch has not moved since the claim and the files or the operation here were started after it.
+function notProved(main, lease, dir, baseSha) {
   if (!lease.branch) return null;
   const head = git(dir, 'branch', '--show-current');
-  if (head === lease.branch) return null;
+  const tip = tryGit(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${lease.branch}`);
   const found = unsaved(dir, baseSha);
-  return holdsWork(found) ? `HEAD is ${head || 'detached'}, not ${lease.branch}, and ${describeWork(found)} stay` : null;
+  if (head !== lease.branch && holdsWork(found)) return `HEAD is ${head || 'detached'}, not ${lease.branch}, and ${describeWork(found)} stay`;
+  if (lease.tip && lease.tip === tip && (found.dirty.length || found.operations.length)) return `${lease.branch} has no commit since the claim, and ${describeWork(found)} stay`;
+  return null;
 }
 
-function offLeaseWork(main, target, s, d) {
-  if (!d.merged) return d;
-  const reason = workOffLease(s.dir, s.lease, git(main, 'rev-parse', `${target}^{commit}`));
+function keepUnproved(main, target, s, d) {
+  if (!d.merged || d.keepBranch) return d;
+  const reason = notProved(main, s.lease, s.dir, git(main, 'rev-parse', `${target}^{commit}`));
   return reason ? { merged: false, keep: 'orphaned', reason } : d;
 }
 
