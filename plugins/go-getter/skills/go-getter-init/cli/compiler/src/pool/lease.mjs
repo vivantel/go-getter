@@ -131,6 +131,45 @@ export function isWarming(main, slot) {
   }
 }
 
+// A slot whose release command runs: not handed out until it returns or times out. Held by the go-getter that runs it and, should that
+// one be killed, by the command's shell for at most its time limit.
+const releasingFile = (main, slot) => path.join(poolRoot(main), 'releasing', slot);
+export const releasingPidFile = (main, slot) => `${releasingFile(main, slot)}.pid`;
+export function markReleasing(main, slot, limitMs) {
+  mkdirSync(path.dirname(releasingFile(main, slot)), { recursive: true });
+  rmSync(releasingPidFile(main, slot), { force: true });
+  writeFileSync(releasingFile(main, slot), JSON.stringify({ ...holder(), limitMs }));
+}
+export function clearReleasing(main, slot) {
+  rmSync(releasingFile(main, slot), { force: true });
+  rmSync(releasingPidFile(main, slot), { force: true });
+}
+export function isReleasing(main, slot) {
+  try {
+    const owner = JSON.parse(readFileSync(releasingFile(main, slot), 'utf8'));
+    if (holderAlive(owner)) return true;
+    const pid = Number(readFileSync(releasingPidFile(main, slot), 'utf8'));
+    return pid > 0 && Date.now() - owner.since < owner.limitMs && holderAlive({ pid });
+  } catch {
+    return false;
+  }
+}
+
+// A warm command that has not succeeded in a slot: `due` (not run, or cut off) or `failed`.
+const warmMarkFile = (main, slot) => path.join(poolRoot(main), 'warm-pending', slot);
+export function setWarmMark(main, slot, mark) {
+  mkdirSync(path.dirname(warmMarkFile(main, slot)), { recursive: true });
+  writeFileSync(warmMarkFile(main, slot), mark);
+}
+export function readWarmMark(main, slot) {
+  try {
+    return readFileSync(warmMarkFile(main, slot), 'utf8');
+  } catch {
+    return null;
+  }
+}
+export const clearWarmMark = (main, slot) => rmSync(warmMarkFile(main, slot), { force: true });
+
 // Opens a background log for appending; one past 1 MiB is kept as `<name>.1`, replacing the one before.
 export function openLog(main, name) {
   ensurePoolRoot(main);

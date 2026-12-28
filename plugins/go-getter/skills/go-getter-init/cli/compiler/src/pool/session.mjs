@@ -8,6 +8,7 @@ import { poolConfig } from './config.mjs';
 import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
 import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
+import { withReleases } from './project.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { git } from './git.mjs';
@@ -151,7 +152,7 @@ export function name(cwd, branch, { slot } = {}) {
 export function endSession(cwd, session, { backup: doBackup = false, retry = false } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
-  return withLock(main, () => {
+  return withReleases(main, config, (releases) => withLock(main, () => {
     // A retry takes only the slots still marked: a resume may have cleared them since.
     const names = owned(main, config, session).filter((slot) => !retry || readEndFailed(main, slot));
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
@@ -170,10 +171,10 @@ export function endSession(cwd, session, { backup: doBackup = false, retry = fal
           return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, ${opNote(o)}`).join('') ?? ''} stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
-        const kept = free(main, slot, lease, baseSha);
+        const kept = free(main, slot, lease, baseSha, { how: 'ended', releases });
         return { session, ...detail, action: 'freed', backup: saved, ...(kept.length && { claims: kept }) };
       }
-      const claims = free(main, slot, lease, baseSha);
+      const claims = free(main, slot, lease, baseSha, { how: 'ended', releases });
       return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean', ...(claims.length && { claims }) };
     };
     // One slot that fails does not keep the session's others claimed.
@@ -185,5 +186,5 @@ export function endSession(cwd, session, { backup: doBackup = false, retry = fal
       }
     });
     return { ...results[0], slots: results };
-  });
+  }));
 }

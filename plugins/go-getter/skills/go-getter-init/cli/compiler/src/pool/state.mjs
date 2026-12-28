@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { corruptLease, hasPending, isRecorded, gitDirOf, isWarming, leaseDir, readLease } from './lease.mjs';
+import { corruptLease, hasPending, isRecorded, gitDirOf, isReleasing, isWarming, leaseDir, readLease, readWarmMark } from './lease.mjs';
 import { ownerOf, ownerView } from './owner.mjs';
 import { gitRaw as raw, tryGit as tryRun } from './git.mjs';
 
@@ -89,6 +89,8 @@ export function whyNotFree(dir, config, base, { head, baseSha } = {}) {
   return null;
 }
 
+const warmFailed = (main, slot) => (readWarmMark(main, slot) === 'failed' ? { warmFailed: true } : {});
+
 export function classify(main, config, n, { trees = listWorktrees(main), base = baseRef(main, config), baseSha, view } = {}) {
   const slot = slotName(n);
   const dir = slotDir(main, slot);
@@ -96,13 +98,15 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   if (lease) {
     const head = existsSync(dir) && lease.branch ? trees.find((t) => real(t.path) === real(dir))?.branch ?? '' : null;
     const mismatch = head !== null && head !== lease.branch;
-    return { slot, dir, state: 'claimed', lease, branch: lease.branch ?? null, owner: ownerOf(main, lease, view), ...(lease.ended && { orphaned: 'owner ended' }), ...(mismatch && { flag: 'lease-head-mismatch', head: head || 'detached' }) };
+    return { slot, dir, state: 'claimed', lease, branch: lease.branch ?? null, owner: ownerOf(main, lease, view), ...(lease.ended && { orphaned: 'owner ended' }), ...(mismatch && { flag: 'lease-head-mismatch', head: head || 'detached' }), ...warmFailed(main, slot) };
   }
   if (corruptLease(main, slot)) {
     const branch = trees.find((t) => real(t.path) === real(dir))?.branch;
     return { slot, dir, state: 'unmanaged', reason: 'corrupt-lease', ...(branch && { branch }) };
   }
   if (hasPending(main, slot)) return { slot, dir, state: 'unmanaged', reason: 'pending-lease' };
+  // The release command may be at work in it, or about to delete what it holds for this slot.
+  if (isReleasing(main, slot)) return { slot, dir, state: existsSync(dir) ? 'free' : 'cold', releasing: true };
   if (!existsSync(dir)) return { slot, dir, state: 'cold' };
   const tree = trees.find((t) => real(t.path) === real(dir));
   if (!tree) return { slot, dir, state: 'unmanaged', reason: 'not-a-worktree' };
@@ -114,7 +118,7 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   if (why) return { slot, dir, state: 'unmanaged', reason: why.reason, ...(why.files && { files: why.files }) };
   // Never handed out: the pool was shrunk below this number.
   if (n > config.size) return { slot, dir, state: 'unmanaged', reason: 'above-pool-size' };
-  return { slot, dir, state: 'free' };
+  return { slot, dir, state: 'free', ...warmFailed(main, slot) };
 }
 
 export function poolStatus(cwd, { config: given } = {}) {
@@ -126,5 +130,5 @@ export function poolStatus(cwd, { config: given } = {}) {
   const view = ownerView(main);
   const slots = slotNumbers(main, config).map((n) => classify(main, config, n, { trees, base, baseSha, view }));
   const counts = Object.fromEntries(['cold', 'free', 'claimed', 'unmanaged'].map((s) => [s, slots.filter((x) => x.state === s).length]));
-  return { main, config, slots, counts, available: counts.free + counts.cold - slots.filter((s) => s.warming).length };
+  return { main, config, slots, counts, available: counts.free + counts.cold - slots.filter((s) => s.warming || s.releasing).length };
 }

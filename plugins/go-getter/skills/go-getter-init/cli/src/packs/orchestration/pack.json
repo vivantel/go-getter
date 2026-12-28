@@ -1,7 +1,7 @@
 {
   "$schema": "../../../compiler/schemas/pack.schema.json",
   "id": "orchestration",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "family": "harness",
   "components": [
     10
@@ -295,6 +295,36 @@
       "since": "0.1.6",
       "when": { "question": "isolation", "in": ["worktree-pool"] },
       "prompt": "Which command warms a slot after it is created or refreshed (`none` for no command)?"
+    },
+    {
+      "id": "pool-on-claim",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^.+$",
+      "default": "none",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Which command runs when a slot is claimed (`none` for no command)?"
+    },
+    {
+      "id": "pool-on-release",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^.+$",
+      "default": "none",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Which command runs each time a slot is freed, before it is handed out again (`none` for no command)?"
+    },
+    {
+      "id": "pool-sync-main",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^(on|off)$",
+      "default": "off",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Does `pool warm` move a detached, clean main checkout to the base (on) or leave it (off)?"
     },
     {
       "id": "pool-base",
@@ -1100,6 +1130,45 @@
             "tags": ["practice-packs", "agent-roles", "harness"],
             "frontmatter": { "track": "process", "go-getter": { "pool-warm-command": "{{answer.pool-warm-command}}" } },
             "body": "## Decision\n\nAfter a slot is created or refreshed the pool runs `{{answer.pool-warm-command}}` in it (`none` means nothing runs). (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe warm command is project specific (an install or a first build), so it is an answer and not a constant.\n"
+          }
+        ]
+      }
+    },
+    "pool-on-claim": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-on-claim",
+            "title": "The pool runs `{{answer.pool-on-claim}}` when a slot is claimed",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-on-claim": "{{answer.pool-on-claim}}" } },
+            "body": "## Decision\n\nAfter a slot is claimed the pool runs `{{answer.pool-on-claim}}` in it (`none` means nothing runs), with `GO_GETTER_POOL_SLOT`, `_BRANCH` and `_EPOCH` (claim time, Unix seconds) set. It is bounded in time, runs outside the lock, and a failure never blocks the claim. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nPer-slot resources are project specific, so creating them is an answer and not a constant.\n"
+          }
+        ]
+      }
+    },
+    "pool-on-release": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-on-release",
+            "title": "The pool runs `{{answer.pool-on-release}}` when a slot is freed",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-on-release": "{{answer.pool-on-release}}" } },
+            "body": "## Decision\n\nEach time a slot is freed the pool runs `{{answer.pool-on-release}}` (`none` means nothing runs), with `GO_GETTER_POOL_SLOT`, `_BRANCH`, `_EPOCH` and `_HOW` (`released`, `forced`, `reaped` or `ended`) set. It is bounded in time, runs outside the lock, a failure never blocks the release, and the slot is not handed out again until it returns or times out. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA command still cleaning up must not delete what the next owner of the slot has made.\n"
+          }
+        ]
+      }
+    },
+    "pool-sync-main": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-sync-main",
+            "title": "Moving the main checkout to the base on warm is {{answer.pool-sync-main}}",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-sync-main": "{{answer.pool-sync-main}}" } },
+            "body": "## Decision\n\nWith `on`, `go-getter pool warm` moves the main checkout to the base when it is detached, clean and holds no commit that is neither in the base nor on a remote; with `off` it is never moved. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe main checkout is the user's, so the pool moves it only when asked.\n"
           }
         ]
       }

@@ -9,6 +9,7 @@ import { fetchOrigin } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { clearEndFailed, endFailedSlots, openLog, readEndFailed, readLease } from './lease.mjs';
 import { single, withLock } from './lock.mjs';
+import { withReleases } from './project.mjs';
 import { batchedPrs, decide } from './merged.mjs';
 import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
 import { lastBeat, ownerOf, ownerView } from './owner.mjs';
@@ -28,7 +29,8 @@ export function reap(cwd, options = {}) {
   return single(main, 'reap', () => run(main, options), { busy: Object.assign([], { busy: true }), waitMs: options.onlyMerged ? 15000 : 0 });
 }
 
-function run(main, { dryRun = false, prs, onlyMerged = false, log = () => {} }) {
+function run(main, { dryRun = false, prs, onlyMerged = false, log: given }) {
+  const log = given ?? (() => {});
   const config = poolConfig(main);
   fetchOrigin(main);
   const target = baseRef(main, config);
@@ -60,7 +62,7 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log = () => {} }) 
       continue;
     }
     try {
-      results.push(withLock(main, () => {
+      results.push(withReleases(main, config, (releases) => withLock(main, () => {
         const lease = readLease(main, p.slot);
         // Claimed again (or released) since the decision: leave it.
         if (!lease || lease.claimedAt !== p.lease.claimedAt || lease.branch !== p.lease.branch) return { slot: p.slot, action: 'keep', keep: 'changed', reason: 'the lease changed since it was read' };
@@ -74,10 +76,10 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log = () => {} }) 
         if ((p.keepBranch || p.ageOnly) && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
         let saved = null;
         if (holdsWork(found)) saved = backup(main, p.slot, dir, baseSha, found);
-        const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch });
+        const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch, how: 'reaped', releases });
         const processes = processesIn(dir);
         return { slot: p.slot, action: 'freed', reason: p.reason, ...(processes.length && { processes }), ...(claims.length && { claims }), ...(saved && { backup: saved, saved: { files: found.dirty.length, commits: found.unpushed.length } }) };
-      }));
+      }), given));
     } catch (err) {
       log(`${p.slot}: not freed: ${String(err.stderr || err.message).trim().split('\n')[0]}`);
       results.push({ slot: p.slot, action: 'keep', keep: 'error', reason: String(err.message).trim().split('\n')[0] });

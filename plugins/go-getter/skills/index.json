@@ -269,6 +269,7 @@
         "cli/compiler/src/pool/lock.mjs",
         "cli/compiler/src/pool/merged.mjs",
         "cli/compiler/src/pool/owner.mjs",
+        "cli/compiler/src/pool/project.mjs",
         "cli/compiler/src/pool/reap.mjs",
         "cli/compiler/src/pool/session.mjs",
         "cli/compiler/src/pool/slots.mjs",
