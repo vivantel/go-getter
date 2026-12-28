@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0] - 2026-12-28
+
+### Added
+
+- pool: keep a cleared terminal's slot and branch across /clear (#474)
+
+### Fixed
+
+- pool: one live owner per slot, safer merge proof and release before termenbox moves (#473)
+- pool: never destroy work, one owner per slot, fewer leaks, bounded calls, project hooks (#472)
+
 ## [0.13.1] - 2026-12-26
 
 ### Fixed
