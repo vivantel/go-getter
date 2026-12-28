@@ -9,11 +9,22 @@ import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
 import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease, commandIn } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { withReleases } from './project.mjs';
+import { heldPools, rememberPools } from './held.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { git } from './git.mjs';
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+// The same for a path that may not exist yet: its nearest existing parent is resolved.
+const realish = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    const up = path.dirname(p);
+    return up === p ? p : path.join(realish(up), path.basename(p));
+  }
+};
+export const homeOf = (dir) => { try { return mainCheckout(dir); } catch { return null; } };
 
 // The pool slot a directory is in, or null.
 export function slotOf(cwd) {
@@ -68,13 +79,22 @@ function placesOfCall(cwd, payload) {
 // file paths are in. A call that runs or writes in a slot whose lease names no session records its own (`record`, off when denied),
 // marked `sessionFrom: 'call'`: it may be a bystander's, so it never owns the slot (no session end or `acquire` acts on it).
 // Best effort, at most one write per slot and minute, never waits for the lock.
-export function beat(cwd, payload, { record = true } = {}) {
-  const main = mainCheckout(cwd);
-  if (!existsSync(leaseDir(main))) return;
+// `home` is where the session started: it remembers the other repositories whose slots the session holds.
+export function beat(cwd, payload, { record = true, home: from = cwd } = {}) {
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id ?? null;
+  const here = homeOf(cwd);
+  const home = path.resolve(from) === path.resolve(cwd) ? here : homeOf(from);
+  const call = placesOfCall(cwd, payload);
+  // A slot is always `<main>-wt/pool-NN`, so its repository reads from the path, with no git call.
+  const elsewhere = [...call.ran, ...call.named].map((p) => /^(.*)-wt\/pool-\d+(?=\/|$)/.exec(realish(p))?.[1]);
+  const pools = new Set([here, ...elsewhere, ...heldPools(home, session)].filter((m) => m && existsSync(leaseDir(m))));
+  for (const main of pools) beatPool(main, cwd, call, session, record);
+  if (session) rememberPools(home, session, [...pools].filter((main) => owned(main, poolConfig(main), session, { called: true }).length));
+}
+
+function beatPool(main, cwd, { ran, named }, session, record) {
   const root = real(slotsRoot(main));
-  const slotsOf = (places) => new Set(places.map((p) => path.relative(root, real(p)).split(path.sep)[0]));
-  const { ran, named } = placesOfCall(cwd, payload);
+  const slotsOf = (places) => new Set(places.map((p) => path.relative(root, realish(p)).split(path.sep)[0]));
   const acted = slotsOf(ran);
   const seen = slotsOf([cwd, ...ran, ...named]);
   const now = clockNow();
@@ -108,9 +128,9 @@ export function resume(cwd, session) {
 }
 
 // The slots a session owns (a session recorded from a mere tool call does not own its slot).
-const owned = (main, config, session) => slotNumbers(main, config).map(slotName).filter((slot) => {
+const owned = (main, config, session, { called = false } = {}) => slotNumbers(main, config).map(slotName).filter((slot) => {
   const lease = readLease(main, slot);
-  return lease?.session === session && lease.sessionFrom !== 'call';
+  return lease?.session === session && (called || lease.sessionFrom !== 'call');
 });
 
 // Records that ending `slot` failed, for `reap` to retry. No lock: a held lock may be why it failed.
@@ -118,6 +138,14 @@ function failedEnd(main, slot, session, err) {
   const error = String(err.stderr || err.message).trim().split('\n')[0];
   markEndFailed(main, slot, { session, claimedAt: readLease(main, slot)?.claimedAt, at: clockNow().toISOString(), error });
   return { session, slot, action: 'failed', reason: `${error}; reap retries it` };
+}
+
+// Writes down that the session ended, on each of its slots and before anything slow: a hook cut off after this leaves `reap` the work.
+export function recordEnd(cwd, session) {
+  const main = mainCheckout(cwd);
+  const slots = owned(main, poolConfig(main), session);
+  for (const slot of slots) markEndFailed(main, slot, { session, claimedAt: readLease(main, slot)?.claimedAt, at: clockNow().toISOString(), error: 'the session ended; not released yet' });
+  return slots;
 }
 
 // The session end that could not even start (a held lock, no base): every slot of the session is marked for a retry.

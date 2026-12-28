@@ -45,7 +45,7 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given, wait =
     if (busy) return { merged: false, keep: busy, reason: `${busy}: its command still runs` };
     if (!existsSync(s.dir)) return { merged: false, keep: 'missing-dir', reason: 'the slot directory is gone and its lease stays; `pool doctor` drops it once nothing is lost, `pool release` frees it' };
     const d = decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, prs: asked });
-    return liveOwner(main, settings, s.lease, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d))));
+    return liveOwner(main, settings, s.lease, offLeaseWork(main, target, s, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d)))));
   };
   const plan = claimed
     .map((s) => {
@@ -78,6 +78,8 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given, wait =
         // A branch about to be deleted counts too: HEAD may have left it.
         const found = unsaved(dir, baseSha, { branch: p.keepBranch ? null : lease.branch });
         if ((p.keepBranch || p.ageOnly) && holdsWork(found)) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: 'the owner returned or added work since the decision' };
+        const elsewhere = workOffLease(dir, lease, baseSha);
+        if (elsewhere) return { slot: p.slot, action: 'keep', keep: 'orphaned', reason: elsewhere };
         let saved = null;
         if (holdsWork(found)) saved = backup(main, p.slot, dir, baseSha, found);
         const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch, how: 'reaped', releases });
@@ -132,6 +134,21 @@ function runAlive(session) {
   } catch (err) {
     return err.code === 'EPERM';
   }
+}
+
+// Why a slot whose HEAD left its lease branch stays: what it holds now is not what the lease branch's merge spoke of. Null otherwise.
+function workOffLease(dir, lease, baseSha) {
+  if (!lease.branch) return null;
+  const head = git(dir, 'branch', '--show-current');
+  if (head === lease.branch) return null;
+  const found = unsaved(dir, baseSha);
+  return holdsWork(found) ? `HEAD is ${head || 'detached'}, not ${lease.branch}, and ${describeWork(found)} stay` : null;
+}
+
+function offLeaseWork(main, target, s, d) {
+  if (!d.merged) return d;
+  const reason = workOffLease(s.dir, s.lease, git(main, 'rev-parse', `${target}^{commit}`));
+  return reason ? { merged: false, keep: 'orphaned', reason } : d;
 }
 
 // An unnamed session slot is freed once its owner has not beaten for the session ttl and it holds nothing unsaved.
