@@ -78,7 +78,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
   const act = (entry, fn) => { out.push(entry); if (!dryRun) fn(); };
   // A claim finished for a dead claimer: old enough that its owner reads as lapsed.
   const lapsed = () => new Date(clockNow().getTime() - (config.sessionTtlSeconds + 86400) * 1000).toISOString();
-  return withReleases(main, config, (releases) => withLock(main, () => {
+  const found = withReleases(main, config, (releases) => withLock(main, () => {
     // Every writer of these holds the lock, so one found now is a crash's.
     for (const f of existsSync(leaseDir(main)) ? readdirSync(leaseDir(main)).filter((x) => x.endsWith('.tmp')) : []) {
       const file = path.join(leaseDir(main), f);
@@ -141,7 +141,6 @@ export function doctor(cwd, { dryRun = false } = {}) {
     }
     if (!dryRun) forgetGoneSlots(main);
     leftovers(main, config, act, out);
-    mergedBranches(main, config, out);
     for (const n of slotNumbers(main, config)) {
       const slot = slotName(n);
       const dir = slotDir(main, slot);
@@ -151,4 +150,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
     }
     return out;
   }));
+  // Only a listing, and a git check per released branch: nothing waits on the lock for it.
+  mergedBranches(main, config, found);
+  return found;
 }
