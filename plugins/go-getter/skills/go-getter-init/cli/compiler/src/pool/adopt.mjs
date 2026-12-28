@@ -8,7 +8,7 @@ import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
 import { corruptLease, hasPending, isReleasing, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
-import { claimed } from './project.mjs';
+import { withReleases } from './project.mjs';
 import { squashMerged } from './merged.mjs';
 import { resume } from './session.mjs';
 import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
@@ -121,6 +121,6 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     if (session) resume(main, session); // the session is back: a failed end of it is not retried
     return { action: 'adopted', slot, path: slotPath, branch: name };
   });
-  if (done.action === 'adopted') claimed(main, config, done.slot, readLease(main, done.slot));
+  if (done.action === 'adopted') withReleases(main, config, (releases) => releases.claim(done.slot, readLease(main, done.slot)));
   return done;
 }

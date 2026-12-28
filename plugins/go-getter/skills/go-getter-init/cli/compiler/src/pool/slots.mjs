@@ -7,19 +7,19 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { backupDir, clearWarmMark, corruptLease, dropLease, ensurePoolRoot, isRecorded, isReleasing, isWarming, makingSlot, readLease, readWarmMark, recordSlot, setWarmMark, updateLease, writeLease } from './lease.mjs';
+import { backupDir, clearWarmMark, corruptLease, commandIn, dropLease, ensurePoolRoot, isRecorded, isReleasing, makingSlot, readLease, readWarmMark, recordSlot, setWarmMark, updateLease, writeLease } from './lease.mjs';
 import { baseRef, classify, mainCheckout, operations, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
 import { dropGoneLeases } from './gone.mjs';
-import { claimed, warnDefault, withReleases } from './project.mjs';
+import { warnDefault, withReleases } from './project.mjs';
 import { warmClaimed } from './warm.mjs';
 import { git as run, gitRaw as runRaw, tryGit as tryRun } from './git.mjs';
 
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
 // Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
-export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION || undefined, log = warnDefault } = {}) {
+export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION || undefined, log = warnDefault, wait = true } = {}) {
   if (!branch && !session) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
@@ -33,7 +33,7 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     setWarmMark(main, slot, 'due');
     return true;
   };
-  const claim = (releases) => withLock(main, () => {
+  const take = (releases) => {
     dropGone(releases);
     run(main, 'worktree', 'prune'); // a registered worktree whose directory is gone would make `worktree add` refuse
     // Leases only: the state of a slot is read when it is a candidate, never of every slot.
@@ -94,22 +94,27 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     const record = { branch: branch ?? null, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: baseSha, session: session ?? null, worker, workerKind };
     writeLease(main, target.slot, record);
     return { got: { slot: target.slot, path: target.dir, ...record }, warm, fresh: true };
+  };
+  // The claim command (and, for a caller that does not wait, the warm command) is queued under the lock and run outside it.
+  const claim = (releases) => withLock(main, () => {
+    const r = take(releases);
+    if (r.fresh) releases.claim(r.got.slot, r.got);
+    if (r.warm && !wait) releases.warm(r.got.slot);
+    return r;
   });
-  const attempt = () => withReleases(main, config, claim, log);
-  // The project's claim command and the warm command, both outside the lock.
-  const ready = ({ got, warm, fresh }) => {
-    if (fresh) claimed(main, config, got.slot, got, log);
-    if (warm) warmClaimed(main, config, log);
+  const attempt = () => withReleases(main, config, claim, log, { wait });
+  const ready = ({ got, warm }) => {
+    if (warm && wait) warmClaimed(main, config, log, got.slot);
     return got;
   };
   // A vanished slot is dropped first, so its release command has run before the slot is looked for.
-  if (config.onRelease && dropGoneLeases(main, { config, dryRun: true }).length) withReleases(main, config, (releases) => withLock(main, () => dropGone(releases)), log);
+  if (config.onRelease && dropGoneLeases(main, { config, dryRun: true }).length) withReleases(main, config, (releases) => withLock(main, () => dropGone(releases)), log, { wait });
   try {
     return ready(attempt());
   } catch (err) {
     if (!err.poolFull) throw err;
     // Full: slots whose work is merged are freed first (outside the lock: reap decides with `gh` and takes the lock itself), then once more.
-    try { reap(main, { onlyMerged: true }); } catch { /* best effort: the refusal below stands */ }
+    try { reap(main, { onlyMerged: true, wait }); } catch { /* best effort: the refusal below stands */ }
     return ready(attempt());
   }
 }
@@ -249,8 +254,9 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
   if (!/^pool-\d+$/.test(slot)) throw new Error(`"${target}" is not a pool slot`);
   return withReleases(main, config, (releases) => withLock(main, () => {
     if (isReleasing(main, slot)) throw new Error(`${slot} is releasing; its release command has not ended`);
-    // Resetting it under a running warm command would take its files away mid-use, --force or not.
-    if (isWarming(main, slot)) throw new Error(`${slot} is warming; run this again when its warm command is done`);
+    // Resetting it under a running warm or claim command would take its files away mid-use, --force or not.
+    const busy = commandIn(main, slot);
+    if (busy) throw new Error(`${slot} is ${busy}; run this again when its ${busy === 'warming' ? 'warm' : 'claim'} command is done`);
     const lease = readLease(main, slot);
     const dir = slotDir(main, slot);
     const ref = baseRef(main, config);

@@ -30,11 +30,13 @@ function runWarm(main, config, slot, dir, log) {
 }
 
 // Claimed slots still waiting for their warm command (`due`); the caller holds the `warm` lock.
+const isDue = (main, slot) => readWarmMark(main, slot) === 'due' && Boolean(readLease(main, slot)) && !isWarming(main, slot);
+const dueSlots = (main, config) => (config.warmCommand ? slotNumbers(main, config).map(slotName).filter((slot) => isDue(main, slot)) : []);
+
 function warmDue(main, config, log, ran) {
   if (!config.warmCommand) return;
   const next = () => {
-    for (const slot of slotNumbers(main, config).map(slotName)) {
-      if (readWarmMark(main, slot) !== 'due' || !readLease(main, slot) || isWarming(main, slot)) continue;
+    for (const slot of dueSlots(main, config)) {
       markWarming(main, slot);
       return slot;
     }
@@ -45,9 +47,19 @@ function warmDue(main, config, log, ran) {
   }
 }
 
-// Warms the slot an acquire just claimed. With another warm running, that one takes it when it is done with its own.
-export function warmClaimed(main, config, log) {
-  single(main, 'warm', () => warmDue(main, config, log, []));
+// Warms the slot an acquire just claimed, and no other. With another warm running, that one takes it when it is done with its own.
+// A failure is reported, never thrown: the claim stands.
+export function warmClaimed(main, config, log, slot) {
+  try {
+    const mine = single(main, 'warm', () => withLock(main, () => {
+      if (!config.warmCommand || !isDue(main, slot)) return false;
+      markWarming(main, slot);
+      return true;
+    }), { busy: false, waitMs: 500 });
+    if (mine) runWarm(main, config, slot, slotDir(main, slot), log);
+  } catch (err) {
+    log(`${slot} is not warmed: ${String(err.message).split('\n')[0]}`);
+  }
 }
 
 // Moves a detached, clean main checkout to the base, unless it holds commits that are neither in the base nor on a remote.
@@ -70,7 +82,7 @@ export function warm(cwd, { log = () => {} } = {}) {
   const config = poolConfig(main);
   const out = { created: [], refreshed: [], ran: [] };
   if (config.warm <= 0 && !config.syncMain) return out;
-  return single(main, 'warm', () => {
+  const done = single(main, 'warm', () => {
     fetchOrigin(main); // outside the lock
     if (config.syncMain) {
       const synced = withLock(main, () => syncMain(main, config, log));
@@ -115,6 +127,11 @@ export function warm(cwd, { log = () => {} } = {}) {
     warmDue(main, config, log, out.ran);
     return out;
   }, { busy: { ...out, busy: true } });
+  // An acquire that found the lock held just as this warm finished left its slot marked: take it now.
+  while (!done.busy && dueSlots(main, config).length) {
+    if (!single(main, 'warm', () => { warmDue(main, config, log, done.ran); return true; }, { busy: false })) break;
+  }
+  return done;
 }
 
 // Starts a top-up that outlives this process, logging to <pool>/warm.log; returns at once.

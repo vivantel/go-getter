@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { clockNow } from '../work/ops.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { clearEndFailed, endFailedSlots, openLog, readEndFailed, readLease } from './lease.mjs';
+import { clearEndFailed, commandIn, endFailedSlots, openLog, readEndFailed, readLease } from './lease.mjs';
 import { single, withLock } from './lock.mjs';
 import { withReleases } from './project.mjs';
 import { batchedPrs, decide } from './merged.mjs';
@@ -29,18 +29,20 @@ export function reap(cwd, options = {}) {
   return single(main, 'reap', () => run(main, options), { busy: Object.assign([], { busy: true }), waitMs: options.onlyMerged ? 15000 : 0 });
 }
 
-function run(main, { dryRun = false, prs, onlyMerged = false, log: given }) {
+function run(main, { dryRun = false, prs, onlyMerged = false, log: given, wait = true }) {
   const log = given ?? (() => {});
   const config = poolConfig(main);
   fetchOrigin(main);
   const target = baseRef(main, config);
   const now = clockNow();
-  const results = dryRun || onlyMerged ? [] : retryEnds(main, log);
+  const results = dryRun || onlyMerged ? [] : retryEnds(main, log, wait);
   const claimed = poolStatus(main, { config }).slots.filter((s) => s.state === 'claimed');
   // Settings once; the claim record is read again for each slot, since an owner may wake while this runs.
   const { settings } = ownerView(main);
   const asked = prs ?? batchedPrs(main, claimed.map((s) => s.branch).filter(Boolean));
   const look = (s) => {
+    const busy = commandIn(main, s.slot);
+    if (busy) return { merged: false, keep: busy, reason: `${busy}: its command still runs` };
     if (!existsSync(s.dir)) return { merged: false, keep: 'missing-dir', reason: 'the slot directory is gone and its lease stays; `pool doctor` drops it once nothing is lost, `pool release` frees it' };
     const d = decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, prs: asked });
     return liveOwner(main, settings, s.lease, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d))));
@@ -66,6 +68,8 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given }) {
         const lease = readLease(main, p.slot);
         // Claimed again (or released) since the decision: leave it.
         if (!lease || lease.claimedAt !== p.lease.claimedAt || lease.branch !== p.lease.branch) return { slot: p.slot, action: 'keep', keep: 'changed', reason: 'the lease changed since it was read' };
+        const busy = commandIn(main, p.slot);
+        if (busy) return { slot: p.slot, action: 'keep', keep: busy, reason: `${busy}: its command still runs` };
         // The owner may have woken since the decision.
         const still = liveOwner(main, settings, lease, p);
         if (!still.merged) return { slot: p.slot, action: 'keep', keep: still.keep, reason: still.reason };
@@ -79,7 +83,7 @@ function run(main, { dryRun = false, prs, onlyMerged = false, log: given }) {
         const claims = free(main, p.slot, lease, baseSha, { merged: !p.keepBranch, how: 'reaped', releases });
         const processes = processesIn(dir);
         return { slot: p.slot, action: 'freed', reason: p.reason, ...(processes.length && { processes }), ...(claims.length && { claims }), ...(saved && { backup: saved, saved: { files: found.dirty.length, commits: found.unpushed.length } }) };
-      }), given));
+      }), given, { wait }));
     } catch (err) {
       log(`${p.slot}: not freed: ${String(err.stderr || err.message).trim().split('\n')[0]}`);
       results.push({ slot: p.slot, action: 'keep', keep: 'error', reason: String(err.message).trim().split('\n')[0] });
@@ -95,7 +99,7 @@ function liveOwner(main, settings, lease, d) {
 }
 
 // Session ends that failed are tried again, unless the session has shown life since (`resume` and `beat` drop the mark at once).
-function retryEnds(main, log) {
+function retryEnds(main, log, wait) {
   const sessions = new Set();
   for (const slot of endFailedSlots(main)) {
     const failed = readEndFailed(main, slot);
@@ -107,7 +111,7 @@ function retryEnds(main, log) {
   const out = [];
   for (const session of sessions) {
     try {
-      for (const r of endSession(main, session, { retry: true }).slots) {
+      for (const r of endSession(main, session, { retry: true, wait }).slots) {
         const freed = r.action === 'freed';
         out.push({ slot: r.slot, action: freed ? 'freed' : 'keep', ...(!freed && { keep: r.action === 'failed' ? 'error' : 'orphaned' }), reason: `session end retried: ${r.reason}`, ...(r.claims && { claims: r.claims }) });
       }

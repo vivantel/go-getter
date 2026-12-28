@@ -112,7 +112,7 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
       let err = '';
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { err += d; });
-      return new Promise((resolve) => child.on('close', (code) => resolve({ code, out, err })));
+      return Object.assign(new Promise((resolve) => child.on('close', (code) => resolve({ code, out, err }))), { child });
     },
     pool: (verb, ...a) => fx.run(['pool', verb, ...a]),
     cleanup() { rmSync(parent, { recursive: true, force: true }); },

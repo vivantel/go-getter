@@ -131,29 +131,24 @@ export function isWarming(main, slot) {
   }
 }
 
-// A slot whose release command runs: not handed out until it returns or times out. Held by the go-getter that runs it and, should that
-// one be killed, by the command's shell for at most its time limit.
-const releasingFile = (main, slot) => path.join(poolRoot(main), 'releasing', slot);
-export const releasingPidFile = (main, slot) => `${releasingFile(main, slot)}.pid`;
-export function markReleasing(main, slot, limitMs) {
-  mkdirSync(path.dirname(releasingFile(main, slot)), { recursive: true });
-  rmSync(releasingPidFile(main, slot), { force: true });
-  writeFileSync(releasingFile(main, slot), JSON.stringify({ ...holder(), limitMs }));
+// A slot whose release or claim command is queued or runs, held by the runner process of `project.mjs`. A releasing one is not handed
+// out; neither kind is released or reaped. A marker whose process is gone says nothing.
+const busyFile = (main, kind, slot) => path.join(poolRoot(main), kind, slot);
+export function markBusy(main, kind, slot, owner) {
+  mkdirSync(path.dirname(busyFile(main, kind, slot)), { recursive: true });
+  writeFileSync(busyFile(main, kind, slot), JSON.stringify(owner));
 }
-export function clearReleasing(main, slot) {
-  rmSync(releasingFile(main, slot), { force: true });
-  rmSync(releasingPidFile(main, slot), { force: true });
-}
-export function isReleasing(main, slot) {
+export const clearBusy = (main, kind, slot) => rmSync(busyFile(main, kind, slot), { force: true });
+function isBusy(main, kind, slot) {
   try {
-    const owner = JSON.parse(readFileSync(releasingFile(main, slot), 'utf8'));
-    if (holderAlive(owner)) return true;
-    const pid = Number(readFileSync(releasingPidFile(main, slot), 'utf8'));
-    return pid > 0 && Date.now() - owner.since < owner.limitMs && holderAlive({ pid });
+    return holderAlive(JSON.parse(readFileSync(busyFile(main, kind, slot), 'utf8')));
   } catch {
     return false;
   }
 }
+export const isReleasing = (main, slot) => isBusy(main, 'releasing', slot);
+// The command still working in a claimed slot, or null.
+export const commandIn = (main, slot) => (isWarming(main, slot) ? 'warming' : isBusy(main, 'claiming', slot) ? 'claiming' : null);
 
 // A warm command that has not succeeded in a slot: `due` (not run, or cut off) or `failed`.
 const warmMarkFile = (main, slot) => path.join(poolRoot(main), 'warm-pending', slot);

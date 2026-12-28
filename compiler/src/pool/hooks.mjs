@@ -33,7 +33,7 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   if (config.only && session && !slotOf(cwd)) {
     try {
       const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.lease?.session === session && s.lease.sessionFrom !== 'call');
-      const got = held ? { path: held.dir, slot: held.slot } : acquire(main, { session });
+      const got = held ? { path: held.dir, slot: held.slot } : acquire(main, { session, wait: false });
       lines.push(`go-getter pool: this checkout is read-only for work; your slot is ${got.path}. Edit and run commands there (cd ${got.path}); name its branch with \`go-getter pool name <type/slug>\`.`);
     } catch (err) {
       lines.push(`go-getter pool: no slot for this session (${String(err.message).split('\n')[0]}); run \`go-getter pool status\`.`);
@@ -60,7 +60,7 @@ export function poolSessionEnd(cwd, payload = {}, env = process.env) {
   if (!session) return null;
   let r;
   try {
-    r = endSession(main, session);
+    r = endSession(main, session, { wait: false }); // the host may cut a hook off at any time
   } catch (err) {
     const slots = endFailedAll(main, session, err);
     r = slots.length ? { ...slots[0], slots } : { action: 'failed', reason: String(err.message).split('\n')[0], slots };

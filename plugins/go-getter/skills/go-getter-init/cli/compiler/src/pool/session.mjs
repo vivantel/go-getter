@@ -6,7 +6,7 @@ import { commandWords, unwrapWords } from '../shell.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { poolConfig } from './config.mjs';
 import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
-import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease } from './lease.mjs';
+import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease, commandIn } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { withReleases } from './project.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
@@ -149,7 +149,7 @@ export function name(cwd, branch, { slot } = {}) {
 // clean (whatever branch HEAD is on: the lease branch is never deleted). Otherwise the slot stays claimed and is marked `ended`, which
 // `status` lists as orphaned. `force` with `doBackup` archives and frees. The top-level fields are the first slot's; `slots` lists all.
 // A freed slot's entry carries `claims` when work claims were made from it (`releaseClaims`: expired ones released, live ones kept).
-export function endSession(cwd, session, { backup: doBackup = false, retry = false } = {}) {
+export function endSession(cwd, session, { backup: doBackup = false, retry = false, wait = true } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   return withReleases(main, config, (releases) => withLock(main, () => {
@@ -158,6 +158,8 @@ export function endSession(cwd, session, { backup: doBackup = false, retry = fal
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
     const end = (slot) => {
+      const busy = commandIn(main, slot);
+      if (busy) return failedEnd(main, slot, session, new Error(`${slot} is ${busy}`)); // left alone; reap ends it later
       const lease = readLease(main, slot);
       const dir = slotDir(main, slot);
       let head = null;
@@ -186,5 +188,5 @@ export function endSession(cwd, session, { backup: doBackup = false, retry = fal
       }
     });
     return { ...results[0], slots: results };
-  }));
+  }), undefined, { wait });
 }
