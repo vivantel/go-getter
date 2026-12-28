@@ -5,13 +5,13 @@ status: active
 date: 2026-12-28
 tags: [practice-packs, agent-roles, harness]
 track: process
-accepted-by: pending owner review (default applied by the run-plan agent)
+accepted-by: Sergei Strebulaev
 go-getter:
   pool-sync-main: off
   generated-by: orchestration@0.1.9
   pack-answer: pool-sync-main
   pack-option: off
-  rendered: sha256:f84b253687828b0039e6f81ffe1dbb9b9044155b7ac43bd09ea99cab281f4695
+  rendered: sha256:e3af4d14d8adaef4e30e2f513c08a71454ea1ef5bd6d0b18cb4f9ffa93768ef9
 ---
 
 ## Decision
