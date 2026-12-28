@@ -18,6 +18,10 @@ const home = fs.mkdtempSync(path.join(tmp, 'gg-home-'));
 process.env.HOME = home;
 process.env.GO_GETTER_HOME = path.join(home, 'go-getter');
 delete process.env.XDG_STATE_HOME;
+// Nor may it lend its host session to the code under test.
+delete process.env.CLAUDE_CODE_SESSION_ID;
+delete process.env.CLAUDE_PROJECT_DIR;
+delete process.env.GO_GETTER_SESSION;
 
 // A `gh` that records the call and fails, first on PATH for this process and every child, so a child that runs the real `gh`
 // (go-getter digest, metrics) is seen too. A test that wants `gh` puts its own stub ahead of this one.
