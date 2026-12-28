@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { gitRaw } from '../src/pool/git.mjs';
+import { gitRaw, isWrite } from '../src/pool/git.mjs';
 import { markWarming } from '../src/pool/lease.mjs';
 import { withLock } from '../src/pool/lock.mjs';
 import { poolFixture } from './helpers/pool-fixture.mjs';
@@ -28,6 +28,11 @@ function hungGit(how, subcommand = 'switch') {
   };
   return { fx, env, acquire };
 }
+
+test('a read-only git call is not run through the watcher', () => {
+  for (const args of [['worktree', 'list', '--porcelain'], ['branch', '--show-current'], ['branch', '--list'], ['bundle', 'verify', 'x'], ['status']]) assert.equal(isWrite(args), false, args.join(' '));
+  for (const args of [['worktree', 'add', 'x'], ['worktree', 'move', 'a', 'b'], ['branch', '-D', 'x'], ['bundle', 'create', 'x'], ['switch', 'x'], ['reset', '--hard']]) assert.equal(isWrite(args), true, args.join(' '));
+});
 
 test('a failed writing command is reported as the git command, not the watcher', (t) => {
   const fx = poolFixture();

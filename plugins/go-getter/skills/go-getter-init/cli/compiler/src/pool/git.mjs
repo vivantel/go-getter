@@ -13,6 +13,9 @@ const limit = (env = process.env) => (env.GO_GETTER_TEST_MODE === '1' && Number(
 const GRACE_MS = 5000;
 // Commands that write get SIGTERM first, so git removes its own lock files; a child process of our own can escalate, a sync call cannot.
 const WRITES = new Set(['switch', 'checkout', 'reset', 'clean', 'worktree', 'merge', 'rebase', 'cherry-pick', 'revert', 'bisect', 'am', 'branch', 'bundle', 'update-ref']);
+// The forms of those commands that only read: they run directly, the watcher costs a process start on every hook.
+const READS = { worktree: ['list'], branch: ['--show-current', '--list', '--contains', '--format'], bundle: ['verify', 'list-heads'] };
+export const isWrite = (args) => WRITES.has(args[0]) && !(READS[args[0]] ?? []).some((r) => args[1] === r || args[1]?.startsWith(`${r}=`));
 const WATCH = `const {spawn} = require('node:child_process');
 const [ms, grace, ...args] = process.argv.slice(1);
 const git = spawn('git', args, { stdio: 'inherit' });
@@ -35,7 +38,7 @@ function leftovers(cwd, args) {
 // Untrimmed output (`status --porcelain` lines start with a space).
 export function gitRaw(cwd, ...args) {
   const timeout = limit();
-  const writes = WRITES.has(args[0]);
+  const writes = isWrite(args);
   const options = { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env), killSignal: 'SIGKILL', maxBuffer: Infinity, timeout: writes ? timeout + 2 * GRACE_MS : timeout };
   try {
     return writes ? execFileSync(process.execPath, ['-e', WATCH, '--', String(timeout), String(GRACE_MS), ...args], options) : execFileSync('git', args, options);
