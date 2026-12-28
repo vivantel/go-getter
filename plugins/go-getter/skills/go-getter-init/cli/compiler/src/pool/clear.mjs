@@ -36,7 +36,7 @@ export function inheritCleared(main, config, { cwd, session, takeEmpty }) {
     const here = slotOf(cwd);
     for (const c of marked) {
       if (here?.main === main && here.slot === c.slot) give(c);
-      else if (c.lease.branch) updateLease(main, c.slot, { heirs: [...new Set([...(c.lease.heirs ?? []), session])] });
+      else if (c.lease.branch) updateLease(main, c.slot, { heirs: [session], cleared: undefined });
     }
     if (!takeEmpty || here || claims(main, config).some((c) => owns(c.lease, session))) return;
     const base = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
