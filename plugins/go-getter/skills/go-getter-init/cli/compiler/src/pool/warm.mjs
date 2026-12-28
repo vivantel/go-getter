@@ -64,15 +64,24 @@ export function warmClaimed(main, config, log, slot) {
 
 // Moves a detached, clean main checkout to the base, unless it holds commits that are neither in the base nor on a remote.
 function syncMain(main, config, log) {
+  const skip = (why) => {
+    log(`main checkout not moved: ${why}`);
+    return null;
+  };
   try {
-    if (tryGit(main, 'symbolic-ref', '-q', 'HEAD') !== null || operations(main).length || gitRaw(main, 'status', '--porcelain', '-uall')) return null;
+    const branch = tryGit(main, 'symbolic-ref', '-q', '--short', 'HEAD');
+    if (branch !== null) return skip(`it is on branch ${branch}`);
+    const busy = operations(main);
+    if (busy.length) return skip(`it has a ${busy[0].op} in progress`);
     const sha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
-    if (git(main, 'rev-parse', 'HEAD') === sha || git(main, 'rev-list', 'HEAD', '--not', sha, '--remotes')) return null;
+    if (git(main, 'rev-parse', 'HEAD') === sha) return null;
+    // Untracked files stay where they are: the checkout itself refuses to write over one.
+    if (gitRaw(main, 'status', '--porcelain', '--untracked-files=no')) return skip('it has changes to tracked files');
+    if (git(main, 'rev-list', 'HEAD', '--not', sha, '--remotes')) return skip('it holds commits that are neither in the base nor on a remote');
     git(main, 'checkout', '-q', '--detach', '--no-overwrite-ignore', sha);
     return sha;
   } catch (err) {
-    log(`main checkout not moved: ${String(err.stderr || err.message).trim().split('\n')[0]}`);
-    return null;
+    return skip(String(err.stderr || err.message).trim().split('\n')[0]);
   }
 }
 
