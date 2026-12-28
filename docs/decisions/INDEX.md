@@ -214,6 +214,9 @@ id,title,tags,status
 0237-run-context-calls,"A run hands over after a number of its own tool calls","practice-packs, hooks",active
 0238-approval-belongs-to-the-repository-and-covers-what-a-step-bounds,"A plan approval belongs to the repository, not the checkout, and its hash covers what a step bounds","hooks, enforcement, roadmap",active
 0239-pool-prune-after,"Pool backups and moved-aside directories are pruned after `none` days","practice-packs, agent-roles, harness",active
+0240-pool-on-claim,"The pool runs `none` when a slot is claimed","practice-packs, agent-roles, harness",active
+0241-pool-on-release,"The pool runs `none` when a slot is freed","practice-packs, agent-roles, harness",active
+0242-pool-sync-main,"Moving the main checkout to the base on warm is off","practice-packs, agent-roles, harness",active
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
