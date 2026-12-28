@@ -11,7 +11,7 @@ import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
 
-const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release <slot> [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
+const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release [<slot>] [--expect <branch|->] [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
 
 // The background runs write to a log file: each line there says when.
 const stamped = (line) => (process.env.GO_GETTER_POOL_LOG === '1' ? `${new Date().toISOString()} ${line}` : line);
@@ -30,7 +30,8 @@ export default function poolCommand({ args }) {
       return 0;
     }
     if (sub === 'release') {
-      const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect');
+      // With no slot named, the one this directory is in.
+      const target = rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--expect') ?? slotOf(process.cwd())?.slot;
       if (!target) throw Object.assign(new Error(USAGE), { usage: true });
       const done = release(process.cwd(), target, { force: rest.includes('--force'), backup: rest.includes('--backup'), expect: flag('--expect') });
       // Only this command ends the slot's run: a session end, `reap` and `ship` free slots whose run is still being worked.

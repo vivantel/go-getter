@@ -7,7 +7,7 @@ import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
 import { withLock } from './pool/lock.mjs';
 import { callerSession } from './pool/caller.mjs';
-import { prMerged, pullRequests, squashMerged } from './pool/merged.mjs';
+import { isLanded, prMerged, squashMerged } from './pool/merged.mjs';
 import { poolConfig } from './pool/config.mjs';
 import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } from './pool/slots.mjs';
 import { baseRef, poolStatus } from './pool/state.mjs';
@@ -247,9 +247,7 @@ function releasePoolSlot(main, self) {
   if (found.operations.length) return kept(`${describeWork(found)}: the work stays in ${slot.slot}`);
   if (found.dirty.length) return kept(`${found.dirty.length} uncommitted files stay in ${slot.slot}`);
   const head = git(slot.dir, 'rev-parse', 'HEAD');
-  const inBase = () => tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null || squashMerged(main, head, target);
-  const atPrHead = () => self.branch && (pullRequests(main, self.branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head);
-  if (!atPrHead() && !inBase()) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
+  if (!isLanded(main, self.branch, head, target)) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
   releaseSlot(main, slot.slot, { landed: head });
   return { main, path: self.path, branch: self.branch, released: true, slot: slot.slot };
 }
