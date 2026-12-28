@@ -7,6 +7,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
+import { callerSession } from './caller.mjs';
 import { backupDir, clearWarmMark, corruptLease, commandIn, dropLease, ensurePoolRoot, isRecorded, isReleasing, makingSlot, readLease, readWarmMark, recordSlot, setWarmMark, updateLease, writeLease } from './lease.mjs';
 import { baseRef, classify, mainCheckout, operations, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
@@ -19,8 +20,10 @@ import { git as run, gitRaw as runRaw, tryGit as tryRun } from './git.mjs';
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
 // Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
-export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION || undefined, log = warnDefault, wait = true } = {}) {
-  if (!branch && !session) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
+export function acquire(cwd, { branch, session: given, log = warnDefault, wait = true } = {}) {
+  // A slot with no branch is asked for by name: the host's id alone does not claim one.
+  if (!branch && !given && !process.env.GO_GETTER_SESSION) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
+  const session = callerSession(given) ?? undefined;
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   if (branch && !new RegExp(config.branchPattern).test(branch)) throw new Error(`branch "${branch}" does not match the pool's branch pattern ${config.branchPattern}`);

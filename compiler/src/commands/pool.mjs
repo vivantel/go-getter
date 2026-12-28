@@ -6,6 +6,7 @@ import { reap, reapInBackground } from '../pool/reap.mjs';
 import { endSession, name, resume, slotOf } from '../pool/session.mjs';
 import { readLease } from '../pool/lease.mjs';
 import { adopt, outside, remove } from '../pool/adopt.mjs';
+import { callerSession } from '../pool/caller.mjs';
 import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
@@ -103,7 +104,7 @@ export default function poolCommand({ args }) {
     }
     if (sub === 'status') {
       const s = poolStatus(process.cwd());
-      const mine = rest.includes('--mine') ? (flag('--session') ?? process.env.GO_GETTER_SESSION ?? (slotOf(process.cwd()) && readLease(s.main, slotOf(process.cwd()).slot)?.session)) : undefined;
+      const mine = rest.includes('--mine') ? (callerSession(flag('--session')) ?? (slotOf(process.cwd()) && readLease(s.main, slotOf(process.cwd()).slot)?.session)) : undefined;
       if (rest.includes('--mine') && !mine) throw new Error('pool status --mine: give --session <id> (or run it in a slot that records one)');
       const shown = mine ? s.slots.filter((x) => x.lease?.session === mine) : s.slots;
       const slots = shown.map((x) => ({ slot: x.slot, state: x.state, ...(x.warming && { warming: true }), ...(x.releasing && { releasing: true }), ...(x.warmFailed && { warmFailed: true }), ...(x.reason && { reason: x.reason }), ...(x.files && { files: x.files }), ...(x.owner && { owner: x.owner }), ...(x.orphaned && { orphaned: x.orphaned }), ...(x.branch && { branch: x.branch }), ...(x.flag && { flag: x.flag, head: x.head }) }));

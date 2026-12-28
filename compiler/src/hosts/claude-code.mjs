@@ -26,6 +26,9 @@ const parse = (text) => { try { return JSON.parse(text); } catch { return null; 
 export default {
   describe: () => ({ host: 'claude-code', kind: 'adapter', hookFile: HOOK_FILE, instructionFile: 'CLAUDE.md', selfPlugin: true, owned: ['.claude/agents/', HOOK_FILE, 'CLAUDE.md'], shared: [HOOK_FILE] }),
 
+  // { env } -> { session, projectDir }: what a command run by this host can know of its caller. Both reach shell commands and hooks.
+  callerContext: ({ env }) => ({ session: env.CLAUDE_CODE_SESSION_ID || null, projectDir: env.CLAUDE_PROJECT_DIR || null }),
+
   // { roster, role, route, capabilities } -> { content }. `route` is the cost-routing default { model, effort } or null.
   agent({ roster, role, route, capabilities }) {
     if (!capabilities?.agents) return { missing: 'agents' };
