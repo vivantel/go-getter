@@ -2,6 +2,7 @@
 // the owner (pid plus the process's start stamp) is written inside, so a holder that died is taken over at once instead of waited out.
 // A lock with no readable owner (a holder from before owners were written, or one caught between mkdir and the write) falls back to
 // the age rule: older than STALE_MS belongs to a process that died. The start stamp (Linux /proc) tells a reused pid from the holder.
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { git } from './git.mjs';
@@ -59,15 +60,48 @@ export function lockPath(main, name = 'worktree') {
   return path.resolve(main, git(main, 'rev-parse', '--git-common-dir'), `go-getter-${name}.lock`);
 }
 
-// Removes a lock judged dead. The rename is atomic, so of several contenders one wins; the winner checks what it moved, because a
-// contender that judged the same dead lock may have replaced it with a live one in between, which is then put back.
+// Its recorded owner is gone, or it has none and is past the age rule.
+function stale(dir) {
+  const dead = ownerDead(dir);
+  return dead === true || (dead === null && Date.now() - statSync(dir).mtimeMs > STALE_MS);
+}
+
+// Which lock this is: a later one at the same path reads differently.
+function identity(lock) {
+  const { ino, mtimeMs } = statSync(lock);
+  const owner = readOwner(lock);
+  return createHash('sha1').update(owner ? JSON.stringify(owner) : `${ino}:${mtimeMs}`).digest('hex').slice(0, 12);
+}
+
+// Removes a lock judged dead. Only the holder of the takeover claim for that very lock may move it, and it looks again once it holds
+// the claim: nobody else can have replaced the lock in between, so a live lock is never moved. A claim left by a crash is passed by the
+// next number; all go once the lock is gone, and a late contender then finds another lock at the path and leaves it.
 function takeOver(lock) {
-  const tomb = `${lock}.dead-${process.pid}-${Date.now()}`;
-  renameSync(lock, tomb);
-  if (ownerDead(tomb) === false) {
-    try { renameSync(tomb, lock); return; } catch { /* a third lock took its place: the live holder's work is unguarded; nothing safe is left to do */ }
+  const seen = identity(lock);
+  if (!stale(lock)) return;
+  const claim = (n) => `${lock}.take-${seen}-${n}`;
+  let n = 0;
+  for (;; n++) {
+    try {
+      mkdirSync(claim(n));
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      if (!stale(claim(n))) return;
+    }
   }
-  rmSync(tomb, { recursive: true, force: true });
+  let gone = false;
+  try {
+    writeFileSync(path.join(claim(n), 'owner'), JSON.stringify(holder()));
+    if (identity(lock) === seen) {
+      const tomb = `${lock}.dead-${process.pid}-${Date.now()}`;
+      renameSync(lock, tomb);
+      rmSync(tomb, { recursive: true, force: true });
+      gone = true;
+    }
+  } finally {
+    for (let i = gone ? 0 : n; i <= n; i++) rmSync(claim(i), { recursive: true, force: true });
+  }
 }
 
 export function withLock(main, fn, { waitMs = 15000, name } = {}) {
@@ -83,8 +117,7 @@ export function withLock(main, fn, { waitMs = 15000, name } = {}) {
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
       try {
-        const dead = ownerDead(lock);
-        if (dead === true || (dead === null && Date.now() - statSync(lock).mtimeMs > STALE_MS)) takeOver(lock);
+        if (stale(lock)) takeOver(lock);
       } catch { /* released or removed by another process */ }
       if (Date.now() > deadline) throw Object.assign(new Error(heldBy(lock)), { code: 'LOCK_HELD', lock });
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);

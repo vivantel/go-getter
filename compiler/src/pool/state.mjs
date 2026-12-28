@@ -96,6 +96,17 @@ export function whyNotFree(dir, config, base, { head, baseSha } = {}) {
   return null;
 }
 
+// How many files of a slot hold uncommitted work (scratch aside); 0 when it cannot be read.
+export function changes(dir, config) {
+  if (!existsSync(dir)) return 0;
+  try {
+    return raw(dir, 'status', '--porcelain', '-uall').split('\n').filter((l) => l && !(l.startsWith('??') && isScratch(l.slice(3).replace(/^"|"$/g, ''), config.scratch))).length;
+  } catch (err) {
+    if (err.code === 'ETIMEDOUT') throw err;
+    return 0;
+  }
+}
+
 const warmFailed = (main, slot) => (readWarmMark(main, slot) === 'failed' ? { warmFailed: true } : {});
 
 export function classify(main, config, n, { trees = listWorktrees(main), base = baseRef(main, config), baseSha, view } = {}) {
