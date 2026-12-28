@@ -7,6 +7,9 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
+import { callerSession, namedSession } from './caller.mjs';
+import { isLanded } from './merged.mjs';
+import { ownerOf } from './owner.mjs';
 import { backupDir, clearWarmMark, corruptLease, commandIn, dropLease, ensurePoolRoot, isRecorded, isReleasing, makingSlot, readLease, readWarmMark, recordSlot, setWarmMark, updateLease, writeLease } from './lease.mjs';
 import { baseRef, classify, mainCheckout, operations, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
@@ -19,8 +22,10 @@ import { git as run, gitRaw as runRaw, tryGit as tryRun } from './git.mjs';
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
 // Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
-export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION || undefined, log = warnDefault, wait = true } = {}) {
-  if (!branch && !session) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
+export function acquire(cwd, { branch, session: given, log = warnDefault, wait = true } = {}) {
+  // A slot with no branch is asked for by name: the host's id alone does not claim one.
+  if (!branch && !given && !process.env.GO_GETTER_SESSION) throw new Error('pool acquire: give --branch <name> or --session <id> (both name the slot for the session)');
+  const session = callerSession(given) ?? undefined;
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   if (branch && !new RegExp(config.branchPattern).test(branch)) throw new Error(`branch "${branch}" does not match the pool's branch pattern ${config.branchPattern}`);
@@ -33,7 +38,7 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     setWarmMark(main, slot, 'due');
     return true;
   };
-  const take = (releases) => {
+  const take = (releases, passed = new Set()) => {
     dropGone(releases);
     run(main, 'worktree', 'prune'); // a registered worktree whose directory is gone would make `worktree add` refuse
     // Leases only: the state of a slot is read when it is a candidate, never of every slot.
@@ -42,8 +47,11 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     const own = all.find((s) => s.lease && session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.lease.branch === branch));
     // Coming back is a sign of life: without it a reap could free the slot just handed back.
     if (own) {
+      // Sibling agents share the host's id: it does not hand one of them another's unsaved work.
+      const found = branch && !namedSession(given) && existsSync(own.dir) ? unsaved(own.dir, run(main, 'rev-parse', `${baseRef(main, config)}^{commit}`)) : null;
+      if (found && holdsWork(found)) throw new Error(`branch "${branch}" already exists; ${own.slot} already holds ${branch} with ${describeWork(found)} (${own.dir}); continue there if the work is yours, or take another branch`);
       const heartbeatAt = clockNow().toISOString();
-      updateLease(main, own.slot, { heartbeatAt });
+      updateLease(main, own.slot, { heartbeatAt, ...tipNow(own.dir) });
       return { got: { slot: own.slot, path: own.dir, ...own.lease, heartbeatAt }, warm: owesWarm(own.slot, false) };
     }
     // A branch a slot still holds is refused; one left behind by a released slot is resumed (release never deletes branches).
@@ -58,7 +66,7 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     let target = null;
     let cold = null;
     let unwarmed = null;
-    for (const s of all.filter((x) => !x.lease && x.n <= config.size)) {
+    for (const s of all.filter((x) => !x.lease && x.n <= config.size && !passed.has(x.slot))) {
       const found = classify(main, config, s.n, { trees, base });
       seen.push(found);
       if (found.releasing) continue;
@@ -84,14 +92,22 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     ensurePoolRoot(main);
     mkdirSync(slotsRoot(main), { recursive: true });
     const warm = owesWarm(target.slot, target.state === 'cold');
-    if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
-    else run(target.dir, 'checkout', '-q', '--detach', baseSha);
-    if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
+    try {
+      if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
+      else run(target.dir, 'checkout', '-q', '--detach', baseSha);
+      if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
+    } catch (err) {
+      // A lock left in this one slot says nothing about the next candidate; any other failure would repeat there.
+      if (!/index\.lock': File exists/.test(String(err.stderr))) throw err;
+      log(`pool: ${target.slot} is index-locked; trying another slot`);
+      return take(releases, passed.add(target.slot));
+    }
     let worker = null;
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(target.dir)); } catch { /* no identity: the lease records none */ }
     const claimedAt = clockNow().toISOString();
-    const record = { branch: branch ?? null, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: baseSha, session: session ?? null, worker, workerKind };
+    const tip = run(target.dir, 'rev-parse', 'HEAD');
+    const record = { tip, branch: branch ?? null, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: baseSha, session: session ?? null, worker, workerKind };
     writeLease(main, target.slot, record);
     return { got: { slot: target.slot, path: target.dir, ...record }, warm, fresh: true };
   };
@@ -118,6 +134,12 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     return ready(attempt());
   }
 }
+
+// What the slot's HEAD is as it is handed out: what had landed by then proves nothing about work started after (see reap).
+export const tipNow = (dir) => {
+  const tip = existsSync(dir) ? tryRun(dir, 'rev-parse', 'HEAD') : null;
+  return tip ? { tip } : {};
+};
 
 // `status -z` entries as "XY path": names are never quoted or escaped, and a rename's old name (a field of its own) is dropped.
 function statusEntries(dir) {
@@ -245,13 +267,30 @@ export function free(main, slot, lease, baseSha, { merged = false, how = 'releas
   return claims;
 }
 
+// The HEAD of a slot whose unpushed commits have landed (a squash merge leaves them on no remote branch), or undefined. Asked before
+// the lock is taken: it fetches and may call `gh`.
+function landedHead(main, config, slot) {
+  const dir = slotDir(main, slot);
+  if (!existsSync(dir)) return undefined;
+  const lease = readLease(main, slot);
+  const look = () => unsaved(dir, lease?.base ?? run(main, 'rev-parse', `${baseRef(main, config)}^{commit}`));
+  const found = look();
+  if (!found.unpushed.length || found.dirty.length || found.operations.length) return undefined;
+  fetchOrigin(main);
+  const head = run(dir, 'rev-parse', 'HEAD');
+  const branch = lease?.branch ?? tryRun(dir, 'branch', '--show-current');
+  return isLanded(main, branch, head, baseRef(main, config)) ? head : undefined;
+}
+
 // Frees a claimed slot: refuses unsaved or unique work unless forced; `backup` archives it first (and implies force). `landed` is a
-// HEAD the caller has proved merged: its unpushed commits are not unique work.
+// HEAD the caller has proved merged: its unpushed commits are not unique work, and the merge, not the owner, ends the claim.
+// A live claim of another session is released only by a caller who names what it holds (`expect`) or forces it.
 export function release(cwd, target, { force = false, backup: doBackup = false, expect, landed } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   const slot = path.basename(target);
   if (!/^pool-\d+$/.test(slot)) throw new Error(`"${target}" is not a pool slot`);
+  const proven = landed ?? (force || doBackup ? undefined : landedHead(main, config, slot));
   return withReleases(main, config, (releases) => withLock(main, () => {
     if (isReleasing(main, slot)) throw new Error(`${slot} is releasing; its release command has not ended`);
     // Resetting it under a running warm or claim command would take its files away mid-use, --force or not.
@@ -265,6 +304,9 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     const holds = lease ? lease.branch ?? null : head;
     // --expect <branch|-> names what the caller believes the slot holds (`-` for an unnamed slot); a mismatch refuses, --force included.
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
+    if (lease?.session && lease.sessionFrom !== 'call' && !force && expect === undefined && !landed && !lease.ended && lease.session !== callerSession() && ownerOf(main, lease).state === 'live') {
+      throw new Error(`${slot} is held by another session that is alive (session ${lease.session}); it releases the slot itself. If you mean to release it anyway, name what it holds with --expect ${holds ?? '-'}, or use --force`);
+    }
     if (!lease) {
       // Lost lease (row 40): say what the slot holds; free it only when that loses nothing.
       // A corrupt lease with no directory behind it has nothing to lose: releasing it is its way back.
@@ -272,6 +314,7 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
       // Not the pool's to reset, --force included: it may be another tool's claim.
       if (existsSync(dir) && !isRecorded(main, slot, dir)) throw new Error(`${slot} is not a slot the pool made; take it in with "go-getter pool adopt ${slot}" (add --free for a clean, detached one with nothing outside the base)`);
       const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
+      if (proven && found.unpushed.length && run(dir, 'rev-parse', 'HEAD') === proven) found.unpushed = [];
       const lost = holdsWork(found);
       if (lost && !force && !doBackup) throw new Error(`${slot} holds no lease; HEAD is ${head ?? 'detached'} with ${describeWork(found)}; commit and push it, or use --backup or --force`);
       const saved = lost && doBackup ? backup(main, slot, dir, baseSha, found) : null;
@@ -279,7 +322,7 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
       return { slot, path: dir, branch: head, backup: saved, lostLease: true, claims };
     }
     const found = existsSync(dir) ? unsaved(dir, lease.base ?? baseSha) : { dirty: [], unpushed: [] };
-    if (landed && found.unpushed.length && run(dir, 'rev-parse', 'HEAD') === landed) found.unpushed = [];
+    if (proven && found.unpushed.length && run(dir, 'rev-parse', 'HEAD') === proven) found.unpushed = [];
     const lost = holdsWork(found);
     let saved = null;
     if (lost && !force && !doBackup) throw new Error(`${slot} holds work that exists nowhere else (${describeWork(found)}); commit and push it, or use --backup or --force`);

@@ -53,7 +53,9 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
   git(main, 'remote', 'set-head', 'origin', '-a');
 
   const slot = (n) => path.join(slots, `pool-${pad(n)}`);
-  const cliEnv = (env) => ({ ...process.env, ...ident, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_FAKE_STATE: ghState, GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base, claimGraceSeconds: 600, sessionTtlSeconds: 43200, ...config }), ...env });
+  // The session running the tests must not name the callers inside them.
+  const { CLAUDE_CODE_SESSION_ID, CLAUDE_PROJECT_DIR, GO_GETTER_SESSION, ...inherited } = process.env;
+  const cliEnv = (env) => ({ ...inherited, ...ident, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_FAKE_STATE: ghState, GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base, claimGraceSeconds: 600, sessionTtlSeconds: 43200, ...config }), ...env });
   const fx = {
     parent, origin, main, slots, base, git, slot,
     leaseFile: (n) => path.join(main, '.go-getter', 'pool', 'leases', `pool-${pad(n)}.json`),

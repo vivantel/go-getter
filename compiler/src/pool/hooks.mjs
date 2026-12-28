@@ -1,10 +1,13 @@
 // The pool's session hooks (guardrail release-the-slot-when-work-is-done): session start gives an unnamed slot (when `pool-only` is set) and
 // starts a reap and a warm top-up detached; session end frees the session's finished slot and says what it did. Neither blocks, neither throws.
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
-import { beat, endFailedAll, endSession, resume, slotOf } from './session.mjs';
+import { forgetPools, heldPools } from './held.mjs';
+import { beat, endFailedAll, endSession, homeOf, recordEnd, resume, slotOf } from './session.mjs';
+import { openLog } from './lease.mjs';
 import { acquire, claimsNote } from './slots.mjs';
 import { mainCheckout, poolStatus } from './state.mjs';
 import { warmInBackground } from './warm.mjs';
@@ -13,7 +16,7 @@ const cliPath = () => fileURLToPath(new URL('../../bin/go-getter.mjs', import.me
 const background = (env = process.env) => !(env.GO_GETTER_TEST_MODE === '1' && env.GO_GETTER_POOL_NO_BG === '1');
 
 // Text for the session's context, or ''. `cwd` is where the session started.
-export function poolSessionStart(cwd, payload = {}, env = process.env) {
+export function poolSessionStart(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
   let main;
   let config;
   try {
@@ -28,7 +31,7 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   if (session) {
     try { resume(main, session); } catch { /* reap sees the next heartbeat */ }
     // Beaten before the reap below starts: a resumed session's slot may have been silent past the session ttl.
-    try { beat(cwd, payload); } catch { /* the first tool call beats again */ }
+    try { beat(cwd, payload, { home }); } catch { /* the first tool call beats again */ }
   }
   if (config.only && session && !slotOf(cwd)) {
     try {
@@ -47,20 +50,47 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   return lines.join('\n');
 }
 
+// Outlives the hook, in a process group of its own. It takes only the slots still marked: a session that came back keeps them.
+function endInBackground(main, session) {
+  const fd = openLog(main, 'end.log');
+  spawn(process.execPath, [cliPath(), 'pool', 'end-session', session, '--marked'], { cwd: main, env: { ...process.env, GO_GETTER_POOL_LOG: '1' }, detached: true, stdio: ['ignore', fd, fd] }).unref();
+}
+
+const CONTINUES = ['clear', 'resume'];
+
 // What the session end did, for the host's log: { action, slot?, line }, or null when the pool is off or the session held nothing.
-export function poolSessionEnd(cwd, payload = {}, env = process.env) {
-  let main;
+// The session's slots are looked for where the session is, where it started (`home`) and in every other repository it worked in.
+export function poolSessionEnd(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
+  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
+  if (!session) return null;
+  // A cleared or switched session goes on in the same terminal, with its shell and maybe work in the slot: nothing has ended for the
+  // pool. The claim lapses by the usual rules.
+  if (CONTINUES.includes(payload.reason)) return null;
+  const from = homeOf(home);
+  const pools = new Set([homeOf(cwd), from, ...heldPools(from, session)].filter(Boolean));
+  const ended = [...pools].map((main) => endPool(main, session, env)).filter(Boolean);
+  forgetPools(from, session); // a failed end is marked in its own pool, which retries it
+  if (!ended.length) return null;
+  if (ended.length === 1) return ended[0];
+  return { ...ended[0], slots: ended.flatMap((r) => r.slots), line: ended.map((r) => r.line).join('\n') };
+}
+
+function endPool(main, session, env) {
   try {
-    main = mainCheckout(cwd);
     if (!poolConfig(main, env).enabled) return null;
   } catch {
     return null;
   }
-  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
-  if (!session) return null;
   let r;
   try {
-    r = endSession(main, session, { wait: false }); // the host may cut a hook off at any time
+    // The host cuts a session end off after a second or two: record it, and leave the git work to a process it does not wait for.
+    const slots = recordEnd(main, session);
+    if (env.GO_GETTER_TEST_MODE === '1' && env.GO_GETTER_POOL_CRASH === 'end-recorded') process.exit(99);
+    if (slots.length && background(env)) {
+      endInBackground(main, session);
+      return { session, action: 'pending', slots: slots.map((slot) => ({ slot })), line: `go-getter pool: ${slots.join(', ')}: the session end is recorded and runs in the background (log: .go-getter/pool/end.log)` };
+    }
+    r = endSession(main, session, { wait: false });
   } catch (err) {
     const slots = endFailedAll(main, session, err);
     r = slots.length ? { ...slots[0], slots } : { action: 'failed', reason: String(err.message).split('\n')[0], slots };

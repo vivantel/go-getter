@@ -6,9 +6,10 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
 import { withLock } from './pool/lock.mjs';
-import { prMerged, pullRequests, squashMerged } from './pool/merged.mjs';
+import { callerSession, namedSession } from './pool/caller.mjs';
+import { isLanded, prMerged, squashMerged } from './pool/merged.mjs';
 import { poolConfig } from './pool/config.mjs';
-import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } from './pool/slots.mjs';
+import { acquire, describeWork, holdsWork, release as releaseSlot, tipNow, unsaved } from './pool/slots.mjs';
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
@@ -88,19 +89,23 @@ export function poolMode(main) {
 function resumeSlot(main, slug, name, session) {
   const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
   if (!held) return null;
-  // One owner: a live slot of another session is refused, however that session was recorded (one from a tool call may be a
-  // bystander's, which frees nothing, but may as well be the owner's). With an id missing there is nothing to compare.
-  const caller = session || process.env.GO_GETTER_SESSION || null;
+  // One owner: a live slot that names a session is handed to that session only, and a slot that names none is not handed to a caller
+  // that has one, however the session was recorded. With no id on either side there is nothing to compare.
+  const caller = callerSession(session);
   const owner = held.lease.session;
   const over = held.owner.state !== 'live' || Boolean(held.lease.ended);
-  if (caller && owner && caller !== owner && !over) {
-    throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (session ${owner}, ${held.dir}); only that session resumes it (go-getter worktree new ${slug} --branch ${name}, with its own --session) or releases it (go-getter pool release ${held.slot}), and it can be taken over once that session has been silent past its lease; take another branch, or stop and ask the owner to release it`), { code: WORKTREE_CLAIMED });
+  const same = Boolean(caller && caller === owner);
+  // A session recorded from a tool call may be a bystander's: it does not shut out a caller with no id.
+  const byCall = held.lease.sessionFrom === 'call';
+  if (!over && !same && (caller || (owner && !byCall))) {
+    throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (${owner ? `session ${owner}` : 'no session id recorded'}, ${held.dir}); only that session resumes it; take another branch, or stop and ask the owner to release it (go-getter pool release ${held.slot} --expect ${name}). It can be taken over once that session has been silent past its lease`), { code: WORKTREE_CLAIMED });
   }
   // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
-  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
+  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before. A caller that names the owning session
+  // itself is no second caller; the host's id is not enough, since sibling agents share it.
   const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
   const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
-  if (holdsWork(found)) {
+  if (holdsWork(found) && !(same && namedSession(session) && !byCall)) {
     const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
     throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
   }
@@ -115,14 +120,14 @@ function resumeSlot(main, slug, name, session) {
       worker = { worker: null, workerKind: null };
     }
   }
-  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
+  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...tipNow(held.dir), ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
   return { path: held.dir, branch: name, slot: held.slot, existing: true };
 }
 
 function newPoolWorktree(main, slug, branch, from, session) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
-  const caller = session || process.env.GO_GETTER_SESSION;
+  const caller = callerSession(session) ?? undefined;
   if (caller) resume(main, caller); // the session is back: a failed end of it is not retried
   // Check, re-check and takeover under one lock, so two callers cannot both resume a slot and a reap or release cannot come between.
   const resumed = withLock(main, () => resumeSlot(main, slug, name, session));
@@ -244,9 +249,7 @@ function releasePoolSlot(main, self) {
   if (found.operations.length) return kept(`${describeWork(found)}: the work stays in ${slot.slot}`);
   if (found.dirty.length) return kept(`${found.dirty.length} uncommitted files stay in ${slot.slot}`);
   const head = git(slot.dir, 'rev-parse', 'HEAD');
-  const inBase = () => tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null || squashMerged(main, head, target);
-  const atPrHead = () => self.branch && (pullRequests(main, self.branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head);
-  if (!atPrHead() && !inBase()) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
+  if (!isLanded(main, self.branch, head, target)) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
   releaseSlot(main, slot.slot, { landed: head });
   return { main, path: self.path, branch: self.branch, released: true, slot: slot.slot };
 }

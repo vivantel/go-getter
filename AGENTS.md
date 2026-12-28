@@ -22,8 +22,6 @@ Read the guardrails in `docs/guardrails/` before changing code they govern.
 
 Branches, commits and PRs follow `docs/skills/working-a-change.md` (pack `git-workflow`: `type/slug` branches, no work on `master`, Conventional Commit titles, squash merge with green CI). Add `Refs:` trailers to the `docs/` artifacts a change implements.
 
-- One git worktree per parallel task: `git worktree add ../go-getter-wt/<slug> -b <branch>`.
-
 Before every PR (use this repo's own go-getter plugin skills):
 
 1. `go-getter:capture` — record new decisions/facts, flag contradictions and doc drift from the work.

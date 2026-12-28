@@ -111,6 +111,6 @@ for (const [kind, answer] of [['warming', 'warmCommand'], ['claiming', 'onClaim'
     assert.equal(fx.readLease(1).session, 's1');
     writeFileSync(at('go'), '');
     assert.equal((await acquiring).code, 0);
-    ok('release', 'pool-01');
+    ok('release', 'pool-01', '--expect', '-'); // this caller is not session s1
   });
 }

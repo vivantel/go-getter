@@ -27,6 +27,15 @@ export function prMerged(main, branch) {
   }
 }
 
+// Is all that `head` holds already in `target`? A merged pull request of `branch` has this very head, or the base has its commits or
+// their patch (a squash merge). What `ship`, `pr` and `release` accept as landed. A patch match ignores whitespace, so it counts only
+// while `branch` holds `head`: the commits stay whatever the match missed.
+export function isLanded(main, branch, head, target) {
+  return Boolean(branch && (pullRequests(main, branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head))
+    || tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null
+    || Boolean(branch && tryGit(main, 'merge-base', '--is-ancestor', head, `refs/heads/${branch}`) !== null && squashMerged(main, head, target));
+}
+
 // Every pull request with this head, any state: [{number, state, headRefOid, mergedAt}], or null when `gh` cannot be asked.
 export function pullRequests(main, branch) {
   try {
@@ -77,6 +86,11 @@ function ghServes(main) {
   });
 }
 
+// Did the branch ever get a commit of its own? Read from the reflog's words: a branch created, fast-forwarded or reset holds none.
+// Without a reflog nothing says so.
+const OWN_COMMIT = /^(commit|cherry-pick|revert|am)\b|^(merge|pull)\b.*: Merge made/;
+const hasOwnCommits = (main, branch) => (tryGit(main, 'reflog', 'show', '--format=%gs', `refs/heads/${branch}`) ?? '').split('\n').some((line) => OWN_COMMIT.test(line));
+
 // Decides one claimed slot. `lease` is its lease, `dir` its worktree, `target` the base ref, `now` a Date.
 // Returns { merged: true, reason } or { merged: false, keep: 'open-pr' | 'closed-unmerged' | 'unknown-pr' | 'not-merged' | 'session' | 'young' | 'idle', reason }.
 export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds, prs = pullRequests }) {
@@ -102,9 +116,10 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
     if (tryGit(dir, 'cherry', target, 'HEAD')?.split('\n').filter(Boolean).every((l) => l.startsWith('-'))) return { merged: true, reason: 'branch ref gone and its patches are in the base' };
     return { merged: false, keep: closed ? 'closed-unmerged' : 'not-merged', reason: 'branch ref gone and its commits are not in the base' };
   }
-  const moved = tip !== lease.base;
-  if (moved) {
-    if (tryGit(main, 'merge-base', '--is-ancestor', tip, target) !== null) return { merged: true, reason: `ancestor of ${target}` };
+  // A tip in the base proves a merge only of commits the branch made: one left behind, or fast-forwarded, sits there having done nothing.
+  const ancestor = tip !== lease.base && tryGit(main, 'merge-base', '--is-ancestor', tip, target) !== null;
+  if (tip !== lease.base && !(ancestor && !hasOwnCommits(main, branch))) {
+    if (ancestor) return { merged: true, reason: `ancestor of ${target}` };
     if (squashMerged(main, branch, target)) return { merged: true, reason: closed ? `closed pull request #${closed.number}; its patch is in ${target}` : `patch-equivalent to ${target} (squash)` };
     if (closed) return { merged: false, keep: 'closed-unmerged', reason: `pull request #${closed.number} was closed without merging` };
     // A deleted remote branch says the work was merged or abandoned; only the pull request tells which. Without it, keep.
@@ -114,7 +129,7 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
     if (gone) return { merged: false, keep: 'not-merged', reason: `remote branch deleted, but its work is not in ${target}` };
     return { merged: false, keep: 'not-merged', reason: `not merged into ${target}` };
   }
-  // Still at its creation commit: nothing to merge; idle slots are reclaimed only after the session TTL.
+  // No work of its own: nothing to merge; idle slots are reclaimed only after the session TTL.
   // `ageOnly`: age proves no merge, so `reap` keeps such a slot when it holds unsaved work.
   if (age >= ttlSeconds) return { merged: true, ageOnly: true, reason: 'no work since the claim, past the session ttl' };
   return { merged: false, keep: 'idle', reason: 'no work yet; kept until the session ttl' };

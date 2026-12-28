@@ -26,6 +26,9 @@ const parse = (text) => { try { return JSON.parse(text); } catch { return null; 
 export default {
   describe: () => ({ host: 'claude-code', kind: 'adapter', hookFile: HOOK_FILE, instructionFile: 'CLAUDE.md', selfPlugin: true, owned: ['.claude/agents/', HOOK_FILE, 'CLAUDE.md'], shared: [HOOK_FILE] }),
 
+  // { env } -> { session, projectDir }: what a command run by this host can know of its caller. Both reach shell commands and hooks.
+  callerContext: ({ env }) => ({ session: env.CLAUDE_CODE_SESSION_ID || null, projectDir: env.CLAUDE_PROJECT_DIR || null }),
+
   // { roster, role, route, capabilities } -> { content }. `route` is the cost-routing default { model, effort } or null.
   agent({ roster, role, route, capabilities }) {
     if (!capabilities?.agents) return { missing: 'agents' };
@@ -42,12 +45,14 @@ export default {
       extraKnownMarketplaces: { ...current.extraKnownMarketplaces, [plugin.marketplace]: { source: { source: 'github', repo: plugin.repo, ref: `v${plugin.version}` } } },
       enabledPlugins: { ...current.enabledPlugins, [`go-getter@${plugin.marketplace}`]: true },
     };
+    // The host gives session ends 1.5 s together unless a project hook asks for longer (up to 60 s).
+    const sessionEnd = events.sessionEnd && { ...events.sessionEnd, hooks: events.sessionEnd.hooks.map((h) => ({ ...h, timeout: 60 })) };
     const list = [
       [['hooks', 'PreToolUse'], events.preTool],
       [['hooks', 'PostToolUse'], events.postTool],
       [['hooks', 'UserPromptSubmit'], events.userPrompt ?? null],
       [['hooks', 'SessionStart'], events.sessionStart],
-      [['hooks', 'SessionEnd'], events.sessionEnd],
+      [['hooks', 'SessionEnd'], sessionEnd],
       [['hooks', 'Stop'], events.stop],
       // The handoff check (handoff.mjs): absent from `events`, go-getter's entry is removed.
       [['hooks', 'SubagentStop'], events.subagentStop ?? null],

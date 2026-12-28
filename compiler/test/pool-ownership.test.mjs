@@ -22,7 +22,7 @@ test('a live slot is refused to a second session and returned to its owner', () 
   assert.notEqual(second.code, 0, second.out);
   assert.match(second.err, /pool-01.*another session/);
   assert.match(ok(resume('s-one')).out, /already exists/);
-  assert.match(ok(resume()).out, /already exists/); // no id to compare: as before
+  assert.notEqual(resume().code, 0); // the slot names a session: a caller with none is not it
   assert.equal(fx.readLease(1).session, 's-one');
 });
 

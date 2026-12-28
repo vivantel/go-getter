@@ -5,6 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { clockNow, identity } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
+import { callerSession, namedSession } from './caller.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
 import { corruptLease, hasPending, isReleasing, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
@@ -65,7 +66,8 @@ export function remove(cwd, target, { force = false, backup: doBackup = false } 
 // all in the base. A detached worktree with commits of its own needs `branch` to name them, or an explicit `session` for a pool slot to
 // take it unnamed. `free` claims nothing: it records a detached, clean slot with nothing outside the base as the pool's.
 export function adopt(cwd, target, { branch, session: given, free = false } = {}) {
-  const session = given || process.env.GO_GETTER_SESSION || null;
+  const named = namedSession(given);
+  const session = callerSession(given);
   if (free && (branch || given)) throw new Error('pool adopt: --free records an unclaimed slot; give it no --branch or --session');
   const main = listWorktrees(cwd)[0].path;
   const config = poolConfig(main);
@@ -116,7 +118,9 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(slotPath)); } catch { /* no identity */ }
     const claimedAt = clockNow().toISOString();
-    const record = { branch: name, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session, worker, workerKind };
+    const record = { branch: name, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), tip: git(slotPath, 'rev-parse', 'HEAD'), session, worker, workerKind,
+      // Adopting is not working in the slot: under the host's id alone the claim is recorded as a tool call's, which frees nothing.
+      ...(session && !named && { sessionFrom: 'call' }) };
     writeLease(main, slot, record);
     if (session) resume(main, session); // the session is back: a failed end of it is not retried
     return { action: 'adopted', slot, path: slotPath, branch: name };
