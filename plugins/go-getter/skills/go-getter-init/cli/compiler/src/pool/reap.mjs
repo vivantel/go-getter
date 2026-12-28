@@ -154,7 +154,7 @@ function idleWork(main, target, s, d) {
 // A lapsed owner (no sign of life past its lease and the claim grace) frees a slot that holds nothing unsaved, unless a pull request still
 // needs it: closed-unmerged slots keep their reason, and an open pull request's slot is freed only after `pushedFreeSeconds` (the commits are pushed). With unsaved work the slot stays, listed as orphaned.
 function endedOwner(main, config, settings, target, s, d) {
-  if (d.merged || !['not-merged', 'idle', 'open-pr'].includes(d.keep)) return d;
+  if (d.merged || !['not-merged', 'open-pr'].includes(d.keep)) return d;
   const owner = ownerOf(main, s.lease, { settings });
   // A pushed branch with an open pull request has its commits on the remote, so its slot is freed after a delay (a setting, 24h).
   const wait = d.keep === 'open-pr' ? config.pushedFreeSeconds : config.claimGraceSeconds;

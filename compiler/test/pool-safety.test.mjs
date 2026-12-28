@@ -187,6 +187,16 @@ test('reap frees no slot whose owner is alive, by age or by merge', () => {
   assert.ok(existsSync(path.join(merged, 'wip.txt')));
 });
 
+test('a branch at its creation commit waits for the session ttl even when its owner has lapsed', () => {
+  fx = poolFixture();
+  const dir = fx.freeSlot(1);
+  fx.git(dir, 'switch', '-qc', 'feat/quiet');
+  fx.writeLease(1, { branch: 'feat/quiet', claimedAt: new Date().toISOString() });
+  assert.deepEqual(reap().map((r) => [r.action, r.keep]), [['keep', 'idle']]);
+  assert.ok(fx.readLease(1));
+  assert.equal(reap(at(13 * HOUR))[0].action, 'freed');
+});
+
 test('age alone never frees a slot with unsaved work', () => {
   fx = poolFixture();
   const dir = fx.freeSlot(1);
