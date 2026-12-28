@@ -28,7 +28,7 @@ function assertKept(dir, file) {
 test('a branch left behind with no commits, resumed after the base moved, is not merged', () => {
   fx = poolFixture();
   acquire();
-  ok(fx.pool('release', 'pool-01'));
+  ok(fx.pool('release', 'pool-01', '--expect', 'feat/task'));
   advanceBase();
   acquire();
   fx.write(fx.slot(1), 'wip.js');

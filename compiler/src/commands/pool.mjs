@@ -11,7 +11,7 @@ import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
 
-const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release [<slot>] [--expect <branch|->] [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
+const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release [<slot>] [--expect <branch|->] [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] [--marked] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
 
 // The background runs write to a log file: each line there says when.
 const stamped = (line) => (process.env.GO_GETTER_POOL_LOG === '1' ? `${new Date().toISOString()} ${line}` : line);
