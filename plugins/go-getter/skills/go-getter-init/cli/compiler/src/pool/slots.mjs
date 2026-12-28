@@ -282,14 +282,31 @@ function landedHead(main, config, slot) {
   return isLanded(main, branch, head, baseRef(main, config)) ? head : undefined;
 }
 
+// The slot `target` names: its number, its name or directory, or the branch it holds (a lease's first, else a slot's HEAD).
+function slotFor(main, config, cwd, target) {
+  if (/^\d+$/.test(target)) return slotName(Number(target));
+  if (/^pool-\d+$/.test(target)) return target;
+  const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+  const dir = path.resolve(cwd, target);
+  if (/^pool-\d+$/.test(path.basename(dir)) && real(path.dirname(dir)) === real(slotsRoot(main))) return path.basename(dir);
+  const slots = slotNumbers(main, config).map(slotName);
+  const trees = listWorktrees(main);
+  const found = slots.find((s) => readLease(main, s)?.branch === target)
+    ?? slots.find((s) => !readLease(main, s) && trees.some((t) => t.branch === target && real(t.path) === real(slotDir(main, s))));
+  if (!found) throw new Error(`no pool slot holds "${target}" (give a slot, its number, or its branch)`);
+  return found;
+}
+
+// Is the slot's claim another session's, and that session alive? A caller with no id of its own passes a claim recorded from a tool call.
+export const heldByAnother = (main, lease, caller) => Boolean(lease?.session && (lease.sessionFrom !== 'call' || caller) && !lease.heirs?.includes(caller) && !lease.ended && lease.session !== caller && ownerOf(main, lease).state === 'live');
+
 // Frees a claimed slot: refuses unsaved or unique work unless forced; `backup` archives it first (and implies force). `landed` is a
 // HEAD the caller has proved merged: its unpushed commits are not unique work, and the merge, not the owner, ends the claim.
 // A live claim of another session is released only by a caller who names what it holds (`expect`) or forces it.
 export function release(cwd, target, { force = false, backup: doBackup = false, expect, landed } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
-  const slot = path.basename(target);
-  if (!/^pool-\d+$/.test(slot)) throw new Error(`"${target}" is not a pool slot`);
+  const slot = slotFor(main, config, cwd, target);
   const proven = landed ?? (force || doBackup ? undefined : landedHead(main, config, slot));
   return withReleases(main, config, (releases) => withLock(main, () => {
     if (isReleasing(main, slot)) throw new Error(`${slot} is releasing; its release command has not ended`);
@@ -306,7 +323,7 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
     // A session recorded from a tool call may be a bystander's: only a caller with no id of its own passes it.
     const caller = callerSession();
-    if (lease?.session && (lease.sessionFrom !== 'call' || caller) && !lease.heirs?.includes(caller) && !force && expect === undefined && !landed && !lease.ended && lease.session !== caller && ownerOf(main, lease).state === 'live') {
+    if (!force && expect === undefined && !landed && heldByAnother(main, lease, caller)) {
       throw new Error(`${slot} is held by another session that is alive (session ${lease.session}); it releases the slot itself. If you mean to release it anyway, name what it holds with --expect ${holds ?? '-'}, or use --force`);
     }
     if (!lease) {

@@ -1,4 +1,4 @@
-// go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot> [--expect <branch|->] [--force] [--backup] | status [--json]
+// go-getter pool acquire [--branch <b> | --session <id>] [--json] | release <slot|number|branch> [--expect <branch|->] [--force] [--backup] | status [--json]
 import { fileURLToPath } from 'node:url';
 import { acquire, claimsNote, poolStatus, release } from '../pool/slots.mjs';
 import { endRun } from '../runs/record.mjs';
@@ -9,9 +9,10 @@ import { adopt, outside, remove } from '../pool/adopt.mjs';
 import { callerSession } from '../pool/caller.mjs';
 import { doctor } from '../pool/doctor.mjs';
 import { stashes } from '../pool/stash.mjs';
+import { changes } from '../pool/state.mjs';
 import { warm, warmInBackground } from '../pool/warm.mjs';
 
-const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release [<slot>] [--expect <branch|->] [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] [--marked] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
+const USAGE = 'usage: go-getter pool acquire (--branch <name> | --session <id> | both) [--json] | release [<slot|number|branch>] [--expect <branch|->] [--force] [--backup] | status [--mine [--session <id>]] [--json] | warm [--sync] | reap [--sync] [--dry-run] [--json] | session <id> | name <branch> [--slot <pool-NN>] | end-session <id> [--backup] [--marked] | adopt <path|slot> [--branch <name>] [--session <id>] | adopt <slot> --free | remove <path> [--force] [--backup] | doctor [--dry-run]';
 
 // The background runs write to a log file: each line there says when.
 const stamped = (line) => (process.env.GO_GETTER_POOL_LOG === '1' ? `${new Date().toISOString()} ${line}` : line);
@@ -26,7 +27,7 @@ export default function poolCommand({ args }) {
     if (sub === 'acquire') {
       const got = acquire(process.cwd(), { branch: flag('--branch'), session: flag('--session') });
       if (got.session) resume(process.cwd(), got.session);
-      console.log(json ? JSON.stringify(got, null, 2) : `${got.path} (${got.branch ?? `session ${got.session}`})`);
+      console.log(json ? JSON.stringify(got, null, 2) : got.path);
       return 0;
     }
     if (sub === 'release') {
@@ -108,14 +109,14 @@ export default function poolCommand({ args }) {
       const s = poolStatus(process.cwd());
       const mine = rest.includes('--mine') ? (callerSession(flag('--session')) ?? (slotOf(process.cwd()) && readLease(s.main, slotOf(process.cwd()).slot)?.session)) : undefined;
       if (rest.includes('--mine') && !mine) throw new Error('pool status --mine: give --session <id> (or run it in a slot that records one)');
-      const shown = mine ? s.slots.filter((x) => x.lease?.session === mine) : s.slots;
-      const slots = shown.map((x) => ({ slot: x.slot, state: x.state, ...(x.warming && { warming: true }), ...(x.releasing && { releasing: true }), ...(x.warmFailed && { warmFailed: true }), ...(x.reason && { reason: x.reason }), ...(x.files && { files: x.files }), ...(x.owner && { owner: x.owner }), ...(x.orphaned && { orphaned: x.orphaned }), ...(x.branch && { branch: x.branch }), ...(x.flag && { flag: x.flag, head: x.head }) }));
+      const shown = (mine ? s.slots.filter((x) => x.lease?.session === mine) : s.slots).map((x) => (x.state === 'claimed' ? { ...x, dirty: changes(x.dir, s.config) } : x));
+      const slots = shown.map((x) => ({ slot: x.slot, state: x.state, ...(x.warming && { warming: true }), ...(x.releasing && { releasing: true }), ...(x.warmFailed && { warmFailed: true }), ...(x.reason && { reason: x.reason }), ...(x.files && { files: x.files }), ...(x.owner && { owner: x.owner }), ...(x.orphaned && { orphaned: x.orphaned }), ...(x.branch && { branch: x.branch }), ...(x.dirty && { dirty: x.dirty }), ...(x.flag && { flag: x.flag, head: x.head }) }));
       const out = outside(process.cwd(), { config: s.config });
       const stash = stashes(s.main, slots);
       if (json) console.log(JSON.stringify({ available: s.available, counts: s.counts, slots, outside: out, stashes: stash }, null, 2));
       else {
         console.log(`available ${s.available} of ${s.config.size} (free ${s.counts.free}, cold ${s.counts.cold}, claimed ${s.counts.claimed}, unmanaged ${s.counts.unmanaged})`);
-        for (const x of slots) console.log(`${x.slot}\t${x.state}${x.branch ? `\t${x.branch}` : ''}${x.warming ? '\twarming' : ''}${x.releasing ? '\treleasing' : ''}${x.warmFailed ? '\twarm failed' : ''}${x.reason ? `\t${x.reason}` : ''}${x.files ? ` (${x.files.join(', ')})` : ''}${x.owner ? `\towner ${x.owner.state} ${Math.round(x.owner.ageSeconds / 60)}m${x.owner.note ? ` (${x.owner.note})` : ''}` : ''}${x.orphaned ? `\torphaned: ${x.orphaned}` : ''}${x.flag ? `\t${x.flag} (HEAD ${x.head})` : ''}`);
+        for (const x of slots) console.log(`${x.slot}\t${x.state}${x.branch ? `\t${x.branch}` : ''}${x.dirty ? `\tdirty (${x.dirty} changed)` : ''}${x.warming ? '\twarming' : ''}${x.releasing ? '\treleasing' : ''}${x.warmFailed ? '\twarm failed' : ''}${x.reason ? `\t${x.reason}` : ''}${x.files ? ` (${x.files.join(', ')})` : ''}${x.owner ? `\towner ${x.owner.state} ${Math.round(x.owner.ageSeconds / 60)}m${x.owner.note ? ` (${x.owner.note})` : ''}` : ''}${x.orphaned ? `\torphaned: ${x.orphaned}` : ''}${x.flag ? `\t${x.flag} (HEAD ${x.head})` : ''}`);
         for (const o of out) console.log(`outside\t${o.path}\t${o.branch ?? 'detached'}${o.missing ? '\tmissing' : `\t${o.dirty} changed${o.merged ? '\tmerged' : ''}`}`);
         for (const t of stash) console.log(`stash\t${t.ref}\t${t.message}${t.slot ? `\t${t.slot}` : ''}`);
       }
