@@ -51,6 +51,26 @@ function ghApiIsGet(args) {
 const WRITE_FILE_TOOLS = new Set(['write', 'edit', 'multiedit', 'notebookedit', 'write_file', 'replace', 'create', 'str_replace_editor', 'delete', 'apply_patch']);
 export const isWriteTool = (name) => WRITE_FILE_TOOLS.has(String(name ?? '').toLowerCase());
 
+// The operands of `uniq`: the second one is the file it writes.
+function uniqOperands(args) {
+  let n = 0;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') return n + args.length - i - 1;
+    if (args[i] === '-' || !args[i].startsWith('-')) n++;
+    else if (/^-[A-Za-z]*[fsw]$|^--(?:skip-fields|skip-chars|check-chars)$/.test(args[i])) i++;
+  }
+  return n;
+}
+
+// Programs that only read unless told otherwise: the options that write a file or run a program.
+const WRITES_WHEN = {
+  sort: (args) => args.some((a) => /^-[bcCdfghiMmnRrsuVz]*o|^--o|^--compress-p/.test(a)),
+  uniq: (args) => uniqOperands(args) > 1,
+  tree: (args) => args.some((a) => /^-[A-Za-z]*o/.test(a)),
+  less: (args) => args.some((a) => /^-[A-OQ-Za-oq-z]*[oO]|^--(?:log-file|LOG-FILE)/.test(a)),
+  file: (args) => args.some((a) => /^-[A-Za-z]*C|^--compile$/.test(a)),
+};
+
 // Where a read-only judgement of one simple command ends: true when it changes nothing in the checkout it runs in.
 function readOnlyWords(words) {
   const eff = stripShellKeywords(unwrapWords(words));
@@ -64,7 +84,7 @@ function readOnlyWords(words) {
       else if (!args[i].startsWith('-')) rest.push(args[i]);
     }
     const sub = rest[0];
-    if (GIT_READ.has(sub)) return true;
+    if (GIT_READ.has(sub)) return !args.some((a) => /^--output(?:=|$)/.test(a));
     if (sub === 'branch') return args.every((a) => /^(?:-a|-r|-v|-vv|--list|--all|--remotes|--merged|--no-merged|--contains|--show-current|branch)$/.test(a) || !a.startsWith('-')) && rest.length <= 1 + (args.includes('--contains') || args.includes('--merged') || args.includes('--no-merged') ? 1 : 0);
     if (sub === 'worktree') return rest[1] === 'list';
     if (sub === 'stash') return rest[1] === 'list' || rest[1] === 'show';
@@ -78,7 +98,7 @@ function readOnlyWords(words) {
   if (name === 'find') return !args.some((a) => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)$/.test(a));
   if (name === 'sed') return !args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a));
   if (name === 'env') return args.length === 0;
-  return READ_PROGRAMS.has(name);
+  return READ_PROGRAMS.has(name) && !WRITES_WHEN[name]?.(args);
 }
 
 // Whether the text redirects output to a file (not /dev/null, not a descriptor copy).
