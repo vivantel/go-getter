@@ -41,7 +41,8 @@ for (const reason of ['clear', 'resume']) {
     const before = [fx.readLease(1), fx.readLease(2)];
     const end = (why) => ok(fx.run(['hook', 'session-end', '--host', 'claude-code', '--project', fx.main], { env: { GO_GETTER_POOL_NO_BG: '1' }, input: JSON.stringify({ session_id: 'S', cwd: fx.main, reason: why }) }));
     end(reason);
-    assert.deepEqual([fx.readLease(1), fx.readLease(2)], before);
+    // Nothing but the mark a clear leaves for the session that follows (pool-clear.test.mjs).
+    assert.deepEqual([fx.readLease(1), fx.readLease(2)].map(({ cleared, ...lease }) => lease), before);
     end('prompt_input_exit');
     assert.equal(fx.readLease(1), null);
     assert.ok(fx.readLease(2).ended);
