@@ -3,15 +3,8 @@
 // keeps it too (reap frees it after the owner has been gone `pushedFreeSeconds` with nothing unsaved).
 import { execFileSync } from 'node:child_process';
 import { cleanGitEnv } from '../git-env.mjs';
+import { git, tryGit } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-const tryGit = (cwd, ...args) => {
-  try {
-    return git(cwd, ...args);
-  } catch {
-    return null;
-  }
-};
 
 // A squash merge leaves the branch tip outside the target's history, so ancestry misses it. Collapse the branch into one
 // commit on its merge base and ask `git cherry` whether the target already holds an equivalent patch.
@@ -44,8 +37,48 @@ export function pullRequests(main, branch) {
   }
 }
 
+// One query for the whole repository, asked only when a slot needs it. Fewer results than the limit are all there is, so a branch
+// absent from them has no pull request. A full page may have cut some off: each claimed branch is then asked on its own. null (cannot
+// be asked) for a branch that cannot be accounted for.
+const PR_LIMIT = 1000;
+export function batchedPrs(main, branches) {
+  const max = Number(process.env.GO_GETTER_TEST_MODE === '1' && process.env.GO_GETTER_POOL_PR_LIMIT) || PR_LIMIT;
+  const wanted = new Set(branches);
+  let all;
+  return (cwd, branch) => {
+    if (all === undefined) {
+      try {
+        const out = execFileSync('gh', ['pr', 'list', '--state', 'all', '--limit', String(max), '--json', 'number,state,headRefOid,mergedAt,headRefName'], { cwd: main, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000, maxBuffer: Infinity, env: cleanGitEnv(process.env) });
+        all = JSON.parse(out || '[]');
+      } catch {
+        all = null;
+      }
+    }
+    if (all === null) return null;
+    if (all.length >= max || !wanted.has(branch)) return pullRequests(main, branch);
+    return all.filter((p) => p.headRefName === branch);
+  };
+}
+
+// Is origin a forge `gh` serves? Asked of the configuration only, never the network: github.com, GH_HOST, or a host `gh` holds a
+// token for. Both the written URL and the one `insteadOf` rewrites it to count.
+function ghServes(main) {
+  const urls = [tryGit(main, 'config', '--get', 'remote.origin.url'), tryGit(main, 'remote', 'get-url', 'origin')];
+  return urls.some((url) => {
+    const host = (/^[a-z+]+:\/\/(?:[^@/]*@)?([^/:]+)/i.exec(url ?? '') ?? /^(?:[^@/]+@)?([^/:]{2,}):/.exec(url ?? ''))?.[1]?.toLowerCase();
+    if (!host || url.startsWith('file:')) return false;
+    if (['github.com', 'ssh.github.com', process.env.GH_HOST?.toLowerCase()].includes(host) || host.endsWith('.ghe.com')) return true;
+    try {
+      execFileSync('gh', ['auth', 'token', '--hostname', host], { cwd: main, stdio: 'ignore', timeout: 10000, env: cleanGitEnv(process.env) });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 // Decides one claimed slot. `lease` is its lease, `dir` its worktree, `target` the base ref, `now` a Date.
-// Returns { merged: true, reason } or { merged: false, keep: 'open-pr' | 'closed-unmerged' | 'not-merged' | 'session' | 'young' | 'idle', reason }.
+// Returns { merged: true, reason } or { merged: false, keep: 'open-pr' | 'closed-unmerged' | 'unknown-pr' | 'not-merged' | 'session' | 'young' | 'idle', reason }.
 export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds, prs = pullRequests }) {
   const age = (now - new Date(lease.claimedAt)) / 1000;
   const branch = lease.branch;
@@ -54,6 +87,8 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
   const tip = tryGit(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`);
   const gone = tryGit(main, 'for-each-ref', '--format=%(upstream:track)', `refs/heads/${branch}`) === '[gone]';
   const asked = prs(main, branch);
+  // A forge that cannot be asked now may hold an open or closed pull request: nothing is decided without it.
+  if (asked === null && ghServes(main)) return { merged: false, keep: 'unknown-pr', reason: 'the pull request could not be read (gh unavailable)' };
   const list = asked ?? [];
   const open = list.find((p) => p.state === 'OPEN');
   if (open) return { merged: false, keep: 'open-pr', reason: `pull request #${open.number} is open` };
@@ -74,10 +109,13 @@ export function decide(main, { lease, dir, target, now, graceSeconds, ttlSeconds
     if (closed) return { merged: false, keep: 'closed-unmerged', reason: `pull request #${closed.number} was closed without merging` };
     // A deleted remote branch says the work was merged or abandoned; only the pull request tells which. Without it, keep.
     if (gone && asked === null) return { merged: false, keep: 'unknown-pr', reason: 'remote branch deleted, but the pull request could not be read (gh unavailable)' };
-    if (gone) return { merged: true, reason: 'remote branch deleted' };
+    // Nor does a deleted branch prove anything alone: a merged pull request must hold the local tip.
+    if (gone && list.some((p) => p.state === 'MERGED' && tryGit(main, 'merge-base', '--is-ancestor', tip, p.headRefOid) !== null)) return { merged: true, reason: 'remote branch deleted and the merged pull request holds its tip' };
+    if (gone) return { merged: false, keep: 'not-merged', reason: `remote branch deleted, but its work is not in ${target}` };
     return { merged: false, keep: 'not-merged', reason: `not merged into ${target}` };
   }
   // Still at its creation commit: nothing to merge; idle slots are reclaimed only after the session TTL.
-  if (age >= ttlSeconds) return { merged: true, reason: 'no work since the claim, past the session ttl' };
+  // `ageOnly`: age proves no merge, so `reap` keeps such a slot when it holds unsaved work.
+  if (age >= ttlSeconds) return { merged: true, ageOnly: true, reason: 'no work since the claim, past the session ttl' };
   return { merged: false, keep: 'idle', reason: 'no work yet; kept until the session ttl' };
 }

@@ -27,7 +27,7 @@ test('row 21: a full pool reaps a merged slot before it refuses', () => {
   fx.git(dir, 'switch', '-qc', 'feat/m');
   fx.commit(dir, 'm.txt', 'm\n', 'feat: m');
   fx.git(dir, 'push', '-q', 'origin', 'feat/m');
-  fx.writeLease(1, { branch: 'feat/m' });
+  fx.writeLease(1, { branch: 'feat/m', claimedAt: new Date(Date.now() - 5 * 3600e3).toISOString() }); // past the owner's lease
   fx.squashOntoBase('feat/m');
   ok(fx.pool('acquire', '--branch', 'feat/o'));
   fx.git(fx.main, 'fetch', '-q');

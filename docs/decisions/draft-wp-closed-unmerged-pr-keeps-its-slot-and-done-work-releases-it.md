@@ -1,7 +1,8 @@
 ---
 id: draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it
 title: A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess
-status: active
+status: superseded
+superseded-by: draft-wp13-pool-never-destroys-work
 accepted-by: sergemso
 date: 2026-11-21
 tags: [practice-packs, harness, guardrail, coordination]

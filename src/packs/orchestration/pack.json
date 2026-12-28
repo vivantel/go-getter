@@ -1,7 +1,7 @@
 {
   "$schema": "../../../compiler/schemas/pack.schema.json",
   "id": "orchestration",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "family": "harness",
   "components": [
     10
@@ -297,6 +297,36 @@
       "prompt": "Which command warms a slot after it is created or refreshed (`none` for no command)?"
     },
     {
+      "id": "pool-on-claim",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^.+$",
+      "default": "none",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Which command runs when a slot is claimed (`none` for no command)?"
+    },
+    {
+      "id": "pool-on-release",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^.+$",
+      "default": "none",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Which command runs each time a slot is freed, before it is handed out again (`none` for no command)?"
+    },
+    {
+      "id": "pool-sync-main",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^(on|off)$",
+      "default": "off",
+      "since": "0.1.9",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "Does `pool warm` move a detached, clean main checkout to the base (on) or leave it (off)?"
+    },
+    {
       "id": "pool-base",
       "type": "text",
       "tier": "advanced",
@@ -335,6 +365,16 @@
       "since": "0.1.6",
       "when": { "question": "isolation", "in": ["worktree-pool"] },
       "prompt": "Which untracked build-output paths do not make a slot unclean (comma-separated patterns, `none` for none)?"
+    },
+    {
+      "id": "pool-prune-after",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^(none|[1-9][0-9]*)$",
+      "default": "none",
+      "since": "0.1.8",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "After how many days does `pool doctor` delete the pool's backups and moved-aside directories (`none` to keep them)?"
     },
     {
       "id": "pool-branch-pattern",
@@ -1094,6 +1134,45 @@
         ]
       }
     },
+    "pool-on-claim": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-on-claim",
+            "title": "The pool runs `{{answer.pool-on-claim}}` when a slot is claimed",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-on-claim": "{{answer.pool-on-claim}}" } },
+            "body": "## Decision\n\nAfter a slot is claimed the pool runs `{{answer.pool-on-claim}}` in it (`none` means nothing runs), with `GO_GETTER_POOL_SLOT`, `_BRANCH` and `_EPOCH` (claim time, Unix seconds) set. It is bounded in time, runs outside the lock, and a failure never blocks the claim. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nPer-slot resources are project specific, so creating them is an answer and not a constant.\n"
+          }
+        ]
+      }
+    },
+    "pool-on-release": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-on-release",
+            "title": "The pool runs `{{answer.pool-on-release}}` when a slot is freed",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-on-release": "{{answer.pool-on-release}}" } },
+            "body": "## Decision\n\nEach time a slot is freed the pool runs `{{answer.pool-on-release}}` (`none` means nothing runs), with `GO_GETTER_POOL_SLOT`, `_BRANCH`, `_EPOCH` and `_HOW` (`released`, `forced`, `reaped` or `ended`) set. It is bounded in time, runs outside the lock, a failure never blocks the release, and the slot is not handed out again until it returns or times out. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA command still cleaning up must not delete what the next owner of the slot has made.\n"
+          }
+        ]
+      }
+    },
+    "pool-sync-main": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-sync-main",
+            "title": "Moving the main checkout to the base on warm is {{answer.pool-sync-main}}",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-sync-main": "{{answer.pool-sync-main}}" } },
+            "body": "## Decision\n\nWith `on`, `go-getter pool warm` moves the main checkout to the base when it is detached, clean and holds no commit that is neither in the base nor on a remote; with `off` it is never moved. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nThe main checkout is the user's, so the pool moves it only when asked.\n"
+          }
+        ]
+      }
+    },
     "pool-base": {
       "*": {
         "decisions": [
@@ -1128,7 +1207,7 @@
             "title": "A session claim lapses after {{answer.pool-session-ttl}} seconds",
             "tags": ["practice-packs", "agent-roles", "harness"],
             "frontmatter": { "track": "process", "go-getter": { "pool-session-ttl": "{{answer.pool-session-ttl}}" } },
-            "body": "## Decision\n\nA branch still at its creation commit, or a claim whose owner has not beaten for {{answer.pool-session-ttl}} seconds, may be reaped. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nWork is never freed on a guess: only unsaved-work-free slots lapse.\n"
+            "body": "## Decision\n\nA branch still at its creation commit may be reaped once claimed for {{answer.pool-session-ttl}} seconds, and only when its owner has lapsed. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nWork is never freed on a guess: a live owner keeps its slot whatever its age, and only unsaved-work-free slots lapse.\n"
           }
         ]
       }
@@ -1142,6 +1221,19 @@
             "tags": ["practice-packs", "agent-roles", "harness"],
             "frontmatter": { "track": "process", "go-getter": { "pool-scratch": "{{answer.pool-scratch}}" } },
             "body": "## Decision\n\nA slot is free when every untracked file is git-ignored or matches `{{answer.pool-scratch}}` (`none` means only git-ignored files); any other untracked file is reported, never freed. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA build leaves output in a free slot; treating it as unsaved work leaves the pool full of slots that cannot be reused.\n"
+          }
+        ]
+      }
+    },
+    "pool-prune-after": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-prune-after",
+            "title": "Pool backups and moved-aside directories are pruned after `{{answer.pool-prune-after}}` days",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-prune-after": "{{answer.pool-prune-after}}" } },
+            "body": "## Decision\n\n`go-getter pool doctor` lists backups and `orphan-*` directories with their age and size, and deletes those older than `{{answer.pool-prune-after}}` days (`none` means it deletes nothing). Of the directories, only those the pool moved aside are deleted. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA backup may be the only copy of the work, so nothing is deleted unless the project sets an age.\n"
           }
         ]
       }

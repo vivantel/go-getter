@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
-import { endSession, slotOf } from './session.mjs';
+import { beat, endFailedAll, endSession, resume, slotOf } from './session.mjs';
 import { acquire, claimsNote } from './slots.mjs';
 import { mainCheckout, poolStatus } from './state.mjs';
 import { warmInBackground } from './warm.mjs';
@@ -25,10 +25,15 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   if (!config.enabled) return '';
   const lines = [];
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
+  if (session) {
+    try { resume(main, session); } catch { /* reap sees the next heartbeat */ }
+    // Beaten before the reap below starts: a resumed session's slot may have been silent past the session ttl.
+    try { beat(cwd, payload); } catch { /* the first tool call beats again */ }
+  }
   if (config.only && session && !slotOf(cwd)) {
     try {
-      const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.lease?.session === session);
-      const got = held ? { path: held.dir, slot: held.slot } : acquire(main, { session });
+      const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.lease?.session === session && s.lease.sessionFrom !== 'call');
+      const got = held ? { path: held.dir, slot: held.slot } : acquire(main, { session, wait: false });
       lines.push(`go-getter pool: this checkout is read-only for work; your slot is ${got.path}. Edit and run commands there (cd ${got.path}); name its branch with \`go-getter pool name <type/slug>\`.`);
     } catch (err) {
       lines.push(`go-getter pool: no slot for this session (${String(err.message).split('\n')[0]}); run \`go-getter pool status\`.`);
@@ -53,10 +58,18 @@ export function poolSessionEnd(cwd, payload = {}, env = process.env) {
   }
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (!session) return null;
-  const r = endSession(main, session);
+  let r;
+  try {
+    r = endSession(main, session, { wait: false }); // the host may cut a hook off at any time
+  } catch (err) {
+    const slots = endFailedAll(main, session, err);
+    r = slots.length ? { ...slots[0], slots } : { action: 'failed', reason: String(err.message).split('\n')[0], slots };
+  }
   if (r.action === 'none') return null;
+  if (!r.slots.length) return { ...r, line: `go-getter pool: the session end failed (${r.reason})` };
   const say = (x) => `${x.slot} (lease ${x.leaseBranch ?? 'none'}, HEAD ${x.head ?? 'missing'}, ${x.clean ? 'clean' : 'unsaved'}, ${x.pushed ? 'pushed' : 'unpushed'})`;
   const lines = r.slots.map((x) => {
+    if (x.action === 'failed') return `go-getter pool: ${x.slot} could not be released (${x.reason})`;
     const moved = x.leaseBranch && x.head !== x.leaseBranch;
     if (x.action === 'freed') return `go-getter pool: ${x.slot} was finished and is released${moved ? `; HEAD had left its lease: ${say(x)}` : ''}${claimsNote(x.claims)}`;
     return `go-getter pool: slots still held: ${say(x)}; kept (${x.reason}); it shows as orphaned in \`go-getter pool status\``;

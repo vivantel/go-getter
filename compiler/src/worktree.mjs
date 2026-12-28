@@ -6,22 +6,16 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
 import { withLock } from './pool/lock.mjs';
-import { prMerged, squashMerged } from './pool/merged.mjs';
+import { prMerged, pullRequests, squashMerged } from './pool/merged.mjs';
 import { poolConfig } from './pool/config.mjs';
-import { acquire, release as releaseSlot, unsaved } from './pool/slots.mjs';
+import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } from './pool/slots.mjs';
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
+import { resume } from './pool/session.mjs';
+import { clockNow, identity } from './work/ops.mjs';
+import { git, tryGit } from './pool/git.mjs';
 
-// A stray GIT_DIR or GIT_WORK_TREE (set by a git hook) must not redirect a removal to another repository.
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-const tryGit = (cwd, ...args) => {
-  try {
-    return git(cwd, ...args);
-  } catch {
-    return null;
-  }
-};
 
 // Brings origin's branches up to date (and drops the ones deleted there) so a new branch starts from the current default
 // branch and `clean` sees merged branches as gone. 'none' without an origin; 'failed' offline: the caller carries on with what is known.
@@ -90,24 +84,52 @@ export function poolMode(main) {
   }
 }
 
-function newPoolWorktree(main, slug, branch, from) {
+// Hands the claimed slot holding `name` back to the caller, or null when no slot holds it. The caller holds the lock.
+function resumeSlot(main, slug, name, session) {
+  const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
+  if (!held) return null;
+  // One owner: a live slot of another session is refused, however that session was recorded (one from a tool call may be a
+  // bystander's, which frees nothing, but may as well be the owner's). With an id missing there is nothing to compare.
+  const caller = session || process.env.GO_GETTER_SESSION || null;
+  const owner = held.lease.session;
+  const over = held.owner.state !== 'live' || Boolean(held.lease.ended);
+  if (caller && owner && caller !== owner && !over) {
+    throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (session ${owner}, ${held.dir}); only that session resumes it (go-getter worktree new ${slug} --branch ${name}, with its own --session) or releases it (go-getter pool release ${held.slot}), and it can be taken over once that session has been silent past its lease; take another branch, or stop and ask the owner to release it`), { code: WORKTREE_CLAIMED });
+  }
+  // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
+  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
+  const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
+  const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
+  if (holdsWork(found)) {
+    const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
+    throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
+  }
+  // Every resume is a sign of life, or a reap could free the slot before the caller's first tool call. A takeover replaces the owner:
+  // the old session no longer holds it, even when the caller has no id to record.
+  let worker = {};
+  if (over || (caller && caller !== owner)) {
+    try {
+      const { id, kind } = identity(held.dir);
+      worker = { worker: id, workerKind: kind };
+    } catch {
+      worker = { worker: null, workerKind: null };
+    }
+  }
+  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
+  return { path: held.dir, branch: name, slot: held.slot, existing: true };
+}
+
+function newPoolWorktree(main, slug, branch, from, session) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
-  const held = poolStatus(main).slots.find((s) => s.state === 'claimed' && s.branch === name);
-  if (held) {
-    // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
-    // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before.
-    const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
-    const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
-    if (found.dirty.length || found.unpushed.length) {
-      const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
-      throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
-    }
-    return { path: held.dir, branch: name, slot: held.slot, existing: true };
-  }
+  const caller = session || process.env.GO_GETTER_SESSION;
+  if (caller) resume(main, caller); // the session is back: a failed end of it is not retried
+  // Check, re-check and takeover under one lock, so two callers cannot both resume a slot and a reap or release cannot come between.
+  const resumed = withLock(main, () => resumeSlot(main, slug, name, session));
+  if (resumed) return resumed;
   let got;
   try {
-    got = acquire(main, { branch: name });
+    got = acquire(main, { branch: name, session });
   } catch (err) {
     if (/pool is full/.test(err.message)) throw Object.assign(new Error(`${err.message} (run "go-getter worktree clean" or finish a task)`), { code: WORKTREE_LIMIT });
     throw err;
@@ -116,10 +138,10 @@ function newPoolWorktree(main, slug, branch, from) {
   return { path: got.path, branch: name, slot: got.slot };
 }
 
-export function newWorktree(cwd, slug, { branch, from } = {}) {
+export function newWorktree(cwd, slug, { branch, from, session } = {}) {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug ?? '')) throw new Error('slug must be lowercase words joined by hyphens');
   const main = listWorktrees(cwd)[0].path;
-  if (poolMode(main)) return newPoolWorktree(main, slug, branch, from);
+  if (poolMode(main)) return newPoolWorktree(main, slug, branch, from, session);
   if (!from) fetchOrigin(main);
   return withLock(main, () => {
     const trees = listWorktrees(cwd);
@@ -178,7 +200,9 @@ export function cleanWorktrees(cwd, { dryRun = false, only, keepBranch = false }
   const main = listWorktrees(cwd)[0].path;
   if (poolMode(main)) {
     // Pool mode: reap decides (never freeing open or closed-unmerged work) and reports in the shape `clean` prints.
-    return reap(main, { dryRun }).filter((r) => !only || poolStatus(main).slots.some((s) => s.slot === r.slot && s.dir === only)).map((r) => ({
+    const reaped = reap(main, { dryRun });
+    if (reaped.busy) return [{ action: 'keep', removed: false, branchDeleted: false, path: '-', branch: '-', reason: 'another reap is running; nothing done' }];
+    return reaped.filter((r) => !only || poolStatus(main).slots.some((s) => s.slot === r.slot && s.dir === only)).map((r) => ({
       action: r.action === 'keep' ? 'keep' : 'remove', removed: r.action === 'freed', branchDeleted: r.action === 'freed', path: r.slot, branch: r.slot, reason: r.keep ? `${r.keep}: ${r.reason}` : r.reason,
     }));
   }
@@ -207,15 +231,23 @@ export function cleanWorktrees(cwd, { dryRun = false, only, keepBranch = false }
 // After a merge: removes the linked worktree `cwd` is in, by the safe criteria of `cleanWorktrees` (remote branch gone or
 // merged, no uncommitted changes), from the main checkout. The local branch stays. { main, released, reason } or null when
 // `cwd` is not a linked worktree.
-// Pool mode: the merge is confirmed, so the slot's commits are in the base (a squash has other hashes); only uncommitted files can still be lost.
-// A slot with any is kept. A pool failure never fails the merge: the caller prints the reason.
+// Pool mode: a merge is confirmed, but the slot may hold more than it: freed only with no uncommitted file and HEAD at the merged pull
+// request's head, or HEAD's patches in the base. Else it is kept. A pool failure never fails the merge: the caller prints the reason.
 function releasePoolSlot(main, self) {
   const slot = poolStatus(main).slots.find((s) => s.dir === self.path || s.dir === realpathSync(self.path));
   if (!slot || slot.state !== 'claimed') return { main, path: self.path, branch: self.branch, released: false, reason: 'not a claimed pool slot' };
-  const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
-  const dirty = unsaved(slot.dir, base).dirty;
-  if (dirty.length) return { main, path: self.path, branch: self.branch, released: false, reason: `${dirty.length} uncommitted files stay in ${slot.slot}` };
-  releaseSlot(main, slot.slot, { force: true });
+  fetchOrigin(main);
+  const target = baseRef(main, poolConfig(main));
+  const base = tryGit(main, 'rev-parse', `${target}^{commit}`);
+  const kept = (reason) => ({ main, path: self.path, branch: self.branch, released: false, reason });
+  const found = unsaved(slot.dir, base);
+  if (found.operations.length) return kept(`${describeWork(found)}: the work stays in ${slot.slot}`);
+  if (found.dirty.length) return kept(`${found.dirty.length} uncommitted files stay in ${slot.slot}`);
+  const head = git(slot.dir, 'rev-parse', 'HEAD');
+  const inBase = () => tryGit(main, 'merge-base', '--is-ancestor', head, target) !== null || squashMerged(main, head, target);
+  const atPrHead = () => self.branch && (pullRequests(main, self.branch) ?? []).some((p) => p.state === 'MERGED' && p.headRefOid === head);
+  if (!atPrHead() && !inBase()) return kept(`HEAD of ${slot.slot} is not in the merged pull request or ${target}; its commits stay`);
+  releaseSlot(main, slot.slot, { landed: head });
   return { main, path: self.path, branch: self.branch, released: true, slot: slot.slot };
 }
 

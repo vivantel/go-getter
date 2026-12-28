@@ -18,7 +18,7 @@ function claimed(n, branch, file = `${branch.replace('/', '-')}.txt`) {
   fx.git(dir, 'switch', '-qc', branch);
   fx.commit(dir, file, `${branch}\n`, `feat: ${branch}`);
   fx.git(dir, 'push', '-q', 'origin', branch);
-  fx.writeLease(n, { branch });
+  fx.writeLease(n, { branch, claimedAt: new Date(Date.now() - 5 * 3600e3).toISOString() }); // past the owner's lease
   return dir;
 }
 // The base moves on with a change that is not the branch's patch, as an edited squash does.
@@ -134,7 +134,7 @@ test('with gh unavailable, a deleted remote branch alone does not free a slot wh
   assert.equal(r.action, 'keep');
   assert.equal(r.keep, 'unknown-pr');
   assert.ok(fx.readLease(1));
-  assert.equal(by(reap(), 1).action, 'freed', 'once gh answers and no pull request is closed-unmerged or open, it is freed');
+  assert.equal(by(reap(), 1).keep, 'orphaned', 'once gh answers, a deleted remote branch alone still proves nothing: the lapsed owner\'s unpushed commits stay');
 });
 
 test('a pushed branch with an open pull request frees its slot only after the owner has been gone for the pushed-free delay', () => {
@@ -176,6 +176,7 @@ function mergedWithClaims() {
   const dir = claimed(1, 'feat/reap-claims');
   const tip = fx.git(dir, 'rev-parse', 'HEAD');
   landSomethingElse();
+  fx.writeLease(1, { branch: 'feat/reap-claims', claimedAt: new Date(Date.now() - 5 * 3600e3).toISOString() }); // the owner has lapsed
   fx.setPrs([{ number: 3, head: 'feat/reap-claims', state: 'MERGED', headRefOid: tip, mergedAt: '2026-11-21T00:00:00Z' }]);
   writeFileSync(claimsFile(), JSON.stringify({ claims: { 'plan#1': claim(dir, -24), 'plan#2': claim(dir, 1) } }));
 }

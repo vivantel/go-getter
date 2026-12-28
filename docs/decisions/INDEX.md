@@ -213,6 +213,10 @@ id,title,tags,status
 0236-run-disk-floor-mb,"A run keeps a floor of free disk","practice-packs, hooks",active
 0237-run-context-calls,"A run hands over after a number of its own tool calls","practice-packs, hooks",active
 0238-approval-belongs-to-the-repository-and-covers-what-a-step-bounds,"A plan approval belongs to the repository, not the checkout, and its hash covers what a step bounds","hooks, enforcement, roadmap",active
+0239-pool-prune-after,"Pool backups and moved-aside directories are pruned after `none` days","practice-packs, agent-roles, harness",active
+0240-pool-on-claim,"The pool runs `none` when a slot is claimed","practice-packs, agent-roles, harness",active
+0241-pool-on-release,"The pool runs `none` when a slot is freed","practice-packs, agent-roles, harness",active
+0242-pool-sync-main,"Moving the main checkout to the base on warm is off","practice-packs, agent-roles, harness",active
 draft-a7-five-advisory-guardrails-get-derived-checks,"Five advisory-only guardrails get checks derived from their own text, and the rest stay advisory","enforcement, guardrail, research",draft
 draft-agents-do-their-own-prep,"An agent does a change's preparation itself and hands a person only gated actions, as questions","coordination, agent-roles, procedural",draft
 draft-allow-raw-push,"A raw git push of a work branch is no longer redirected to go-getter pr","hooks, enforcement",active
@@ -231,7 +235,8 @@ draft-single-run-flow,"A plan is run by one loop, plan next; autonomy is the run
 draft-standard-review-on-medium,"A light or standard review runs on the medium tier; a deep one keeps the review start tier","practice-packs, model-routing, cost",draft
 draft-upgrades-keep-edits-and-run-their-own-version,"An upgrade keeps hand edits and each checkout runs its own CLI version","practice-packs, enforcement",active
 draft-verbs-the-verb-system-is-nouns-actions-and-recipes,"The verb system is a closed set of nouns, atomic noun-action verbs, and recipes that compose them","architecture, compiler, enforcement",draft
-draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess","practice-packs, harness, guardrail, coordination",active
+draft-wp-closed-unmerged-pr-keeps-its-slot-and-done-work-releases-it,"A pull request closed without merging keeps its slot; work that is done is released at once and never freed on a guess","practice-packs, harness, guardrail, coordination",superseded
 draft-wp-pool-is-a-mode-of-worktree-new,"A worktree pool is a mode of `worktree new` and `worktree clean`, switched by the pack answer `isolation: worktree-pool`","practice-packs, harness, coordination, hooks",active
 draft-wp-pool-state-lives-in-the-main-checkouts-go-getter-dir,"Pool state lives per repository in `<main checkout>/.go-getter/pool/`, git-ignored and shared by every slot","practice-packs, harness, coordination",active
 draft-wp-release-returns-the-slot-and-never-deletes-the-branch,"Releasing a pool slot returns the slot and leaves the branch; only reap deletes a branch it proved merged","practice-packs, harness, coordination",active
+draft-wp13-pool-never-destroys-work,"The pool frees a slot only on proof of a merge and after its owner lapsed; a closed-unmerged pull request keeps its slot","practice-packs, harness, guardrail, coordination",active

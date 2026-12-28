@@ -113,7 +113,8 @@ test('the session hook never blocks when the pool is off', () => {
 
 test('a slot is released after a confirmed merge, unless uncommitted files would be lost', () => {
   setup({});
-  const env = { GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base: fx.base, warm: 0 }) };
+  const env = { GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base: fx.base, warm: 0 }), PATH: `${path.join(fx.parent, 'bin')}${path.delimiter}${process.env.PATH}`, GH_FAKE_STATE: path.join(fx.parent, 'gh-state.json') };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   try {
     const a = fx.pool('acquire', '--branch', 'feat/a').out.split(' ')[0];
@@ -129,7 +130,7 @@ test('a slot is released after a confirmed merge, unless uncommitted files would
     assert.equal(done.released, true, JSON.stringify(done));
     assert.equal(fx.readLease(1), null);
   } finally {
-    for (const k of Object.keys(env)) delete process.env[k];
+    for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
 

@@ -8,15 +8,15 @@ track: process
 accepted-by: sergemso
 go-getter:
   pool-session-ttl: "43200"
-  generated-by: orchestration@0.1.6
+  generated-by: orchestration@0.1.7
   pack-answer: pool-session-ttl
   pack-option: "43200"
 ---
 
 ## Decision
 
-A branch still at its creation commit, or a claim whose owner has not beaten for 43200 seconds, may be reaped. (pack orchestration@0.1.6).
+A branch still at its creation commit may be reaped once claimed for 43200 seconds, and only when its owner has lapsed. (pack orchestration@0.1.7).
 
 ## Why
 
-Work is never freed on a guess: only unsaved-work-free slots lapse.
+Work is never freed on a guess: a live owner keeps its slot whatever its age, and only unsaved-work-free slots lapse.

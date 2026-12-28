@@ -29,7 +29,7 @@ const poolAnswers = (extra = {}) => {
 test('the pack is valid and every pool question names its default and depends on the pool answer', () => {
   assert.deepEqual(validatePack(loadPackSchema(root), pack, { dirName: 'orchestration' }), []);
   const poolQs = pack.questions.filter((q) => q.id.startsWith('pool-'));
-  assert.equal(poolQs.length, 9);
+  assert.equal(poolQs.length, 13);
   for (const q of poolQs) {
     assert.deepEqual(q.when, { question: 'isolation', in: ['worktree-pool'] }, q.id);
     assert.ok(q.default !== undefined, q.id);
@@ -47,8 +47,8 @@ test('answering worktree-pool renders the decisions, both guardrails and the pro
   const g = readFileSync(path.join(dir, 'docs/guardrails', list('guardrails').find((f) => f.includes('work-happens-in-pool-worktrees'))), 'utf8');
   assert.match(g, /run: builtin:pool-isolation/);
   assert.deepEqual(poolConfig(dir, {}), {
-    enabled: true, size: 4, warm: 1, warmCommand: 'npm ci', base: 'develop', claimGraceSeconds: 120, pushedFreeSeconds: 86400, sessionTtlSeconds: 3600,
-    scratch: ['dist/', 'build/'], branchPattern: '^(feat|fix)/[a-z0-9-]+$', only: true,
+    enabled: true, size: 4, warm: 1, warmCommand: 'npm ci', onClaim: '', onRelease: '', syncMain: false, base: 'develop', claimGraceSeconds: 120, pushedFreeSeconds: 86400, sessionTtlSeconds: 3600,
+    pruneAfterDays: null, scratch: ['dist/', 'build/'], branchPattern: '^(feat|fix)/[a-z0-9-]+$', only: true,
   });
   rmSync(dir, { recursive: true, force: true });
 });

@@ -20,10 +20,10 @@ test('adopt: a detached slot with its own commits needs a name, then becomes a c
   assert.equal(st.slots[0].state, 'claimed');
 });
 
-test('adopt: a clean detached slot is freed, a worktree outside the pool moves into a cold slot', () => {
+test('adopt: a clean detached slot is claimed, a worktree outside the pool moves into a cold slot', () => {
   fx = poolFixture();
   fx.freeSlot(1);
-  assert.match(fx.pool('adopt', 'pool-01').out, /freed/);
+  assert.match(fx.pool('adopt', 'pool-01').out, /adopted pool-01/);
   const other = path.join(fx.slots, 'elsewhere');
   fx.git(fx.main, 'worktree', 'add', '-q', '-b', 'fix/elsewhere', other, 'origin/main');
   fx.commit(other, 'e.txt', 'e\n', 'fix: e');
@@ -51,6 +51,9 @@ test('remove: refuses the main checkout and pool slots, saves dirty files with -
 
 test('doctor: moves a non-worktree directory aside, never deletes, and is idempotent', () => {
   fx = poolFixture();
+  // A slot the pool made, then left as a plain directory.
+  fx.freeSlot(2);
+  fx.git(fx.main, 'worktree', 'remove', '--force', fx.slot(2));
   mkdirSync(fx.slot(2), { recursive: true });
   writeFileSync(path.join(fx.slot(2), 'precious.txt'), 'data\n');
   const dry = fx.pool('doctor', '--dry-run', '--json').json();

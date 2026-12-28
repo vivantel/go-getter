@@ -1,17 +1,18 @@
 // Sessions and heartbeats of pool slots: `name` turns an unnamed session slot into a branch, `end-session` frees a finished slot, and
 // `touch` (run after every go-getter verb, like the claim renewal) records that the owner is alive.
-import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
+import { commandWords, unwrapWords } from '../shell.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { poolConfig } from './config.mjs';
-import { readLease, updateLease } from './lease.mjs';
+import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
+import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease, commandIn } from './lease.mjs';
 import { withLock } from './lock.mjs';
-import { backup, free, unsaved } from './slots.mjs';
-import { baseRef, mainCheckout, slotDir, slotsRoot } from './state.mjs';
+import { withReleases } from './project.mjs';
+import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
+import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
+import { git } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 // The pool slot a directory is in, or null.
@@ -37,6 +38,94 @@ export function touch(cwd) {
   }
 }
 
+// Where one tool call acts: `ran`, the directories it runs in or files it writes, and `named`, every other path it mentions.
+function placesOfCall(cwd, payload) {
+  const input = payload.tool_input ?? payload.toolInput ?? {};
+  const tool = payload.tool_name ?? payload.toolName;
+  const raw = input.command ?? input.cmd;
+  const command = Array.isArray(raw) ? raw.join(' ') : raw;
+  const named = writePaths(input).map((p) => path.resolve(cwd, p));
+  const ran = isWriteTool(tool) ? [cwd, ...named] : [];
+  if (typeof command !== 'string' || isWriteTool(tool)) return { ran, named };
+  let here = path.resolve(cwd);
+  ran.push(here);
+  for (const words of commandWords(command) ?? []) {
+    const eff = stripShellKeywords(unwrapWords(words));
+    if (!eff.length) continue;
+    if (eff[0] === 'cd' || eff[0] === 'pushd') {
+      const to = eff.slice(1).find((a) => !a.startsWith('-'));
+      if (to) ran.push((here = path.resolve(here, to)));
+      continue;
+    }
+    const at = eff[0] === 'git' ? eff.indexOf('-C') : -1;
+    if (at > 0 && eff[at + 1]) ran.push(path.resolve(here, eff[at + 1]));
+    named.push(...eff.filter((w) => w.includes('/')).map((w) => path.resolve(here, w)));
+  }
+  return { ran, named };
+}
+
+// Any tool call is a sign of life (pre-tool hook): it beats every slot its session holds, and every slot its directory, `cd` target or
+// file paths are in. A call that runs or writes in a slot whose lease names no session records its own (`record`, off when denied),
+// marked `sessionFrom: 'call'`: it may be a bystander's, so it never owns the slot (no session end or `acquire` acts on it).
+// Best effort, at most one write per slot and minute, never waits for the lock.
+export function beat(cwd, payload, { record = true } = {}) {
+  const main = mainCheckout(cwd);
+  if (!existsSync(leaseDir(main))) return;
+  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id ?? null;
+  const root = real(slotsRoot(main));
+  const slotsOf = (places) => new Set(places.map((p) => path.relative(root, real(p)).split(path.sep)[0]));
+  const { ran, named } = placesOfCall(cwd, payload);
+  const acted = slotsOf(ran);
+  const seen = slotsOf([cwd, ...ran, ...named]);
+  const now = clockNow();
+  for (const file of readdirSync(leaseDir(main))) {
+    const slot = /^(pool-\d+)\.json$/.exec(file)?.[1];
+    const lease = slot && readLease(main, slot);
+    if (!lease || !(seen.has(slot) || (session && lease.session === session))) continue;
+    // The session is back: its failed end is not retried.
+    if ((session && lease.session === session) || acted.has(slot)) clearEndFailed(main, slot);
+    const mine = record && session && !lease.session && acted.has(slot);
+    // An owner that comes back after its end owns the slot again: left `ended`, another session could take it.
+    const back = Boolean(session && lease.session === session && lease.ended);
+    if (!mine && !back && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
+    try {
+      withLock(main, () => {
+        // Read again under the lock: a session recorded since then stays.
+        const record = mine && !readLease(main, slot)?.session;
+        const returned = session && readLease(main, slot)?.session === session;
+        updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(returned && { ended: undefined }), ...(record && { session, sessionFrom: 'call' }) });
+      }, { waitMs: 300 });
+    } catch {
+      // the next call beats again
+    }
+  }
+}
+
+// The session started or claimed again: a failed end of it is not retried.
+export function resume(cwd, session) {
+  const main = mainCheckout(cwd);
+  for (const slot of endFailedSlots(main)) if (readEndFailed(main, slot)?.session === session) clearEndFailed(main, slot);
+}
+
+// The slots a session owns (a session recorded from a mere tool call does not own its slot).
+const owned = (main, config, session) => slotNumbers(main, config).map(slotName).filter((slot) => {
+  const lease = readLease(main, slot);
+  return lease?.session === session && lease.sessionFrom !== 'call';
+});
+
+// Records that ending `slot` failed, for `reap` to retry. No lock: a held lock may be why it failed.
+function failedEnd(main, slot, session, err) {
+  const error = String(err.stderr || err.message).trim().split('\n')[0];
+  markEndFailed(main, slot, { session, claimedAt: readLease(main, slot)?.claimedAt, at: clockNow().toISOString(), error });
+  return { session, slot, action: 'failed', reason: `${error}; reap retries it` };
+}
+
+// The session end that could not even start (a held lock, no base): every slot of the session is marked for a retry.
+export function endFailedAll(cwd, session, err) {
+  const main = mainCheckout(cwd);
+  return owned(main, poolConfig(main), session).map((slot) => failedEnd(main, slot, session, err));
+}
+
 // Gives the unnamed session slot a branch, started on the base.
 export function name(cwd, branch, { slot } = {}) {
   const here = slotOf(cwd);
@@ -60,32 +149,44 @@ export function name(cwd, branch, { slot } = {}) {
 // clean (whatever branch HEAD is on: the lease branch is never deleted). Otherwise the slot stays claimed and is marked `ended`, which
 // `status` lists as orphaned. `force` with `doBackup` archives and frees. The top-level fields are the first slot's; `slots` lists all.
 // A freed slot's entry carries `claims` when work claims were made from it (`releaseClaims`: expired ones released, live ones kept).
-export function endSession(cwd, session, { backup: doBackup = false } = {}) {
+export function endSession(cwd, session, { backup: doBackup = false, retry = false, wait = true } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
-  return withLock(main, () => {
-    const names = Array.from({ length: config.size }, (_, i) => `pool-${String(i + 1).padStart(2, '0')}`).filter((s) => readLease(main, s)?.session === session);
+  return withReleases(main, config, (releases) => withLock(main, () => {
+    // A retry takes only the slots still marked: a resume may have cleared them since.
+    const names = owned(main, config, session).filter((slot) => !retry || readEndFailed(main, slot));
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
-    const results = names.map((slot) => {
+    const end = (slot) => {
+      const busy = commandIn(main, slot);
+      if (busy) return failedEnd(main, slot, session, new Error(`${slot} is ${busy}`)); // left alone; reap ends it later
       const lease = readLease(main, slot);
       const dir = slotDir(main, slot);
       let head = null;
       try { head = existsSync(dir) ? git(dir, 'branch', '--show-current') || 'detached' : null; } catch { /* unreadable */ }
       const found = existsSync(dir) ? unsaved(dir, baseSha) : { dirty: [], unpushed: [] };
-      const detail = { slot, leaseBranch: lease.branch ?? null, head, clean: !found.dirty.length, pushed: !found.unpushed.length };
-      if (found.dirty.length || found.unpushed.length) {
+      const detail = { slot, leaseBranch: lease.branch ?? null, head, clean: !found.dirty.length && !found.operations?.length, pushed: !found.unpushed.length };
+      if (holdsWork(found)) {
         if (!doBackup) {
           updateLease(main, slot, { ended: clockNow().toISOString() });
-          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits stay in ${slot}` };
+          clearEndFailed(main, slot);
+          return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, ${opNote(o)}`).join('') ?? ''} stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
-        const kept = free(main, slot, lease, baseSha);
+        const kept = free(main, slot, lease, baseSha, { how: 'ended', releases });
         return { session, ...detail, action: 'freed', backup: saved, ...(kept.length && { claims: kept }) };
       }
-      const claims = free(main, slot, lease, baseSha);
+      const claims = free(main, slot, lease, baseSha, { how: 'ended', releases });
       return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean', ...(claims.length && { claims }) };
+    };
+    // One slot that fails does not keep the session's others claimed.
+    const results = names.map((slot) => {
+      try {
+        return end(slot);
+      } catch (err) {
+        return failedEnd(main, slot, session, err);
+      }
     });
     return { ...results[0], slots: results };
-  });
+  }), undefined, { wait });
 }

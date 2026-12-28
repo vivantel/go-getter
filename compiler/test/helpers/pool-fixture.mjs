@@ -5,7 +5,7 @@
 //   - lease records are `<main>/.go-getter/pool/leases/pool-NN.json` (JSON with a `version`);
 //   - pool settings can be forced in tests by GO_GETTER_POOL_CONFIG (a JSON object, honoured only with GO_GETTER_TEST_MODE=1);
 //   - the clock follows GO_GETTER_CLOCK_OFFSET_MS (honoured only with GO_GETTER_TEST_MODE=1), as `work/ops.mjs` does.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -53,14 +53,24 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
   git(main, 'remote', 'set-head', 'origin', '-a');
 
   const slot = (n) => path.join(slots, `pool-${pad(n)}`);
+  const cliEnv = (env) => ({ ...process.env, ...ident, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_FAKE_STATE: ghState, GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base, claimGraceSeconds: 600, sessionTtlSeconds: 43200, ...config }), ...env });
   const fx = {
     parent, origin, main, slots, base, git, slot,
     leaseFile: (n) => path.join(main, '.go-getter', 'pool', 'leases', `pool-${pad(n)}.json`),
-    // A clean, detached slot on the base: the "free" state, made without the pool code.
-    freeSlot(n) {
+    // A slot made without the pool code, as another tool makes it: clean, detached, on the base, and not recorded by the pool.
+    foreignSlot(n) {
       mkdirSync(slots, { recursive: true });
       git(main, 'worktree', 'add', '-q', '--detach', slot(n), `origin/${base}`);
       return slot(n);
+    },
+    // The "free" state: the same, with the pool's record that it made the slot (`<main>/.go-getter/pool/slots/pool-NN`) and its marker in
+    // the worktree's git dir.
+    freeSlot(n) {
+      mkdirSync(path.join(main, '.go-getter', 'pool', 'slots'), { recursive: true });
+      writeFileSync(path.join(main, '.go-getter', 'pool', 'slots', `pool-${pad(n)}`), '');
+      const dir = fx.foreignSlot(n);
+      writeFileSync(path.join(git(dir, 'rev-parse', '--absolute-git-dir'), 'go-getter-pool'), '');
+      return dir;
     },
     write(cwd, file, content = 'x\n') {
       mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
@@ -83,6 +93,8 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
       git(main, 'fetch', '-q', 'origin');
     },
     setPrs(prs) { writeFileSync(ghState, JSON.stringify({ prs })); },
+    // The hosts the fake `gh` holds a token for.
+    setGhHosts(hosts) { writeFileSync(ghState, JSON.stringify({ prs: [], hosts })); },
     writeLease(n, record) {
       mkdirSync(path.dirname(fx.leaseFile(n)), { recursive: true });
       writeFileSync(fx.leaseFile(n), JSON.stringify({ version: 1, state: 'held', base: git(main, 'rev-parse', `origin/${base}`), claimedAt: new Date(Date.now() - 3600e3).toISOString(), ...record }, null, 2));
@@ -90,11 +102,17 @@ export function poolFixture({ config = {}, base = 'main' } = {}) {
     readLease: (n) => (existsSync(fx.leaseFile(n)) ? JSON.parse(readFileSync(fx.leaseFile(n), 'utf8')) : null),
     // Runs `go-getter <args>` in `cwd` (default: the main checkout) with the fake gh, test mode and the pool settings forced.
     run(args, { cwd = main, env = {}, input } = {}) {
-      const r = spawnSync(process.execPath, [cli, ...args], {
-        cwd, encoding: 'utf8', ...(input !== undefined && { input }),
-        env: { ...process.env, ...ident, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_FAKE_STATE: ghState, GO_GETTER_TEST_MODE: '1', GO_GETTER_POOL_CONFIG: JSON.stringify({ size: 3, base, claimGraceSeconds: 600, sessionTtlSeconds: 43200, ...config }), ...env },
-      });
+      const r = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', ...(input !== undefined && { input }), env: cliEnv(env) });
       return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) };
+    },
+    // The same without waiting: resolves to { code, out, err }, for tests of concurrent callers.
+    start(args, { env = {} } = {}) {
+      const child = spawn(process.execPath, [cli, ...args], { cwd: main, env: cliEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { err += d; });
+      return Object.assign(new Promise((resolve) => child.on('close', (code) => resolve({ code, out, err }))), { child });
     },
     pool: (verb, ...a) => fx.run(['pool', verb, ...a]),
     cleanup() { rmSync(parent, { recursive: true, force: true }); },
