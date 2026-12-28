@@ -108,13 +108,15 @@ function beatPool(main, cwd, { ran, named }, session, record) {
     const mine = record && session && !lease.session && acted.has(slot);
     // An owner that comes back after its end owns the slot again: left `ended`, another session could take it.
     const back = Boolean(session && lease.session === session && lease.ended);
-    if (!mine && !back && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
+    // A cleared session that is resumed takes its mark back.
+    const unmark = Boolean(session && lease.session === session && lease.cleared);
+    if (!mine && !back && !unmark && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
     try {
       withLock(main, () => {
         // Read again under the lock: a session recorded since then stays.
         const record = mine && !readLease(main, slot)?.session;
         const returned = session && readLease(main, slot)?.session === session;
-        updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(returned && { ended: undefined }), ...(record && { session, sessionFrom: 'call' }) });
+        updateLease(main, slot, { heartbeatAt: now.toISOString(), ...(returned && { ended: undefined, cleared: undefined, heirs: undefined }), ...(record && { session, sessionFrom: 'call' }) });
       }, { waitMs: 300 });
     } catch {
       // the next call beats again

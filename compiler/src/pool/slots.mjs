@@ -304,7 +304,9 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     const holds = lease ? lease.branch ?? null : head;
     // --expect <branch|-> names what the caller believes the slot holds (`-` for an unnamed slot); a mismatch refuses, --force included.
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
-    if (lease?.session && lease.sessionFrom !== 'call' && !force && expect === undefined && !landed && !lease.ended && lease.session !== callerSession() && ownerOf(main, lease).state === 'live') {
+    // A session recorded from a tool call may be a bystander's: only a caller with no id of its own passes it.
+    const caller = callerSession();
+    if (lease?.session && (lease.sessionFrom !== 'call' || caller) && !lease.heirs?.includes(caller) && !force && expect === undefined && !landed && !lease.ended && lease.session !== caller && ownerOf(main, lease).state === 'live') {
       throw new Error(`${slot} is held by another session that is alive (session ${lease.session}); it releases the slot itself. If you mean to release it anyway, name what it holds with --expect ${holds ?? '-'}, or use --force`);
     }
     if (!lease) {

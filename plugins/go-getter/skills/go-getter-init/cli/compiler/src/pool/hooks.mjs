@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
-import { forgetPools, heldPools } from './held.mjs';
+import { inheritCleared, markCleared } from './clear.mjs';
+import { forgetPools, heldPools, rememberPools } from './held.mjs';
 import { beat, endFailedAll, endSession, homeOf, recordEnd, resume, slotOf } from './session.mjs';
 import { openLog } from './lease.mjs';
 import { acquire, claimsNote } from './slots.mjs';
@@ -17,6 +18,9 @@ const background = (env = process.env) => !(env.GO_GETTER_TEST_MODE === '1' && e
 
 // Text for the session's context, or ''. `cwd` is where the session started.
 export function poolSessionStart(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
+  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
+  // Before anything looks for the session's slot; the session may also have started where there is no pool.
+  if (session && payload.source === 'clear') takeOverCleared(cwd, home, session, env);
   let main;
   let config;
   try {
@@ -27,7 +31,6 @@ export function poolSessionStart(cwd, payload = {}, env = process.env, { home = 
   }
   if (!config.enabled) return '';
   const lines = [];
-  const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (session) {
     try { resume(main, session); } catch { /* reap sees the next heartbeat */ }
     // Beaten before the reap below starts: a resumed session's slot may have been silent past the session ttl.
@@ -56,7 +59,38 @@ function endInBackground(main, session) {
   spawn(process.execPath, [cliPath(), 'pool', 'end-session', session, '--marked'], { cwd: main, env: { ...process.env, GO_GETTER_POOL_LOG: '1' }, detached: true, stdio: ['ignore', fd, fd] }).unref();
 }
 
-const CONTINUES = ['clear', 'resume'];
+// Kept beside the sessions' own lists of pools (no host gives a session this id): where the sessions that were cleared held claims.
+const CLEARED = '.cleared';
+
+const enabled = (main, env) => {
+  try {
+    const config = poolConfig(main, env);
+    return config.enabled ? config : null;
+  } catch {
+    return null;
+  }
+};
+
+function leaveCleared(cwd, home, session, env) {
+  const from = homeOf(home);
+  const pools = [...new Set([homeOf(cwd), from, ...heldPools(from, session)].filter(Boolean))];
+  for (const main of pools) {
+    const config = enabled(main, env);
+    try { if (config) markCleared(main, config, session); } catch { /* best effort: the claim then lapses as before */ }
+  }
+  rememberPools(from, CLEARED, pools);
+}
+
+function takeOverCleared(cwd, home, session, env) {
+  const here = homeOf(cwd);
+  const from = homeOf(home);
+  const left = heldPools(from, CLEARED);
+  for (const main of new Set([here, from, ...left].filter(Boolean))) {
+    const config = enabled(main, env);
+    try { if (config) inheritCleared(main, config, { cwd, session, takeEmpty: main === here && config.only }); } catch { /* best effort: a further slot is taken */ }
+  }
+  rememberPools(from, session, left);
+}
 
 // What the session end did, for the host's log: { action, slot?, line }, or null when the pool is off or the session held nothing.
 // The session's slots are looked for where the session is, where it started (`home`) and in every other repository it worked in.
@@ -64,8 +98,9 @@ export function poolSessionEnd(cwd, payload = {}, env = process.env, { home = cw
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (!session) return null;
   // A cleared or switched session goes on in the same terminal, with its shell and maybe work in the slot: nothing has ended for the
-  // pool. The claim lapses by the usual rules.
-  if (CONTINUES.includes(payload.reason)) return null;
+  // pool. A switched one can come back to its claim; a cleared one cannot, so its claims are marked for the session that follows.
+  if (payload.reason === 'clear') leaveCleared(cwd, home, session, env);
+  if (payload.reason === 'clear' || payload.reason === 'resume') return null;
   const from = homeOf(home);
   const pools = new Set([homeOf(cwd), from, ...heldPools(from, session)].filter(Boolean));
   const ended = [...pools].map((main) => endPool(main, session, env)).filter(Boolean);

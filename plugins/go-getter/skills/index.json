@@ -260,6 +260,7 @@
         "cli/compiler/src/plugin-pin.mjs",
         "cli/compiler/src/pool/adopt.mjs",
         "cli/compiler/src/pool/caller.mjs",
+        "cli/compiler/src/pool/clear.mjs",
         "cli/compiler/src/pool/config.mjs",
         "cli/compiler/src/pool/doctor.mjs",
         "cli/compiler/src/pool/gate.mjs",
