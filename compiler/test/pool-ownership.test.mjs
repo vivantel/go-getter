@@ -48,6 +48,19 @@ test('a live slot whose session a tool call recorded is refused too, and the ref
   assert.equal(fx.readLease(1).session, 's-one');
 });
 
+test('a session that comes back after its end drops the ended mark, so no other session takes its slot', () => {
+  fx = poolFixture();
+  ok(resume('s-one'));
+  fx.write(fx.slot(1), 'wip.txt');
+  ok(fx.pool('end-session', 's-one'));
+  assert.ok(fx.readLease(1).ended);
+  ok(fx.run(['hook', 'pre-tool', '--host', 'claude-code', '--project', fx.main], { input: JSON.stringify({ session_id: 's-one', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: fx.main }) }));
+  assert.equal(fx.readLease(1).ended, undefined);
+  rmSync(path.join(fx.slot(1), 'wip.txt'));
+  const second = resume('s-two');
+  assert.notEqual(second.code, 0, second.out);
+});
+
 test('an ended lease is taken over while its heartbeat is still fresh', () => {
   fx = poolFixture();
   ok(resume('s-one'));
