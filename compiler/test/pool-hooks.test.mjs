@@ -117,7 +117,7 @@ test('a slot is released after a confirmed merge, unless uncommitted files would
   const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   try {
-    const a = fx.pool('acquire', '--branch', 'feat/a').out.split(' ')[0];
+    const a = fx.pool('acquire', '--branch', 'feat/a').out.trim();
     fx.commit(a, 'a.txt', 'a');
     fx.git(a, 'push', '-q', '-u', 'origin', 'feat/a');
     fx.squashOntoBase('feat/a');
