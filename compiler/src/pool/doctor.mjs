@@ -119,7 +119,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
           const target = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
           let base = target; // unrelated histories have no fork point
           try { base = git(dir, 'merge-base', 'HEAD', target); } catch { /* keep the base */ }
-          writeLease(main, slot, { branch: git(dir, 'branch', '--show-current'), claimedAt: at, heartbeatAt: at, base, session: null, worker: null, workerKind: null });
+          writeLease(main, slot, { branch: git(dir, 'branch', '--show-current'), claimedAt: at, heartbeatAt: at, base, tip: git(dir, 'rev-parse', 'HEAD'), session: null, worker: null, workerKind: null });
         });
       }
       const lock = existsSync(dir) && isTree(dir) && indexLock(dir);

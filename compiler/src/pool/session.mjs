@@ -171,7 +171,7 @@ export function name(cwd, branch, { slot } = {}) {
     if (lease.branch) throw new Error(`${target} is already named ${lease.branch}`);
     const dir = slotDir(main, target);
     git(dir, 'switch', '-q', '-c', branch);
-    updateLease(main, target, { branch });
+    updateLease(main, target, { branch, tip: git(dir, 'rev-parse', 'HEAD') });
     return { slot: target, path: dir, branch };
   });
 }

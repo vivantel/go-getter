@@ -32,10 +32,9 @@ test('a live slot is refused when only one side has a session id', () => {
   assert.equal(fx.readLease(2).session, null);
 });
 
-test('the same session resumes its slot, unsaved work included, and acquire is idempotent for it', () => {
+test('the same session resumes its slot, and acquire is idempotent for it', () => {
   fx = poolFixture();
   ok(fx.run(task, host('A')));
-  fx.write(fx.slot(1), 'wip.txt');
   const again = ok(fx.run(task, host('A')));
   assert.ok(again.out.includes(fx.slot(1)), again.out);
   const first = ok(fx.run(['pool', 'acquire', '--branch', 'feat/same'], host('A'))).out;

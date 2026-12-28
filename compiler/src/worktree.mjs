@@ -6,10 +6,10 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readArtifacts } from './artifacts.mjs';
 import { withLock } from './pool/lock.mjs';
-import { callerSession } from './pool/caller.mjs';
+import { callerSession, namedSession } from './pool/caller.mjs';
 import { isLanded, prMerged, squashMerged } from './pool/merged.mjs';
 import { poolConfig } from './pool/config.mjs';
-import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } from './pool/slots.mjs';
+import { acquire, describeWork, holdsWork, release as releaseSlot, tipNow, unsaved } from './pool/slots.mjs';
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
@@ -95,15 +95,17 @@ function resumeSlot(main, slug, name, session) {
   const owner = held.lease.session;
   const over = held.owner.state !== 'live' || Boolean(held.lease.ended);
   const same = Boolean(caller && caller === owner);
-  if (!over && !same && (caller || owner)) {
+  // A session recorded from a tool call may be a bystander's: it does not shut out a caller with no id.
+  const byCall = held.lease.sessionFrom === 'call';
+  if (!over && !same && (caller || (owner && !byCall))) {
     throw Object.assign(new Error(`${held.slot} already holds ${name} for another session that is alive (${owner ? `session ${owner}` : 'no session id recorded'}, ${held.dir}); only that session resumes it; take another branch, or stop and ask the owner to release it (go-getter pool release ${held.slot} --expect ${name}). It can be taken over once that session has been silent past its lease`), { code: WORKTREE_CLAIMED });
   }
   // A slot holding work that exists nowhere else is not handed to a second caller (plan step S9): name it, so the caller takes another
-  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before. The session that owns it is no second
-  // caller (a session recorded from a mere tool call does not own the slot).
+  // branch, continues in it if it is theirs, or stops as `owner`. A clean one is reused as before. A caller that names the owning session
+  // itself is no second caller; the host's id is not enough, since sibling agents share it.
   const base = tryGit(main, 'rev-parse', `${baseRef(main, poolConfig(main))}^{commit}`);
   const found = base ? unsaved(held.dir, base) : { dirty: [], unpushed: [] };
-  if (holdsWork(found) && !(same && held.lease.sessionFrom !== 'call')) {
+  if (holdsWork(found) && !(same && namedSession(session) && !byCall)) {
     const what = [found.dirty.length && `${found.dirty.length} changed file${found.dirty.length === 1 ? '' : 's'}`, found.unpushed.length && `${found.unpushed.length} unpushed commit${found.unpushed.length === 1 ? '' : 's'}`, ...(found.operations ?? []).map((o) => `a ${o.op} in progress`)].filter(Boolean).join(' and ');
     throw Object.assign(new Error(`${held.slot} already holds ${name} with ${what} (${held.dir}); continue there if the work is yours, take another branch, or stop and ask the owner`), { code: WORKTREE_CLAIMED });
   }
@@ -118,7 +120,7 @@ function resumeSlot(main, slug, name, session) {
       worker = { worker: null, workerKind: null };
     }
   }
-  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
+  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...tipNow(held.dir), ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
   return { path: held.dir, branch: name, slot: held.slot, existing: true };
 }
 
@@ -132,7 +134,7 @@ function newPoolWorktree(main, slug, branch, from, session) {
   if (resumed) return resumed;
   let got;
   try {
-    got = acquire(main, { branch: name, session: caller });
+    got = acquire(main, { branch: name, session });
   } catch (err) {
     if (/pool is full/.test(err.message)) throw Object.assign(new Error(`${err.message} (run "go-getter worktree clean" or finish a task)`), { code: WORKTREE_LIMIT });
     throw err;

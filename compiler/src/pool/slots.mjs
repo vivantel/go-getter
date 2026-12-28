@@ -7,7 +7,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { callerSession } from './caller.mjs';
+import { callerSession, namedSession } from './caller.mjs';
 import { isLanded } from './merged.mjs';
 import { ownerOf } from './owner.mjs';
 import { backupDir, clearWarmMark, corruptLease, commandIn, dropLease, ensurePoolRoot, isRecorded, isReleasing, makingSlot, readLease, readWarmMark, recordSlot, setWarmMark, updateLease, writeLease } from './lease.mjs';
@@ -47,8 +47,11 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     const own = all.find((s) => s.lease && session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.lease.branch === branch));
     // Coming back is a sign of life: without it a reap could free the slot just handed back.
     if (own) {
+      // Sibling agents share the host's id: it does not hand one of them another's unsaved work.
+      const found = branch && !namedSession(given) && existsSync(own.dir) ? unsaved(own.dir, run(main, 'rev-parse', `${baseRef(main, config)}^{commit}`)) : null;
+      if (found && holdsWork(found)) throw new Error(`branch "${branch}" already exists; ${own.slot} already holds ${branch} with ${describeWork(found)} (${own.dir}); continue there if the work is yours, or take another branch`);
       const heartbeatAt = clockNow().toISOString();
-      updateLease(main, own.slot, { heartbeatAt });
+      updateLease(main, own.slot, { heartbeatAt, ...tipNow(own.dir) });
       return { got: { slot: own.slot, path: own.dir, ...own.lease, heartbeatAt }, warm: owesWarm(own.slot, false) };
     }
     // A branch a slot still holds is refused; one left behind by a released slot is resumed (release never deletes branches).
@@ -103,7 +106,8 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(target.dir)); } catch { /* no identity: the lease records none */ }
     const claimedAt = clockNow().toISOString();
-    const record = { branch: branch ?? null, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: baseSha, session: session ?? null, worker, workerKind };
+    const tip = run(target.dir, 'rev-parse', 'HEAD');
+    const record = { tip, branch: branch ?? null, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: baseSha, session: session ?? null, worker, workerKind };
     writeLease(main, target.slot, record);
     return { got: { slot: target.slot, path: target.dir, ...record }, warm, fresh: true };
   };
@@ -130,6 +134,12 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     return ready(attempt());
   }
 }
+
+// What the slot's HEAD is as it is handed out: what had landed by then proves nothing about work started after (see reap).
+export const tipNow = (dir) => {
+  const tip = existsSync(dir) ? tryRun(dir, 'rev-parse', 'HEAD') : null;
+  return tip ? { tip } : {};
+};
 
 // `status -z` entries as "XY path": names are never quoted or escaped, and a rename's old name (a field of its own) is dropped.
 function statusEntries(dir) {
@@ -294,7 +304,7 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     const holds = lease ? lease.branch ?? null : head;
     // --expect <branch|-> names what the caller believes the slot holds (`-` for an unnamed slot); a mismatch refuses, --force included.
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
-    if (lease?.session && !force && expect === undefined && !landed && !lease.ended && lease.session !== callerSession() && ownerOf(main, lease).state === 'live') {
+    if (lease?.session && lease.sessionFrom !== 'call' && !force && expect === undefined && !landed && !lease.ended && lease.session !== callerSession() && ownerOf(main, lease).state === 'live') {
       throw new Error(`${slot} is held by another session that is alive (session ${lease.session}); it releases the slot itself. If you mean to release it anyway, name what it holds with --expect ${holds ?? '-'}, or use --force`);
     }
     if (!lease) {

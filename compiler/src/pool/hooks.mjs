@@ -56,11 +56,16 @@ function endInBackground(main, session) {
   spawn(process.execPath, [cliPath(), 'pool', 'end-session', session, '--marked'], { cwd: main, env: { ...process.env, GO_GETTER_POOL_LOG: '1' }, detached: true, stdio: ['ignore', fd, fd] }).unref();
 }
 
+const CONTINUES = ['clear', 'resume'];
+
 // What the session end did, for the host's log: { action, slot?, line }, or null when the pool is off or the session held nothing.
 // The session's slots are looked for where the session is, where it started (`home`) and in every other repository it worked in.
 export function poolSessionEnd(cwd, payload = {}, env = process.env, { home = cwd } = {}) {
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (!session) return null;
+  // A cleared or switched session goes on in the same terminal, with its shell and maybe work in the slot: nothing has ended for the
+  // pool. The claim lapses by the usual rules.
+  if (CONTINUES.includes(payload.reason)) return null;
   const from = homeOf(home);
   const pools = new Set([homeOf(cwd), from, ...heldPools(from, session)].filter(Boolean));
   const ended = [...pools].map((main) => endPool(main, session, env)).filter(Boolean);
