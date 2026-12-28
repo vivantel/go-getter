@@ -13,7 +13,7 @@ import { withLock } from './lock.mjs';
 import { withReleases } from './project.mjs';
 import { forgetGoneSlots, goneReason } from './gone.mjs';
 import { squashMerged } from './merged.mjs';
-import { baseRef, processesIn, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
+import { baseRef, indexLock, processesIn, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { git } from './git.mjs';
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
@@ -122,6 +122,8 @@ export function doctor(cwd, { dryRun = false } = {}) {
           writeLease(main, slot, { branch: git(dir, 'branch', '--show-current'), claimedAt: at, heartbeatAt: at, base, session: null, worker: null, workerKind: null });
         });
       }
+      const lock = existsSync(dir) && isTree(dir) && indexLock(dir);
+      if (lock) out.push({ action: 'flag', slot, reason: `index-locked: a git command was cut off, or one still runs; when none runs in ${dir}, remove the lock with: rm '${lock}'` });
       const gone = goneReason(main, slot);
       if (gone) act({ action: 'drop-lease', slot, reason: gone }, () => {
         releases.add(slot, lease, 'reaped');

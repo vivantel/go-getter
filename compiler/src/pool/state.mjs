@@ -73,6 +73,13 @@ export function operations(dir) {
   return Object.entries(OPERATIONS).filter(([, o]) => marked(o) && !(o.unless && marked(OPERATIONS[o.unless]))).map(([op, o]) => ({ op, gitDir, files: o.files.filter(there) }));
 }
 
+// The `index.lock` of a slot, or null. A killed git leaves it behind, and every checkout there fails until it is removed.
+export function indexLock(dir) {
+  const gitDir = gitDirOf(dir);
+  const lock = gitDir && path.join(gitDir, 'index.lock');
+  return lock && existsSync(lock) ? lock : null;
+}
+
 // What stops a slot with no lease from being free, or null when it is free. `base` is the base commit.
 export function whyNotFree(dir, config, base, { head, baseSha } = {}) {
   const busy = operations(dir);
@@ -114,6 +121,7 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   if (!isRecorded(main, slot, dir)) return { slot, dir, state: 'unmanaged', reason: 'not-made-by-the-pool' };
   // The warm command may be writing here: what is seen now says nothing.
   if (isWarming(main, slot)) return { slot, dir, state: 'free', warming: true };
+  if (indexLock(dir)) return { slot, dir, state: 'unmanaged', reason: 'index-locked' };
   const why = whyNotFree(dir, config, base, { head: tree.head, baseSha });
   if (why) return { slot, dir, state: 'unmanaged', reason: why.reason, ...(why.files && { files: why.files }) };
   // Never handed out: the pool was shrunk below this number.

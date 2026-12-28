@@ -38,7 +38,7 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     setWarmMark(main, slot, 'due');
     return true;
   };
-  const take = (releases) => {
+  const take = (releases, passed = new Set()) => {
     dropGone(releases);
     run(main, 'worktree', 'prune'); // a registered worktree whose directory is gone would make `worktree add` refuse
     // Leases only: the state of a slot is read when it is a candidate, never of every slot.
@@ -63,7 +63,7 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     let target = null;
     let cold = null;
     let unwarmed = null;
-    for (const s of all.filter((x) => !x.lease && x.n <= config.size)) {
+    for (const s of all.filter((x) => !x.lease && x.n <= config.size && !passed.has(x.slot))) {
       const found = classify(main, config, s.n, { trees, base });
       seen.push(found);
       if (found.releasing) continue;
@@ -89,9 +89,16 @@ export function acquire(cwd, { branch, session: given, log = warnDefault, wait =
     ensurePoolRoot(main);
     mkdirSync(slotsRoot(main), { recursive: true });
     const warm = owesWarm(target.slot, target.state === 'cold');
-    if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
-    else run(target.dir, 'checkout', '-q', '--detach', baseSha);
-    if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
+    try {
+      if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
+      else run(target.dir, 'checkout', '-q', '--detach', baseSha);
+      if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
+    } catch (err) {
+      // A lock left in this one slot says nothing about the next candidate; any other failure would repeat there.
+      if (!/index\.lock': File exists/.test(String(err.stderr))) throw err;
+      log(`pool: ${target.slot} is index-locked; trying another slot`);
+      return take(releases, passed.add(target.slot));
+    }
     let worker = null;
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(target.dir)); } catch { /* no identity: the lease records none */ }
