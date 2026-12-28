@@ -146,10 +146,14 @@ export default async function hookCommand({ root, args }) {
     recordHostSpend(dir, host, payload);
     try {
       evaluateSessionEnd(dir, payload);
-      const ended = poolSessionEnd(payload.cwd ? path.resolve(payload.cwd) : dir, payload);
-      if (ended) process.stderr.write(`${ended.line}\n`);
     } catch {
       // cleanup is best effort: the 24-hour sweep catches what this misses
+    }
+    try {
+      const ended = poolSessionEnd(payload.cwd ? path.resolve(payload.cwd) : dir, payload);
+      if (ended) process.stderr.write(`${ended.line}\n`);
+    } catch (err) {
+      process.stderr.write(`go-getter pool: the session end failed (${String(err.message).split('\n')[0]})\n`);
     }
     return 0;
   }

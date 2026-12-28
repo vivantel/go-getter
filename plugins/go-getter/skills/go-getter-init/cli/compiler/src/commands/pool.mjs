@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { acquire, claimsNote, poolStatus, release } from '../pool/slots.mjs';
 import { endRun } from '../runs/record.mjs';
 import { reap, reapInBackground } from '../pool/reap.mjs';
-import { endSession, name, slotOf } from '../pool/session.mjs';
+import { endSession, name, resume, slotOf } from '../pool/session.mjs';
 import { readLease } from '../pool/lease.mjs';
 import { adopt, outside, remove } from '../pool/adopt.mjs';
 import { doctor } from '../pool/doctor.mjs';
@@ -19,6 +19,7 @@ export default function poolCommand({ args }) {
   try {
     if (sub === 'acquire') {
       const got = acquire(process.cwd(), { branch: flag('--branch'), session: flag('--session') });
+      if (got.session) resume(process.cwd(), got.session);
       console.log(json ? JSON.stringify(got, null, 2) : `${got.path} (${got.branch ?? `session ${got.session}`})`);
       return 0;
     }
@@ -37,6 +38,7 @@ export default function poolCommand({ args }) {
     if (sub === 'session') {
       if (!rest[0]) throw Object.assign(new Error(USAGE), { usage: true });
       const got = acquire(process.cwd(), { session: rest[0] });
+      resume(process.cwd(), rest[0]);
       console.log(json ? JSON.stringify(got, null, 2) : `${got.path} (session ${got.session})`);
       return 0;
     }
@@ -50,7 +52,7 @@ export default function poolCommand({ args }) {
       if (!rest[0] || rest[0].startsWith('--')) throw Object.assign(new Error(USAGE), { usage: true });
       const got = endSession(process.cwd(), rest[0], { backup: rest.includes('--backup') });
       console.log(json ? JSON.stringify(got, null, 2) : `${got.action}${got.slot ? ` ${got.slot}` : ''}: ${got.reason ?? `work saved in ${got.backup}`}${claimsNote(got.slots.flatMap((s) => s.claims ?? []))}`);
-      return 0;
+      return got.slots.some((s) => s.action === 'failed') ? 1 : 0;
     }
     if (sub === 'adopt' || sub === 'remove') {
       const target = rest.find((a, i) => !a.startsWith('--') && !['--branch', '--session'].includes(rest[i - 1]));
@@ -62,8 +64,11 @@ export default function poolCommand({ args }) {
     if (sub === 'doctor') {
       const found = doctor(process.cwd(), { dryRun: rest.includes('--dry-run') });
       if (json) console.log(JSON.stringify(found, null, 2));
-      else if (!found.length) console.log('nothing to do');
-      else for (const f of found) console.log(`${rest.includes('--dry-run') ? 'would ' : ''}${f.action}\t${f.slot ?? f.path ?? ''}\t${f.reason}${f.bytes != null ? ` (${f.bytes} bytes)` : ''}${f.to ? `; moved to ${f.to}` : ''}`);
+      else {
+        // Listings are not repairs: a run with only those still says there was nothing to do.
+        if (found.every((f) => ['backup', 'orphan', 'merged-branch', 'process'].includes(f.action))) console.log('nothing to do');
+        for (const f of found) console.log(`${rest.includes('--dry-run') ? 'would ' : ''}${f.action}\t${f.slot ?? f.path ?? f.branch ?? ''}\t${f.reason}${f.bytes != null ? ` (${f.bytes} bytes)` : ''}${f.to ? `; moved to ${f.to}` : ''}`);
+      }
       return 0;
     }
     if (sub === 'reap') {
@@ -76,7 +81,7 @@ export default function poolCommand({ args }) {
       const results = reap(process.cwd(), { dryRun: rest.includes('--dry-run'), log: (m) => console.error(`pool: ${m}`) });
       if (json) console.log(JSON.stringify(results, null, 2));
       else {
-        for (const r of results) console.log(`${r.action}\t${r.slot}\t${r.keep ? `${r.keep}: ` : ''}${r.reason}${r.backup ? `; saved ${r.saved.files} files, ${r.saved.commits} commits in ${r.backup}` : ''}${claimsNote(r.claims)}`);
+        for (const r of results) console.log(`${r.action}\t${r.slot}\t${r.keep ? `${r.keep}: ` : ''}${r.reason}${r.backup ? `; saved ${r.saved.files} files, ${r.saved.commits} commits in ${r.backup}` : ''}${claimsNote(r.claims)}${r.processes ? `; processes still inside: ${r.processes.join(', ')}` : ''}`);
         if (!results.length) console.log('no claimed slots');
       }
       return 0;

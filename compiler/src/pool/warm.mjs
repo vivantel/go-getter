@@ -2,12 +2,11 @@
 // behind the base is moved to it, and the `warm-command` runs in each slot that was created or refreshed (once per create or refresh,
 // never per acquire). Warming never makes a slot cold: `available` only goes down when slots are claimed.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
-import path from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { cleanGitEnv } from '../git-env.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { ensurePoolRoot, makingSlot, poolRoot } from './lease.mjs';
+import { ensurePoolRoot, makingSlot, openLog } from './lease.mjs';
 import { forgetGoneSlots } from './gone.mjs';
 import { withLock } from './lock.mjs';
 import { baseRef, classify, mainCheckout, slotsRoot } from './state.mjs';
@@ -59,7 +58,6 @@ export function warm(cwd, { log = () => {} } = {}) {
 // Starts a top-up that outlives this process, logging to <pool>/warm.log; returns at once.
 export function warmInBackground(cwd, cli) {
   const main = mainCheckout(cwd);
-  ensurePoolRoot(main);
-  const fd = openSync(path.join(poolRoot(main), 'warm.log'), 'a');
+  const fd = openLog(main, 'warm.log');
   spawn(process.execPath, [cli, 'pool', 'warm', '--sync'], { cwd, detached: true, stdio: ['ignore', fd, fd] }).unref();
 }

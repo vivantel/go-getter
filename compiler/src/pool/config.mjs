@@ -27,6 +27,7 @@ export function poolConfig(main, env = process.env) {
     claimGraceSeconds: num(pick('claimGraceSeconds', 'pool-claim-grace'), 600),
     pushedFreeSeconds: num(pick('pushedFreeSeconds', 'pool-pushed-free-delay'), 86400),
     sessionTtlSeconds: num(pick('sessionTtlSeconds', 'pool-session-ttl'), 43200),
+    pruneAfterDays: num(pick('pruneAfterDays', 'pool-prune-after'), null),
     scratch: list(pick('scratch', 'pool-scratch')),
     branchPattern: pick('branchPattern', 'pool-branch-pattern') ?? BRANCH_PATTERN,
     only: ['on', 'true'].includes(String(pick('only', 'pool-only'))),

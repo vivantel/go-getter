@@ -8,7 +8,7 @@ import { commandWords, unwrapWords } from '../shell.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { poolConfig } from './config.mjs';
 import { isWriteTool, stripShellKeywords, writePaths } from './gate.mjs';
-import { leaseDir, readLease, updateLease } from './lease.mjs';
+import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed, readLease, updateLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
@@ -83,6 +83,8 @@ export function beat(cwd, payload, { record = true } = {}) {
     const slot = /^(pool-\d+)\.json$/.exec(file)?.[1];
     const lease = slot && readLease(main, slot);
     if (!lease || !(seen.has(slot) || (session && lease.session === session))) continue;
+    // The session is back: its failed end is not retried.
+    if ((session && lease.session === session) || acted.has(slot)) clearEndFailed(main, slot);
     const mine = record && session && !lease.session && acted.has(slot);
     if (!mine && lease.heartbeatAt && now - Date.parse(lease.heartbeatAt) < 60000) continue;
     try {
@@ -95,6 +97,31 @@ export function beat(cwd, payload, { record = true } = {}) {
       // the next call beats again
     }
   }
+}
+
+// The session started or claimed again: a failed end of it is not retried.
+export function resume(cwd, session) {
+  const main = mainCheckout(cwd);
+  for (const slot of endFailedSlots(main)) if (readEndFailed(main, slot)?.session === session) clearEndFailed(main, slot);
+}
+
+// The slots a session owns (a session recorded from a mere tool call does not own its slot).
+const owned = (main, config, session) => slotNumbers(main, config).map(slotName).filter((slot) => {
+  const lease = readLease(main, slot);
+  return lease?.session === session && lease.sessionFrom !== 'call';
+});
+
+// Records that ending `slot` failed, for `reap` to retry. No lock: a held lock may be why it failed.
+function failedEnd(main, slot, session, err) {
+  const error = String(err.stderr || err.message).trim().split('\n')[0];
+  markEndFailed(main, slot, { session, claimedAt: readLease(main, slot)?.claimedAt, at: clockNow().toISOString(), error });
+  return { session, slot, action: 'failed', reason: `${error}; reap retries it` };
+}
+
+// The session end that could not even start (a held lock, no base): every slot of the session is marked for a retry.
+export function endFailedAll(cwd, session, err) {
+  const main = mainCheckout(cwd);
+  return owned(main, poolConfig(main), session).map((slot) => failedEnd(main, slot, session, err));
 }
 
 // Gives the unnamed session slot a branch, started on the base.
@@ -120,15 +147,15 @@ export function name(cwd, branch, { slot } = {}) {
 // clean (whatever branch HEAD is on: the lease branch is never deleted). Otherwise the slot stays claimed and is marked `ended`, which
 // `status` lists as orphaned. `force` with `doBackup` archives and frees. The top-level fields are the first slot's; `slots` lists all.
 // A freed slot's entry carries `claims` when work claims were made from it (`releaseClaims`: expired ones released, live ones kept).
-export function endSession(cwd, session, { backup: doBackup = false } = {}) {
+export function endSession(cwd, session, { backup: doBackup = false, retry = false } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
   return withLock(main, () => {
-    const owns = (lease) => lease?.session === session && lease.sessionFrom !== 'call';
-    const names = slotNumbers(main, config).map(slotName).filter((s) => owns(readLease(main, s)));
+    // A retry takes only the slots still marked: a resume may have cleared them since.
+    const names = owned(main, config, session).filter((slot) => !retry || readEndFailed(main, slot));
     if (!names.length) return { session, action: 'none', reason: 'no slot is held by this session', slots: [] };
     const baseSha = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
-    const results = names.map((slot) => {
+    const end = (slot) => {
       const lease = readLease(main, slot);
       const dir = slotDir(main, slot);
       let head = null;
@@ -138,6 +165,7 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
       if (holdsWork(found)) {
         if (!doBackup) {
           updateLease(main, slot, { ended: clockNow().toISOString() });
+          clearEndFailed(main, slot);
           return { session, ...detail, action: 'kept', reason: `owner ended; ${found.dirty.length} changed files and ${found.unpushed.length} unpushed commits${found.operations?.map((o) => `, ${opNote(o)}`).join('') ?? ''} stay in ${slot}` };
         }
         const saved = backup(main, slot, dir, baseSha, found);
@@ -146,6 +174,14 @@ export function endSession(cwd, session, { backup: doBackup = false } = {}) {
       }
       const claims = free(main, slot, lease, baseSha);
       return { session, ...detail, action: 'freed', reason: lease.branch ? 'named, pushed and clean' : 'unnamed and clean', ...(claims.length && { claims }) };
+    };
+    // One slot that fails does not keep the session's others claimed.
+    const results = names.map((slot) => {
+      try {
+        return end(slot);
+      } catch (err) {
+        return failedEnd(main, slot, session, err);
+      }
     });
     return { ...results[0], slots: results };
   });

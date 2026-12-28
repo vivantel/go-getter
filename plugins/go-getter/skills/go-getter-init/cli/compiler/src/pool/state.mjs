@@ -2,7 +2,7 @@
 // every untracked file ignored or listed as scratch, no lease), claimed (a lease) and unmanaged (anything else; always with a reason,
 // and work is never freed on a guess). `available` is free plus cold, the one figure that says how many slots can be handed out.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { listWorktrees } from '../worktree.mjs';
@@ -18,6 +18,20 @@ export const slotName = (n) => `pool-${String(n).padStart(2, '0')}`;
 export const mainCheckout = (cwd) => listWorktrees(cwd)[0].path;
 export const slotsRoot = (main) => path.join(path.dirname(main), `${path.basename(main)}-wt`);
 export const slotDir = (main, slot) => path.join(slotsRoot(main), slot);
+
+// Processes whose current directory is in `dir`, for reports only: nothing is ever killed. Linux only (/proc); else none.
+export function processesIn(dir) {
+  if (!existsSync(dir) || !existsSync('/proc')) return [];
+  const root = real(dir);
+  return readdirSync('/proc').filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid).filter((p) => {
+    try {
+      const at = readlinkSync(`/proc/${p}/cwd`);
+      return at === root || at.startsWith(root + path.sep);
+    } catch {
+      return false;
+    }
+  }).map(Number);
+}
 
 // 1..pool-size, then every higher number that has a directory or a lease file: a shrunk pool, or slots another tool made.
 export function slotNumbers(main, config) {

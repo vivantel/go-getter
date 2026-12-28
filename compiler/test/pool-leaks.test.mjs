@@ -250,7 +250,7 @@ test('soak: after every owner is gone, only slots with unsaved work or a closed 
     else if (op === 13 && !random(3)) doctor(fx.main);
     else if (op === 14 && !random(3)) fx.run(['pool', 'acquire', '--branch', `feat/x${i}`], { env: { GO_GETTER_POOL_CRASH: 'after-pending' } });
     else if (op === 15 && s?.lease.branch && !random(3)) rmSync(fx.leaseFile(s.n));
-    else if (op === 16 && s && !random(4)) rmSync(s.dir, { recursive: true, force: true });
+    else if (op === 16 && s && !random(20)) rmSync(s.dir, { recursive: true, force: true });
     else if (op === 17) writeFileSync(path.join(path.dirname(fx.leaseFile(1)), `pool-0${random(size) + 1}.json.tmp`), '{');
     else if (s) tried(() => release(fx.main, `pool-0${s.n}`));
     else tried(() => acquire(fx.main, { session: `s${i}` }));

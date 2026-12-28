@@ -1,6 +1,6 @@
 // A lease is the record that a slot is claimed: <main checkout>/.go-getter/pool/leases/pool-NN.json, JSON with a `version`.
 // Written `pending` (pool-NN.pending.json) and then `held` by rename, so a crash leaves nothing or a pending record `doctor` finishes.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const LEASE_VERSION = 1;
@@ -66,8 +66,8 @@ export function makingSlot(main, slot, dir, make) {
   try {
     make();
   } catch (err) {
-    if (!existsSync(dir)) forgetSlot(main, slot);
-    else if (!/fatal: '.*' already exists/.test(String(err.stderr))) recordSlot(main, slot, dir);
+    if (!existsSync(dir) || /fatal: '.*' already exists/.test(String(err.stderr))) forgetSlot(main, slot);
+    else recordSlot(main, slot, dir);
     throw err;
   }
   recordSlot(main, slot, dir);
@@ -83,7 +83,45 @@ export function writeLease(main, slot, record, { env = process.env } = {}) {
   rmSync(pending(main, slot), { force: true });
 }
 
-export const dropLease = (main, slot) => rmSync(held(main, slot), { force: true });
+export function dropLease(main, slot) {
+  const branch = readLease(main, slot)?.branch;
+  if (branch) {
+    mkdirSync(releasedDir(main), { recursive: true });
+    writeFileSync(path.join(releasedDir(main), encodeURIComponent(branch)), '');
+  }
+  rmSync(held(main, slot), { force: true });
+  clearEndFailed(main, slot);
+}
+
+// Branches whose lease was dropped, so `doctor` can list those that are merged and left behind.
+const releasedDir = (main) => path.join(poolRoot(main), 'released');
+export const releasedBranches = (main) => (existsSync(releasedDir(main)) ? readdirSync(releasedDir(main)).map(decodeURIComponent) : []);
+export const forgetReleased = (main, branch) => rmSync(path.join(releasedDir(main), encodeURIComponent(branch)), { force: true });
+
+// A session end that failed, kept beside the lease (never inside it: it is written without the lock) for `reap` to retry.
+const endFailedDir = (main) => path.join(poolRoot(main), 'end-failed');
+const endFailed = (main, slot) => path.join(endFailedDir(main), slot);
+export function markEndFailed(main, slot, record) {
+  mkdirSync(endFailedDir(main), { recursive: true });
+  writeFileSync(endFailed(main, slot), JSON.stringify(record));
+}
+export function readEndFailed(main, slot) {
+  try {
+    return JSON.parse(readFileSync(endFailed(main, slot), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+export const endFailedSlots = (main) => (existsSync(endFailedDir(main)) ? readdirSync(endFailedDir(main)) : []);
+export const clearEndFailed = (main, slot) => rmSync(endFailed(main, slot), { force: true });
+
+// Opens a background log for appending; one past 1 MiB is kept as `<name>.1`, replacing the one before.
+export function openLog(main, name) {
+  ensurePoolRoot(main);
+  const file = path.join(poolRoot(main), name);
+  if (existsSync(file) && statSync(file).size > 1024 * 1024) renameSync(file, `${file}.1`);
+  return openSync(file, 'a');
+}
 
 // Changes fields of a held lease in place (tmp file and rename, so a reader never sees half a record); false when there is no lease.
 export function updateLease(main, slot, patch) {
