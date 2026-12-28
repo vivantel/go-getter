@@ -111,3 +111,13 @@ test('N4: a session does not release a slot that a tool call recorded for somebo
   refused(fx.run(['pool', 'release', 'pool-01'], host('C')), /held by another session/);
   ok(fx.run(['pool', 'release', 'pool-01']));
 });
+
+test('a second terminal clearing within the minute does not become an heir of a slot already taken up', () => {
+  fx = poolFixture();
+  ok(fx.run(task, host('S1')));
+  clear('S1', 'S2');
+  clear('T1', 'T2');
+  refused(fx.run(['pool', 'release', 'pool-01'], host('T2')), /held by another session/);
+  refused(fx.run(task, host('T2')), /another session/);
+  ok(fx.run(task, host('S2')));
+});
