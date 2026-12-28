@@ -89,7 +89,8 @@ export function beat(cwd, payload, { record = true, home: from = cwd } = {}) {
   const elsewhere = [...call.ran, ...call.named].map((p) => /^(.*)-wt\/pool-\d+(?=\/|$)/.exec(realish(p))?.[1]);
   const pools = new Set([here, ...elsewhere, ...heldPools(home, session)].filter((m) => m && existsSync(leaseDir(m))));
   for (const main of pools) beatPool(main, cwd, call, session, record);
-  if (session) rememberPools(home, session, [...pools].filter((main) => owned(main, poolConfig(main), session, { called: true }).length));
+  // Lease files only: this runs on every tool call, so no pool settings are read for it.
+  if (session) rememberPools(home, session, [...pools].filter((main) => main !== home && holdsLease(main, session)));
 }
 
 function beatPool(main, cwd, { ran, named }, session, record) {
@@ -128,10 +129,12 @@ export function resume(cwd, session) {
 }
 
 // The slots a session owns (a session recorded from a mere tool call does not own its slot).
-const owned = (main, config, session, { called = false } = {}) => slotNumbers(main, config).map(slotName).filter((slot) => {
+const owned = (main, config, session) => slotNumbers(main, config).map(slotName).filter((slot) => {
   const lease = readLease(main, slot);
-  return lease?.session === session && (called || lease.sessionFrom !== 'call');
+  return lease?.session === session && lease.sessionFrom !== 'call';
 });
+
+const holdsLease = (main, session) => readdirSync(leaseDir(main)).some((file) => readLease(main, /^(pool-\d+)\.json$/.exec(file)?.[1] ?? '')?.session === session);
 
 // Records that ending `slot` failed, for `reap` to retry. No lock: a held lock may be why it failed.
 function failedEnd(main, slot, session, err) {
