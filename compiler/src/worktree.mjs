@@ -14,16 +14,8 @@ import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
 import { resume } from './pool/session.mjs';
 import { clockNow, identity } from './work/ops.mjs';
+import { git, tryGit } from './pool/git.mjs';
 
-// A stray GIT_DIR or GIT_WORK_TREE (set by a git hook) must not redirect a removal to another repository.
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-const tryGit = (cwd, ...args) => {
-  try {
-    return git(cwd, ...args);
-  } catch {
-    return null;
-  }
-};
 
 // Brings origin's branches up to date (and drops the ones deleted there) so a new branch starts from the current default
 // branch and `clean` sees merged branches as gone. 'none' without an origin; 'failed' offline: the caller carries on with what is known.

@@ -1,24 +1,19 @@
 // Pool slots: `<main>-wt/pool-NN` (the sibling location of decision 0041). A slot is cold (no directory), free (detached on the base,
 // clean, no lease), claimed (a lease) or unmanaged (anything else, with a reason). WP3 refines the free test and the reasons.
-import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
 import { claimSettings, clockNow, identity } from '../work/ops.mjs';
 import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
-import { fetchOrigin } from '../worktree.mjs';
+import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
 import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, makingSlot, readLease, recordSlot, updateLease, writeLease } from './lease.mjs';
-import { baseRef, mainCheckout, operations, poolStatus, slotDir, slotsRoot } from './state.mjs';
+import { baseRef, classify, mainCheckout, operations, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
 import { dropGoneLeases } from './gone.mjs';
+import { git as run, gitRaw as runRaw, tryGit as tryRun } from './git.mjs';
 
-const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-// Untrimmed: `status --porcelain` lines start with a space that trimming would eat, shifting every path by one.
-const runRaw = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) });
-const tryRun = (cwd, ...args) => { try { return run(cwd, ...args); } catch { return null; } };
 export { slotName, slotsRoot, slotDir, mainCheckout, baseRef, poolStatus } from './state.mjs';
 
 // Claims the lowest usable slot for `branch` (named), `session` (unnamed) or both (named, and owned by the session so a session end finds it).
@@ -29,11 +24,12 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
   if (branch && !new RegExp(config.branchPattern).test(branch)) throw new Error(`branch "${branch}" does not match the pool's branch pattern ${config.branchPattern}`);
   fetchOrigin(main); // outside the lock: the network is never called while holding it
   const attempt = () => withLock(main, () => {
-    dropGoneLeases(main); // a vanished slot's lease must not block its own branch or a free slot
+    dropGoneLeases(main, { config }); // a vanished slot's lease must not block its own branch or a free slot
     run(main, 'worktree', 'prune'); // a registered worktree whose directory is gone would make `worktree add` refuse
-    const status = poolStatus(main);
+    // Leases only: the state of a slot is read when it is a candidate, never of every slot.
+    const all = slotNumbers(main, config).map((n) => ({ n, slot: slotName(n), dir: slotDir(main, slotName(n)), lease: readLease(main, slotName(n)) }));
     // The session's own claim is returned again (a session holds one slot; the branch of its own claim is not "already exists").
-    const own = status.slots.find((s) => s.state === 'claimed' && ((session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.branch === branch))));
+    const own = all.find((s) => s.lease && session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.lease.branch === branch));
     // Coming back is a sign of life: without it a reap could free the slot just handed back.
     if (own) {
       const heartbeatAt = clockNow().toISOString();
@@ -42,16 +38,35 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     }
     // A branch a slot still holds is refused; one left behind by a released slot is resumed (release never deletes branches).
     const exists = branch && tryRun(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-    if (exists && status.slots.some((s) => s.branch === branch)) throw new Error(`branch "${branch}" already exists; release or reuse its slot`);
-    const target = status.slots.find((s) => s.state === 'cold' || s.state === 'free');
-    const foreign = status.slots.find((s) => s.reason === 'not-made-by-the-pool');
-    const hint = foreign ? `; if ${foreign.slot} is free to use, run "go-getter pool adopt ${foreign.slot} --free"` : '';
-    if (!target) throw Object.assign(new Error(`the pool is full: ${status.counts.claimed} of ${config.size} slots are claimed${status.counts.unmanaged ? ` and ${status.counts.unmanaged} are unmanaged (run "go-getter pool status")` : ''}${hint}`), { poolFull: true });
+    const trees = listWorktrees(main);
+    const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+    const checkedOut = new Set(all.map((s) => real(s.dir)));
+    if (exists && (all.some((s) => s.lease?.branch === branch) || trees.some((t) => t.branch === branch && checkedOut.has(real(t.path))))) throw new Error(`branch "${branch}" already exists; release or reuse its slot`);
+    // A free slot (warm already) before a cold one; a warming one is not handed out.
+    const base = baseRef(main, config);
+    const seen = [];
+    let target = null;
+    let cold = null;
+    for (const s of all.filter((x) => !x.lease && x.n <= config.size)) {
+      const found = classify(main, config, s.n, { trees, base });
+      seen.push(found);
+      if (found.state === 'free' && !found.warming) { target = found; break; }
+      if (found.state === 'cold') cold ??= found;
+    }
+    target ??= cold;
+    if (!target) {
+      const count = (test) => seen.filter(test).length;
+      const unmanaged = count((s) => s.state === 'unmanaged');
+      const warming = count((s) => s.warming);
+      const foreign = seen.find((s) => s.reason === 'not-made-by-the-pool');
+      const hint = foreign ? `; if ${foreign.slot} is free to use, run "go-getter pool adopt ${foreign.slot} --free"` : '';
+      throw Object.assign(new Error(`the pool is full: ${all.filter((s) => s.lease).length} of ${config.size} slots are claimed${unmanaged ? ` and ${unmanaged} are unmanaged (run "go-getter pool status")` : ''}${warming ? ` and ${warming} are warming` : ''}${hint}`), { poolFull: true });
+    }
     const ref = baseRef(main, config);
     const baseSha = run(main, 'rev-parse', `${ref}^{commit}`);
     ensurePoolRoot(main);
     mkdirSync(slotsRoot(main), { recursive: true });
-    if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () =>run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
+    if (target.state === 'cold') makingSlot(main, target.slot, target.dir, () => run(main, 'worktree', 'add', '--detach', target.dir, baseSha));
     else run(target.dir, 'checkout', '-q', '--detach', baseSha);
     if (branch) run(target.dir, 'switch', '-q', ...(exists ? [branch] : ['-c', branch, baseSha]));
     let worker = null;

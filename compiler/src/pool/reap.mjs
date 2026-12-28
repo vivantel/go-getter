@@ -2,39 +2,48 @@
 // merged slot holding uncommitted or unpushed work is archived to <pool>/backup/ first, with what was saved recorded in the result.
 // Decisions (which may call `gh`) are made outside the lock; under it each slot is re-checked and then freed, so the lock is never held
 // across the network. One fetch happens first.
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cleanGitEnv } from '../git-env.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { clearEndFailed, endFailedSlots, openLog, readEndFailed, readLease } from './lease.mjs';
-import { withLock } from './lock.mjs';
-import { decide } from './merged.mjs';
+import { single, withLock } from './lock.mjs';
+import { batchedPrs, decide } from './merged.mjs';
 import { backup, describeWork, free, holdsWork, unsaved } from './slots.mjs';
-import { lastBeat, ownerOf } from './owner.mjs';
+import { lastBeat, ownerOf, ownerView } from './owner.mjs';
 import { endSession } from './session.mjs';
 import { baseRef, mainCheckout, poolStatus, processesIn, slotDir } from './state.mjs';
+import { git } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 
 // [{slot, action: 'freed' | 'would-free' | 'keep', keep?, reason, backup?, claims?}] for every claimed slot. `claims` lists the work claims
 // made from a freed slot (`releaseClaims`): an expired one was released with it, a live one is kept and named so its owner can release it.
 // `onlyMerged` (acquire's last resort when the pool is full) frees only work that landed, never a lapsed owner's slot.
-export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () => {} } = {}) {
+// One reap at a time (a dry run changes nothing and needs no turn). With another one running the result is empty and marked `busy`;
+// `onlyMerged` waits for it, since it frees what the caller is after.
+export function reap(cwd, options = {}) {
   const main = mainCheckout(cwd);
+  if (options.dryRun) return run(main, options);
+  return single(main, 'reap', () => run(main, options), { busy: Object.assign([], { busy: true }), waitMs: options.onlyMerged ? 15000 : 0 });
+}
+
+function run(main, { dryRun = false, prs, onlyMerged = false, log = () => {} }) {
   const config = poolConfig(main);
   fetchOrigin(main);
   const target = baseRef(main, config);
   const now = clockNow();
   const results = dryRun || onlyMerged ? [] : retryEnds(main, log);
+  const claimed = poolStatus(main, { config }).slots.filter((s) => s.state === 'claimed');
+  // Settings once; the claim record is read again for each slot, since an owner may wake while this runs.
+  const { settings } = ownerView(main);
+  const asked = prs ?? batchedPrs(main, claimed.map((s) => s.branch).filter(Boolean));
   const look = (s) => {
     if (!existsSync(s.dir)) return { merged: false, keep: 'missing-dir', reason: 'the slot directory is gone and its lease stays; `pool doctor` drops it once nothing is lost, `pool release` frees it' };
-    const d = decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, ...(prs && { prs }) });
-    return liveOwner(main, s.lease, idleSession(main, config, target, s, endedOwner(main, target, s, idleWork(main, target, s, d))));
+    const d = decide(main, { lease: s.lease, dir: s.dir, target, now, graceSeconds: config.claimGraceSeconds, ttlSeconds: config.sessionTtlSeconds, prs: asked });
+    return liveOwner(main, settings, s.lease, idleSession(main, config, settings, target, s, endedOwner(main, config, settings, target, s, idleWork(main, target, s, d))));
   };
-  const plan = poolStatus(main).slots
-    .filter((s) => s.state === 'claimed')
+  const plan = claimed
     .map((s) => {
       // One slot that cannot be read does not stop the others.
       try {
@@ -56,7 +65,7 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
         // Claimed again (or released) since the decision: leave it.
         if (!lease || lease.claimedAt !== p.lease.claimedAt || lease.branch !== p.lease.branch) return { slot: p.slot, action: 'keep', keep: 'changed', reason: 'the lease changed since it was read' };
         // The owner may have woken since the decision.
-        const still = liveOwner(main, lease, p);
+        const still = liveOwner(main, settings, lease, p);
         if (!still.merged) return { slot: p.slot, action: 'keep', keep: still.keep, reason: still.reason };
         const baseSha = git(main, 'rev-parse', `${target}^{commit}`);
         const dir = slotDir(main, p.slot);
@@ -78,8 +87,8 @@ export function reap(cwd, { dryRun = false, prs, onlyMerged = false, log = () =>
 }
 
 // No slot is freed while its owner is alive, however its work was proved finished; the owner's own `release` does not pass here.
-function liveOwner(main, lease, d) {
-  if (!d.merged || ownerOf(main, lease).state !== 'live') return d;
+function liveOwner(main, settings, lease, d) {
+  if (!d.merged || ownerOf(main, lease, { settings }).state !== 'live') return d;
   return { merged: false, keep: 'live-owner', reason: `${d.reason}, but its owner is alive; it releases the slot itself` };
 }
 
@@ -120,9 +129,9 @@ function runAlive(session) {
 }
 
 // An unnamed session slot is freed once its owner has not beaten for the session ttl and it holds nothing unsaved.
-function idleSession(main, config, target, s, d) {
+function idleSession(main, config, settings, target, s, d) {
   if (d.merged || d.keep !== 'session') return d;
-  const owner = ownerOf(main, s.lease);
+  const owner = ownerOf(main, s.lease, { settings });
   if (owner.state !== 'lapsed' || owner.ageSeconds < config.sessionTtlSeconds || runAlive(s.lease.session)) return d;
   const found = unsaved(s.dir, git(main, 'rev-parse', `${target}^{commit}`));
   if (holdsWork(found)) return { merged: false, keep: 'orphaned', reason: `no sign of the session past the session ttl; ${describeWork(found)} stay` };
@@ -138,10 +147,9 @@ function idleWork(main, target, s, d) {
 
 // A lapsed owner (no sign of life past its lease and the claim grace) frees a slot that holds nothing unsaved, unless a pull request still
 // needs it: closed-unmerged slots keep their reason, and an open pull request's slot is freed only after `pushedFreeSeconds` (the commits are pushed). With unsaved work the slot stays, listed as orphaned.
-function endedOwner(main, target, s, d) {
+function endedOwner(main, config, settings, target, s, d) {
   if (d.merged || !['not-merged', 'idle', 'open-pr'].includes(d.keep)) return d;
-  const config = poolConfig(main);
-  const owner = ownerOf(main, s.lease);
+  const owner = ownerOf(main, s.lease, { settings });
   // A pushed branch with an open pull request has its commits on the remote, so its slot is freed after a delay (a setting, 24h).
   const wait = d.keep === 'open-pr' ? config.pushedFreeSeconds : config.claimGraceSeconds;
   if (owner.state !== 'lapsed' || owner.ageSeconds < wait) return d;
@@ -154,5 +162,5 @@ function endedOwner(main, target, s, d) {
 export function reapInBackground(cwd, cli) {
   const main = mainCheckout(cwd);
   const fd = openLog(main, 'reap.log');
-  spawn(process.execPath, [cli, 'pool', 'reap', '--sync'], { cwd, detached: true, stdio: ['ignore', fd, fd] }).unref();
+  spawn(process.execPath, [cli, 'pool', 'reap', '--sync'], { cwd, env: { ...process.env, GO_GETTER_POOL_LOG: '1' }, detached: true, stdio: ['ignore', fd, fd] }).unref();
 }

@@ -1,9 +1,7 @@
 // Sessions and heartbeats of pool slots: `name` turns an unnamed session slot into a branch, `end-session` frees a finished slot, and
 // `touch` (run after every go-getter verb, like the claim renewal) records that the owner is alive.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
 import { commandWords, unwrapWords } from '../shell.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { poolConfig } from './config.mjs';
@@ -12,8 +10,8 @@ import { clearEndFailed, endFailedSlots, leaseDir, markEndFailed, readEndFailed,
 import { withLock } from './lock.mjs';
 import { backup, describeWork, free, holdsWork, opNote, unsaved } from './slots.mjs';
 import { baseRef, mainCheckout, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
+import { git } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 // The pool slot a directory is in, or null.

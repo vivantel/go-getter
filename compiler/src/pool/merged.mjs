@@ -3,15 +3,8 @@
 // keeps it too (reap frees it after the owner has been gone `pushedFreeSeconds` with nothing unsaved).
 import { execFileSync } from 'node:child_process';
 import { cleanGitEnv } from '../git-env.mjs';
+import { git, tryGit } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-const tryGit = (cwd, ...args) => {
-  try {
-    return git(cwd, ...args);
-  } catch {
-    return null;
-  }
-};
 
 // A squash merge leaves the branch tip outside the target's history, so ancestry misses it. Collapse the branch into one
 // commit on its merge base and ask `git cherry` whether the target already holds an equivalent patch.
@@ -42,6 +35,29 @@ export function pullRequests(main, branch) {
   } catch {
     return null;
   }
+}
+
+// One query for the whole repository, asked only when a slot needs it. Fewer results than the limit are all there is, so a branch
+// absent from them has no pull request. A full page may have cut some off: each claimed branch is then asked on its own. null (cannot
+// be asked) for a branch that cannot be accounted for.
+const PR_LIMIT = 1000;
+export function batchedPrs(main, branches) {
+  const max = Number(process.env.GO_GETTER_TEST_MODE === '1' && process.env.GO_GETTER_POOL_PR_LIMIT) || PR_LIMIT;
+  const wanted = new Set(branches);
+  let all;
+  return (cwd, branch) => {
+    if (all === undefined) {
+      try {
+        const out = execFileSync('gh', ['pr', 'list', '--state', 'all', '--limit', String(max), '--json', 'number,state,headRefOid,mergedAt,headRefName'], { cwd: main, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000, maxBuffer: Infinity, env: cleanGitEnv(process.env) });
+        all = JSON.parse(out || '[]');
+      } catch {
+        all = null;
+      }
+    }
+    if (all === null) return null;
+    if (all.length >= max || !wanted.has(branch)) return pullRequests(main, branch);
+    return all.filter((p) => p.headRefName === branch);
+  };
 }
 
 // Is origin a forge `gh` serves? Asked of the configuration only, never the network: github.com, GH_HOST, or a host `gh` holds a

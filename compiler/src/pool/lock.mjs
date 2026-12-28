@@ -2,10 +2,9 @@
 // the owner (pid plus the process's start stamp) is written inside, so a holder that died is taken over at once instead of waited out.
 // A lock with no readable owner (a holder from before owners were written, or one caught between mkdir and the write) falls back to
 // the age rule: older than STALE_MS belongs to a process that died. The start stamp (Linux /proc) tells a reused pid from the holder.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
+import { git } from './git.mjs';
 
 const STALE_MS = 60000;
 
@@ -28,21 +27,36 @@ function alive(pid) {
   }
 }
 
-// true when the recorded owner is gone (dead pid, or a pid now belonging to another process).
-function ownerDead(lock) {
-  let owner;
+// Whether the process recorded as { pid, start } still runs (a reused pid does not count).
+export const holderAlive = (owner) => alive(owner.pid) && !(owner.start != null && startStamp(owner.pid) !== owner.start);
+export const holder = () => ({ pid: process.pid, start: startStamp(process.pid), since: Date.now(), command: `go-getter ${process.argv.slice(2).join(' ')}` });
+
+function readOwner(lock) {
   try {
-    owner = JSON.parse(readFileSync(path.join(lock, 'owner'), 'utf8'));
+    return JSON.parse(readFileSync(path.join(lock, 'owner'), 'utf8'));
   } catch {
-    return null; // unknown: the caller applies the age rule
+    return null;
   }
-  if (!alive(owner.pid)) return true;
-  return owner.start != null && startStamp(owner.pid) !== owner.start;
 }
 
-export function lockPath(main) {
-  const common = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: main, encoding: 'utf8', env: cleanGitEnv(process.env) }).trim();
-  return path.resolve(main, common, 'go-getter-worktree.lock');
+// true when the recorded owner is gone, null when none is readable (the caller applies the age rule).
+function ownerDead(lock) {
+  const owner = readOwner(lock);
+  return owner ? !holderAlive(owner) : null;
+}
+
+// Who holds it, for how long and doing what.
+function heldBy(lock) {
+  const owner = readOwner(lock);
+  let since = owner?.since;
+  try { since ??= statSync(lock).mtimeMs; } catch { /* just released */ }
+  const age = since ? Math.round((Date.now() - since) / 1000) : 0;
+  return `another go-getter command holds the lock: pid ${owner?.pid ?? 'unknown'}, held ${age}s, running "${owner?.command ?? 'unknown'}" (${lock})`;
+}
+
+// `name` is a second, separate lock: one `reap` and one `warm` at a time, each beside the global lock.
+export function lockPath(main, name = 'worktree') {
+  return path.resolve(main, git(main, 'rev-parse', '--git-common-dir'), `go-getter-${name}.lock`);
 }
 
 // Removes a lock judged dead. The rename is atomic, so of several contenders one wins; the winner checks what it moved, because a
@@ -56,14 +70,14 @@ function takeOver(lock) {
   rmSync(tomb, { recursive: true, force: true });
 }
 
-export function withLock(main, fn, { waitMs = 15000, label = 'go-getter worktree new' } = {}) {
-  const lock = lockPath(main);
+export function withLock(main, fn, { waitMs = 15000, name } = {}) {
+  const lock = lockPath(main, name);
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       mkdirSync(lock);
       try {
-        writeFileSync(path.join(lock, 'owner'), JSON.stringify({ pid: process.pid, start: startStamp(process.pid) }));
+        writeFileSync(path.join(lock, 'owner'), JSON.stringify(holder()));
       } catch { /* released at once by a racing takeover; the finally below tolerates it */ }
       break;
     } catch (err) {
@@ -72,7 +86,7 @@ export function withLock(main, fn, { waitMs = 15000, label = 'go-getter worktree
         const dead = ownerDead(lock);
         if (dead === true || (dead === null && Date.now() - statSync(lock).mtimeMs > STALE_MS)) takeOver(lock);
       } catch { /* released or removed by another process */ }
-      if (Date.now() > deadline) throw new Error(`another "${label}" holds the lock`);
+      if (Date.now() > deadline) throw Object.assign(new Error(heldBy(lock)), { code: 'LOCK_HELD', lock });
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
   }
@@ -80,5 +94,16 @@ export function withLock(main, fn, { waitMs = 15000, label = 'go-getter worktree
     return fn();
   } finally {
     rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+// Runs `fn` as the only `name` command; `busy` is returned instead when another one still holds it after `waitMs`.
+export function single(main, name, fn, { busy, waitMs = 0 } = {}) {
+  const lock = lockPath(main, name);
+  try {
+    return withLock(main, fn, { name, waitMs });
+  } catch (err) {
+    if (err.code === 'LOCK_HELD' && err.lock === lock) return busy;
+    throw err;
   }
 }

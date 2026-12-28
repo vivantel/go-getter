@@ -3,10 +3,8 @@
 // place of a slot the pool recorded is moved aside to `orphan-<slot>-<time>`; a lease that points at nothing is dropped; a pending lease is finished when its
 // slot is a worktree and dropped otherwise; a slot of the pool left on a branch with no lease is claimed; both claims get a lapsed owner
 // and nothing is reset; dead worktree records are pruned. A second run repairs nothing more.
-import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
 import { clockNow } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
@@ -15,8 +13,8 @@ import { withLock } from './lock.mjs';
 import { forgetGoneSlots, goneReason } from './gone.mjs';
 import { squashMerged } from './merged.mjs';
 import { baseRef, processesIn, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
+import { git } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 function size(p) {

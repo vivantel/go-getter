@@ -1,22 +1,19 @@
 // Worktrees of the repository that are not pool slots, and the verbs that take them in or remove them: `outside` for `status`, `adopt`
 // (a worktree becomes a claimed slot; one outside the pool whose work is merged goes instead) and `remove` (the verb that replaces raw
 // `git worktree remove`, with the refusal rules of `release`).
-import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
 import { clockNow, identity } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
-import { corruptLease, hasPending, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
+import { corruptLease, hasPending, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
 import { squashMerged } from './merged.mjs';
 import { resume } from './session.mjs';
 import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
 import { baseRef, poolStatus, slotDir, slotsRoot, whyNotFree } from './state.mjs';
+import { git, tryGit } from './git.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) }).trim();
-const tryGit = (cwd, ...args) => { try { return git(cwd, ...args); } catch { return null; } };
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 const isSlotPath = (main, p) => real(path.dirname(p)) === real(slotsRoot(main)) && /^pool-\d+$/.test(path.basename(p));
 
@@ -27,11 +24,13 @@ function mergedInto(main, dir, branch, target) {
 }
 
 // Every worktree of the repository that is neither the main checkout nor a pool slot.
-export function outside(cwd) {
-  const main = listWorktrees(cwd)[0].path;
-  const config = poolConfig(main);
-  const target = baseRef(main, config);
-  return listWorktrees(main).slice(1).filter((t) => !isSlotPath(main, t.path)).map((t) => {
+export function outside(cwd, { config: given } = {}) {
+  const trees = listWorktrees(cwd);
+  const main = trees[0].path;
+  const found = trees.slice(1).filter((t) => !isSlotPath(main, t.path));
+  if (!found.length) return [];
+  const target = baseRef(main, given ?? poolConfig(main));
+  return found.map((t) => {
     if (!existsSync(t.path)) return { path: t.path, branch: t.branch, missing: true };
     const dirty = git(t.path, 'status', '--porcelain', '-uall').split('\n').filter(Boolean).length;
     const ct = Number(tryGit(t.path, 'log', '-1', '--format=%ct') ?? 0);
@@ -77,6 +76,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     const baseSha = git(main, 'rev-parse', `${targetRef}^{commit}`);
     const name = tree.branch ?? branch ?? null;
     const inSlot = isSlotPath(main, dir);
+    if (inSlot && isWarming(main, path.basename(dir))) throw new Error(`${path.basename(dir)} is warming; adopt it when the warm command has ended`);
     if (free) {
       const slot = path.basename(dir);
       if (!inSlot) throw new Error(`pool adopt --free takes a pool slot, not ${dir}`);

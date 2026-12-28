@@ -2,6 +2,7 @@
 // Written `pending` (pool-NN.pending.json) and then `held` by rename, so a crash leaves nothing or a pending record `doctor` finishes.
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { holder, holderAlive } from './lock.mjs';
 
 export const LEASE_VERSION = 1;
 export const poolRoot = (main) => path.join(main, '.go-getter', 'pool');
@@ -39,7 +40,7 @@ export const pendingSlots = (main) => (existsSync(leaseDir(main)) ? readdirSync(
 // pool's too.
 const recordDir = (main) => path.join(poolRoot(main), 'slots');
 const record = (main, slot) => path.join(recordDir(main), slot);
-function gitDirOf(dir) {
+export function gitDirOf(dir) {
   const dot = path.join(dir, '.git');
   if (!existsSync(dot)) return null;
   try { return path.resolve(dir, readFileSync(dot, 'utf8').replace(/^gitdir:\s*/, '').trim()); } catch { return dot; }
@@ -114,6 +115,21 @@ export function readEndFailed(main, slot) {
 }
 export const endFailedSlots = (main) => (existsSync(endFailedDir(main)) ? readdirSync(endFailedDir(main)) : []);
 export const clearEndFailed = (main, slot) => rmSync(endFailed(main, slot), { force: true });
+
+// A slot whose warm command runs, outside the global lock: it is not handed out meanwhile. A marker whose process is gone says nothing.
+const warmingFile = (main, slot) => path.join(poolRoot(main), 'warming', slot);
+export function markWarming(main, slot) {
+  mkdirSync(path.dirname(warmingFile(main, slot)), { recursive: true });
+  writeFileSync(warmingFile(main, slot), JSON.stringify(holder()));
+}
+export const clearWarming = (main, slot) => rmSync(warmingFile(main, slot), { force: true });
+export function isWarming(main, slot) {
+  try {
+    return holderAlive(JSON.parse(readFileSync(warmingFile(main, slot), 'utf8')));
+  } catch {
+    return false;
+  }
+}
 
 // Opens a background log for appending; one past 1 MiB is kept as `<name>.1`, replacing the one before.
 export function openLog(main, name) {

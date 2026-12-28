@@ -1,17 +1,14 @@
 // Slot states (plan docs/plans/worktree-pool.md, WP3): cold (no directory), free (detached, on or behind the base, no tracked change,
 // every untracked file ignored or listed as scratch, no lease), claimed (a lease) and unmanaged (anything else; always with a reason,
 // and work is never freed on a guess). `available` is free plus cold, the one figure that says how many slots can be handed out.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { cleanGitEnv } from '../git-env.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { corruptLease, hasPending, isRecorded, leaseDir, readLease } from './lease.mjs';
-import { ownerOf } from './owner.mjs';
+import { corruptLease, hasPending, isRecorded, gitDirOf, isWarming, leaseDir, readLease } from './lease.mjs';
+import { ownerOf, ownerView } from './owner.mjs';
+import { gitRaw as raw, tryGit as tryRun } from './git.mjs';
 
-const raw = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanGitEnv(process.env) });
-const tryRun = (cwd, ...args) => { try { return raw(cwd, ...args).trim(); } catch { return null; } };
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 export const slotName = (n) => `pool-${String(n).padStart(2, '0')}`;
@@ -70,14 +67,14 @@ const OPERATIONS = {
   bisect: { markers: ['BISECT_LOG'], files: ['BISECT_LOG', 'BISECT_START', 'BISECT_TERMS', 'BISECT_NAMES'] },
 };
 export function operations(dir) {
-  const gitDir = raw(dir, 'rev-parse', '--absolute-git-dir').trim();
+  const gitDir = gitDirOf(dir) ?? raw(dir, 'rev-parse', '--absolute-git-dir').trim();
   const there = (f) => existsSync(path.join(gitDir, f));
   const marked = (o) => o.markers.some(there);
   return Object.entries(OPERATIONS).filter(([, o]) => marked(o) && !(o.unless && marked(OPERATIONS[o.unless]))).map(([op, o]) => ({ op, gitDir, files: o.files.filter(there) }));
 }
 
 // What stops a slot with no lease from being free, or null when it is free. `base` is the base commit.
-export function whyNotFree(dir, config, base) {
+export function whyNotFree(dir, config, base, { head, baseSha } = {}) {
   const busy = operations(dir);
   if (busy.length) return { reason: 'operation-in-progress', files: busy.map((o) => o.op) };
   const lines = raw(dir, 'status', '--porcelain', '-uall').split('\n').filter(Boolean);
@@ -85,20 +82,21 @@ export function whyNotFree(dir, config, base) {
   if (tracked.length) return { reason: 'dirty-tracked', files: tracked.slice(0, 3).map((l) => l.slice(3)) };
   const strange = lines.filter((l) => l.startsWith('??')).map((l) => l.slice(3).replace(/^"|"$/g, '')).filter((f) => !isScratch(f, config.scratch));
   if (strange.length) return { reason: 'untracked-unknown', files: strange.slice(0, 3) };
-  const ahead = tryRun(dir, 'rev-list', '--count', 'HEAD', '--not', base);
-  if (ahead === null) return { reason: 'rev-list-failed' };
+  // A HEAD that is the base has nothing outside it: no call needed.
+  let ahead = head && head === baseSha ? '0' : null;
+  try { ahead ??= raw(dir, 'rev-list', '--count', 'HEAD', '--not', base).trim(); } catch { return { reason: 'rev-list-failed' }; }
   if (ahead !== '0') return { reason: 'no-lease-has-commits' };
   return null;
 }
 
-export function classify(main, config, n, { trees = listWorktrees(main), base = baseRef(main, config) } = {}) {
+export function classify(main, config, n, { trees = listWorktrees(main), base = baseRef(main, config), baseSha, view } = {}) {
   const slot = slotName(n);
   const dir = slotDir(main, slot);
   const lease = readLease(main, slot);
   if (lease) {
-    const head = existsSync(dir) && lease.branch ? tryRun(dir, 'branch', '--show-current') ?? '' : null;
+    const head = existsSync(dir) && lease.branch ? trees.find((t) => real(t.path) === real(dir))?.branch ?? '' : null;
     const mismatch = head !== null && head !== lease.branch;
-    return { slot, dir, state: 'claimed', lease, branch: lease.branch ?? null, owner: ownerOf(main, lease), ...(lease.ended && { orphaned: 'owner ended' }), ...(mismatch && { flag: 'lease-head-mismatch', head: head || 'detached' }) };
+    return { slot, dir, state: 'claimed', lease, branch: lease.branch ?? null, owner: ownerOf(main, lease, view), ...(lease.ended && { orphaned: 'owner ended' }), ...(mismatch && { flag: 'lease-head-mismatch', head: head || 'detached' }) };
   }
   if (corruptLease(main, slot)) {
     const branch = trees.find((t) => real(t.path) === real(dir))?.branch;
@@ -110,19 +108,23 @@ export function classify(main, config, n, { trees = listWorktrees(main), base = 
   if (!tree) return { slot, dir, state: 'unmanaged', reason: 'not-a-worktree' };
   if (tree.branch) return { slot, dir, state: 'unmanaged', reason: 'no-lease-has-branch', branch: tree.branch };
   if (!isRecorded(main, slot, dir)) return { slot, dir, state: 'unmanaged', reason: 'not-made-by-the-pool' };
-  const why = whyNotFree(dir, config, base);
+  // The warm command may be writing here: what is seen now says nothing.
+  if (isWarming(main, slot)) return { slot, dir, state: 'free', warming: true };
+  const why = whyNotFree(dir, config, base, { head: tree.head, baseSha });
   if (why) return { slot, dir, state: 'unmanaged', reason: why.reason, ...(why.files && { files: why.files }) };
   // Never handed out: the pool was shrunk below this number.
   if (n > config.size) return { slot, dir, state: 'unmanaged', reason: 'above-pool-size' };
   return { slot, dir, state: 'free' };
 }
 
-export function poolStatus(cwd) {
-  const main = mainCheckout(cwd);
-  const config = poolConfig(main);
-  const trees = listWorktrees(main);
+export function poolStatus(cwd, { config: given } = {}) {
+  const trees = listWorktrees(cwd);
+  const main = trees[0].path;
+  const config = given ?? poolConfig(main);
   const base = baseRef(main, config);
-  const slots = slotNumbers(main, config).map((n) => classify(main, config, n, { trees, base }));
+  const baseSha = tryRun(main, 'rev-parse', `${base}^{commit}`);
+  const view = ownerView(main);
+  const slots = slotNumbers(main, config).map((n) => classify(main, config, n, { trees, base, baseSha, view }));
   const counts = Object.fromEntries(['cold', 'free', 'claimed', 'unmanaged'].map((s) => [s, slots.filter((x) => x.state === s).length]));
   return { main, config, slots, counts, available: counts.free + counts.cold };
 }
