@@ -93,7 +93,9 @@ function resumeSlot(main, slug, name, session) {
   // that has one, however the session was recorded. With no id on either side there is nothing to compare.
   const caller = callerSession(session);
   const owner = held.lease.session;
-  const over = held.owner.state !== 'live' || Boolean(held.lease.ended);
+  // A session that followed the owner on a clear (pool/clear.mjs) may take the claim over; unsaved work is refused below all the same.
+  const heir = Boolean(caller && held.lease.heirs?.includes(caller));
+  const over = held.owner.state !== 'live' || Boolean(held.lease.ended) || heir;
   const same = Boolean(caller && caller === owner);
   // A session recorded from a tool call may be a bystander's: it does not shut out a caller with no id.
   const byCall = held.lease.sessionFrom === 'call';
@@ -120,7 +122,7 @@ function resumeSlot(main, slug, name, session) {
       worker = { worker: null, workerKind: null };
     }
   }
-  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, ...tipNow(held.dir), ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
+  updateLease(main, held.slot, { heartbeatAt: clockNow().toISOString(), ended: undefined, cleared: undefined, heirs: undefined, ...tipNow(held.dir), ...((caller || over) && { session: caller, sessionFrom: undefined }), ...worker });
   return { path: held.dir, branch: name, slot: held.slot, existing: true };
 }
 
