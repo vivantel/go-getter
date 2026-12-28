@@ -7,7 +7,8 @@ import { clockNow, identity } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
-import { corruptLease, hasPending, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
+import { corruptLease, hasPending, isReleasing, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
+import { claimed } from './project.mjs';
 import { squashMerged } from './merged.mjs';
 import { resume } from './session.mjs';
 import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
@@ -71,12 +72,13 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
   const dir = real(/^pool-\d+$/.test(target) ? slotDir(main, target) : path.resolve(cwd, target));
   const tree = listWorktrees(main).find((t) => real(t.path) === dir);
   if (!tree || tree.main) throw new Error(`"${target}" is not an adoptable worktree of this repository`);
-  return withLock(main, () => {
+  const done = withLock(main, () => {
     const targetRef = baseRef(main, config);
     const baseSha = git(main, 'rev-parse', `${targetRef}^{commit}`);
     const name = tree.branch ?? branch ?? null;
     const inSlot = isSlotPath(main, dir);
     if (inSlot && isWarming(main, path.basename(dir))) throw new Error(`${path.basename(dir)} is warming; adopt it when the warm command has ended`);
+    if (inSlot && isReleasing(main, path.basename(dir))) throw new Error(`${path.basename(dir)} is releasing; adopt it when its release command has ended`);
     if (free) {
       const slot = path.basename(dir);
       if (!inSlot) throw new Error(`pool adopt --free takes a pool slot, not ${dir}`);
@@ -103,7 +105,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
       slotPath = dir;
       if (readLease(main, slot)) throw new Error(`${slot} already holds a lease`);
     } else {
-      const cold = poolStatus(main).slots.find((s) => s.state === 'cold');
+      const cold = poolStatus(main).slots.find((s) => s.state === 'cold' && !s.releasing);
       if (!cold) throw new Error('the pool has no cold slot to move this worktree into; release one first');
       makingSlot(main, cold.slot, cold.dir, () =>git(main, 'worktree', 'move', dir, cold.dir));
       slot = cold.slot;
@@ -114,9 +116,11 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(slotPath)); } catch { /* no identity */ }
     const claimedAt = clockNow().toISOString();
-    const record = { branch: name, claimedAt, heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session, worker, workerKind };
+    const record = { branch: name, claimedAt, epoch: Math.floor(Date.parse(claimedAt) / 1000), heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session, worker, workerKind };
     writeLease(main, slot, record);
     if (session) resume(main, session); // the session is back: a failed end of it is not retried
     return { action: 'adopted', slot, path: slotPath, branch: name };
   });
+  if (done.action === 'adopted') claimed(main, config, done.slot, readLease(main, done.slot));
+  return done;
 }

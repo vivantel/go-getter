@@ -8,8 +8,9 @@ import path from 'node:path';
 import { clockNow } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { poolConfig } from './config.mjs';
-import { backupDir, corruptLease, dropLease, forgetReleased, hasPending, isRecorded, leaseDir, pendingSlots, poolRoot, readLease, releasedBranches, writeLease } from './lease.mjs';
+import { backupDir, corruptLease, dropLease, forgetReleased, hasPending, isRecorded, isReleasing, leaseDir, pendingSlots, poolRoot, readLease, releasedBranches, writeLease } from './lease.mjs';
 import { withLock } from './lock.mjs';
+import { withReleases } from './project.mjs';
 import { forgetGoneSlots, goneReason } from './gone.mjs';
 import { squashMerged } from './merged.mjs';
 import { baseRef, processesIn, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
@@ -77,7 +78,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
   const act = (entry, fn) => { out.push(entry); if (!dryRun) fn(); };
   // A claim finished for a dead claimer: old enough that its owner reads as lapsed.
   const lapsed = () => new Date(clockNow().getTime() - (config.sessionTtlSeconds + 86400) * 1000).toISOString();
-  return withLock(main, () => {
+  return withReleases(main, config, (releases) => withLock(main, () => {
     // Every writer of these holds the lock, so one found now is a crash's.
     for (const f of existsSync(leaseDir(main)) ? readdirSync(leaseDir(main)).filter((x) => x.endsWith('.tmp')) : []) {
       const file = path.join(leaseDir(main), f);
@@ -110,7 +111,7 @@ export function doctor(cwd, { dryRun = false } = {}) {
         try { head = git(dir, 'branch', '--show-current'); } catch { /* unreadable: no flag */ }
         if (head !== lease.branch) out.push({ action: 'flag', slot, reason: `lease-head-mismatch: lease branch ${lease.branch}, HEAD ${head || 'detached'}; nothing changed` });
       }
-      const branch = !lease && !corruptLease(main, slot) && !hasPending(main, slot) && ours && existsSync(dir) && trees.find((t) => real(t.path) === real(dir))?.branch;
+      const branch = !lease && !corruptLease(main, slot) && !hasPending(main, slot) && !isReleasing(main, slot) && ours && existsSync(dir) && trees.find((t) => real(t.path) === real(dir))?.branch;
       if (branch) {
         act({ action: 'claim', slot, reason: `a slot of the pool is on ${branch} with no lease; claimed, nothing reset` }, () => {
           const at = lapsed();
@@ -122,7 +123,10 @@ export function doctor(cwd, { dryRun = false } = {}) {
         });
       }
       const gone = goneReason(main, slot);
-      if (gone) act({ action: 'drop-lease', slot, reason: gone }, () => dropLease(main, slot));
+      if (gone) act({ action: 'drop-lease', slot, reason: gone }, () => {
+        releases.add(slot, lease, 'reaped');
+        dropLease(main, slot);
+      });
     }
     for (const slot of pendingSlots(main)) {
       const file = path.join(leaseDir(main), `${slot}.pending.json`);
@@ -144,5 +148,5 @@ export function doctor(cwd, { dryRun = false } = {}) {
       if (pids.length) out.push({ action: 'process', slot, reason: `processes still run inside the freed slot: ${pids.join(', ')}; nothing is stopped` });
     }
     return out;
-  });
+  }));
 }

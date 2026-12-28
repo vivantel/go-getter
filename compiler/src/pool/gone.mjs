@@ -21,14 +21,16 @@ export function forgetGoneSlots(main) {
   for (const slot of recordedSlots(main)) if (!existsSync(slotDir(main, slot))) forgetSlot(main, slot);
 }
 
-export function dropGoneLeases(main, { dryRun = false, config = poolConfig(main) } = {}) {
+export function dropGoneLeases(main, { dryRun = false, config = poolConfig(main), releases } = {}) {
   const out = [];
   for (const n of slotNumbers(main, config)) {
     const slot = slotName(n);
     const reason = goneReason(main, slot);
     if (!reason) continue;
     out.push({ slot, reason });
-    if (!dryRun) dropLease(main, slot);
+    if (dryRun) continue;
+    releases?.add(slot, readLease(main, slot), 'reaped');
+    dropLease(main, slot);
   }
   if (!dryRun) forgetGoneSlots(main);
   return out;
