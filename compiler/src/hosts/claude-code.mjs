@@ -45,12 +45,14 @@ export default {
       extraKnownMarketplaces: { ...current.extraKnownMarketplaces, [plugin.marketplace]: { source: { source: 'github', repo: plugin.repo, ref: `v${plugin.version}` } } },
       enabledPlugins: { ...current.enabledPlugins, [`go-getter@${plugin.marketplace}`]: true },
     };
+    // The host gives session ends 1.5 s together unless a project hook asks for longer (up to 60 s).
+    const sessionEnd = events.sessionEnd && { ...events.sessionEnd, hooks: events.sessionEnd.hooks.map((h) => ({ ...h, timeout: 60 })) };
     const list = [
       [['hooks', 'PreToolUse'], events.preTool],
       [['hooks', 'PostToolUse'], events.postTool],
       [['hooks', 'UserPromptSubmit'], events.userPrompt ?? null],
       [['hooks', 'SessionStart'], events.sessionStart],
-      [['hooks', 'SessionEnd'], events.sessionEnd],
+      [['hooks', 'SessionEnd'], sessionEnd],
       [['hooks', 'Stop'], events.stop],
       // The handoff check (handoff.mjs): absent from `events`, go-getter's entry is removed.
       [['hooks', 'SubagentStop'], events.subagentStop ?? null],

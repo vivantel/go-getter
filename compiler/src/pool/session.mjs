@@ -140,6 +140,14 @@ function failedEnd(main, slot, session, err) {
   return { session, slot, action: 'failed', reason: `${error}; reap retries it` };
 }
 
+// Writes down that the session ended, on each of its slots and before anything slow: a hook cut off after this leaves `reap` the work.
+export function recordEnd(cwd, session) {
+  const main = mainCheckout(cwd);
+  const slots = owned(main, poolConfig(main), session);
+  for (const slot of slots) markEndFailed(main, slot, { session, claimedAt: readLease(main, slot)?.claimedAt, at: clockNow().toISOString(), error: 'the session ended; not released yet' });
+  return slots;
+}
+
 // The session end that could not even start (a held lock, no base): every slot of the session is marked for a retry.
 export function endFailedAll(cwd, session, err) {
   const main = mainCheckout(cwd);

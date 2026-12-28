@@ -57,8 +57,9 @@ export default function poolCommand({ args }) {
     }
     if (sub === 'end-session') {
       if (!rest[0] || rest[0].startsWith('--')) throw Object.assign(new Error(USAGE), { usage: true });
-      const got = endSession(process.cwd(), rest[0], { backup: rest.includes('--backup') });
-      console.log(json ? JSON.stringify(got, null, 2) : `${got.action}${got.slot ? ` ${got.slot}` : ''}: ${got.reason ?? `work saved in ${got.backup}`}${claimsNote(got.slots.flatMap((s) => s.claims ?? []))}`);
+      // --marked: the background half of a session end, for the slots its hook recorded and nothing has cleared since.
+      const got = endSession(process.cwd(), rest[0], { backup: rest.includes('--backup'), retry: rest.includes('--marked') });
+      (json ? console.log : say)(json ? JSON.stringify(got, null, 2) : `${got.action}${got.slot ? ` ${got.slot}` : ''}: ${got.reason ?? `work saved in ${got.backup}`}${claimsNote(got.slots.flatMap((s) => s.claims ?? []))}`);
       return got.slots.some((s) => s.action === 'failed') ? 1 : 0;
     }
     if (sub === 'adopt' || sub === 'remove') {

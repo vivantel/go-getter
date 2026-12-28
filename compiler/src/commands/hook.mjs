@@ -147,17 +147,18 @@ export default async function hookCommand({ root, args }) {
     return 0;
   }
   if (event === 'session-end') {
-    recordHostSpend(dir, host, payload);
-    try {
-      evaluateSessionEnd(dir, payload);
-    } catch {
-      // cleanup is best effort: the 24-hour sweep catches what this misses
-    }
     try {
       const ended = poolSessionEnd(payload.cwd ? path.resolve(payload.cwd) : dir, payload, process.env, { home: sessionHome(dir) });
       if (ended) process.stderr.write(`${ended.line}\n`);
     } catch (err) {
       process.stderr.write(`go-getter pool: the session end failed (${String(err.message).split('\n')[0]})\n`);
+    }
+    // The pool goes first: the host may cut this hook off, and a slot left claimed stays so for hours.
+    recordHostSpend(dir, host, payload);
+    try {
+      evaluateSessionEnd(dir, payload);
+    } catch {
+      // cleanup is best effort: the 24-hour sweep catches what this misses
     }
     return 0;
   }
