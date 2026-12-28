@@ -12,6 +12,7 @@ import { acquire, describeWork, holdsWork, release as releaseSlot, unsaved } fro
 import { baseRef, poolStatus } from './pool/state.mjs';
 import { updateLease } from './pool/lease.mjs';
 import { reap } from './pool/reap.mjs';
+import { resume } from './pool/session.mjs';
 import { clockNow, identity } from './work/ops.mjs';
 
 // A stray GIT_DIR or GIT_WORK_TREE (set by a git hook) must not redirect a removal to another repository.
@@ -129,6 +130,8 @@ function resumeSlot(main, slug, name, session) {
 function newPoolWorktree(main, slug, branch, from, session) {
   if (from) throw new Error('pool slots start from the pool base; --from is not available in pool mode');
   const name = branch ?? `feat/${slug}`;
+  const caller = session || process.env.GO_GETTER_SESSION;
+  if (caller) resume(main, caller); // the session is back: a failed end of it is not retried
   // Check, re-check and takeover under one lock, so two callers cannot both resume a slot and a reap or release cannot come between.
   const resumed = withLock(main, () => resumeSlot(main, slug, name, session));
   if (resumed) return resumed;

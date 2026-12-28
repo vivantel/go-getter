@@ -11,6 +11,7 @@ import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
 import { corruptLease, hasPending, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
 import { squashMerged } from './merged.mjs';
+import { resume } from './session.mjs';
 import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
 import { baseRef, poolStatus, slotDir, slotsRoot, whyNotFree } from './state.mjs';
 
@@ -115,6 +116,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     const claimedAt = clockNow().toISOString();
     const record = { branch: name, claimedAt, heartbeatAt: claimedAt, base: git(slotPath, 'merge-base', 'HEAD', baseSha), session, worker, workerKind };
     writeLease(main, slot, record);
+    if (session) resume(main, session); // the session is back: a failed end of it is not retried
     return { action: 'adopted', slot, path: slotPath, branch: name };
   });
 }

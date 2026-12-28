@@ -4,7 +4,7 @@
 // slot is a worktree and dropped otherwise; a slot of the pool left on a branch with no lease is claimed; both claims get a lapsed owner
 // and nothing is reset; dead worktree records are pruned. A second run repairs nothing more.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanGitEnv } from '../git-env.mjs';
 import { clockNow } from '../work/ops.mjs';
@@ -24,7 +24,7 @@ function size(p) {
   try {
     for (const e of readdirSync(p, { withFileTypes: true })) {
       const f = path.join(p, e.name);
-      total += e.isDirectory() ? size(f) : statSync(f).size;
+      total += e.isDirectory() ? size(f) : lstatSync(f).size;
     }
   } catch { /* unreadable: counted as zero */ }
   return total;
@@ -116,7 +116,11 @@ export function doctor(cwd, { dryRun = false } = {}) {
       if (branch) {
         act({ action: 'claim', slot, reason: `a slot of the pool is on ${branch} with no lease; claimed, nothing reset` }, () => {
           const at = lapsed();
-          writeLease(main, slot, { branch: git(dir, 'branch', '--show-current'), claimedAt: at, heartbeatAt: at, base: git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`), session: null, worker: null, workerKind: null });
+          // The fork point, not today's base: a branch behind an advanced base has not moved, so it does not read as merged.
+          const target = git(main, 'rev-parse', `${baseRef(main, config)}^{commit}`);
+          let base = target; // unrelated histories have no fork point
+          try { base = git(dir, 'merge-base', 'HEAD', target); } catch { /* keep the base */ }
+          writeLease(main, slot, { branch: git(dir, 'branch', '--show-current'), claimedAt: at, heartbeatAt: at, base, session: null, worker: null, workerKind: null });
         });
       }
       const gone = goneReason(main, slot);

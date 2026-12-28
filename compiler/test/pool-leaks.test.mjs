@@ -1,7 +1,7 @@
 // Nothing leaks (WP16): every slot, lease, branch, backup, log and process of the pool has a path back.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { poolFixture } from './helpers/pool-fixture.mjs';
@@ -196,6 +196,67 @@ test('a slot creation that finds something already there forgets its record', (t
   assert.equal(isRecorded(fx.main, 'pool-01', dir), false);
 });
 
+const advanceBase = (fx, file) => {
+  fx.commit(fx.main, file, `${file}\n`);
+  fx.git(fx.main, 'push', '-q', 'origin', 'main');
+};
+
+test('doctor claims a lost lease at the fork point, so an advanced base does not make its branch merged', (t) => {
+  const fx = fixture(t);
+  const dir = ok(fx.pool('acquire', '--branch', 'feat/lost', '--json')).json().path;
+  fx.write(dir, 'keep.txt');
+  rmSync(fx.leaseFile(1));
+  advanceBase(fx, 'm.txt');
+  ok(fx.pool('doctor'));
+  ok(fx.pool('reap', '--sync'));
+  assert.equal(slotState(fx, 1).state, 'claimed');
+  assert.ok(existsSync(path.join(dir, 'keep.txt')));
+  assert.ok(fx.git(fx.main, 'rev-parse', '--verify', 'refs/heads/feat/lost'));
+});
+
+test('a resumed or re-acquiring session beats its lease before any reap', (t) => {
+  for (const back of [
+    (fx) => ok(fx.run(['hook', 'session-start', '--host', 'claude-code'], { input: JSON.stringify({ session_id: 's1', cwd: fx.main }), env: { GO_GETTER_POOL_NO_BG: '1', ...later(DAY) } })),
+    (fx) => ok(fx.run(['pool', 'acquire', '--session', 's1'], { env: later(DAY) })),
+  ]) {
+    const fx = fixture(t);
+    ok(fx.pool('session', 's1'));
+    back(fx);
+    ok(fx.run(['pool', 'reap', '--sync'], { env: later(DAY) }));
+    assert.equal(slotState(fx, 1).state, 'claimed');
+  }
+});
+
+test('worktree new and adopt with a session drop its pending end retry', (t) => {
+  for (const back of [
+    (fx) => ok(fx.run(['worktree', 'new', 'x', '--branch', 'feat/x', '--session', 's1'])),
+    (fx) => {
+      fx.foreignSlot(2);
+      ok(fx.pool('adopt', 'pool-02', '--session', 's1'));
+    },
+  ]) {
+    const fx = fixture(t);
+    const dir = ok(fx.pool('acquire', '--branch', 'feat/x', '--session', 's1', '--json')).json().path;
+    const lock = path.join(gitDir(fx, dir), 'index.lock');
+    writeFileSync(lock, '');
+    sessionHook(fx, 'session-end', 's1');
+    rmSync(lock);
+    back(fx);
+    ok(fx.pool('reap', '--sync'));
+    assert.equal(slotState(fx, 1).state, 'claimed');
+  }
+});
+
+test('a broken symlink does not cut a leftover size short', (t) => {
+  const fx = fixture(t);
+  const saved = path.join(fx.main, '.go-getter', 'pool', 'backup', 'pool-01-x');
+  mkdirSync(saved, { recursive: true });
+  symlinkSync('nowhere', path.join(saved, 'a-link'));
+  writeFileSync(path.join(saved, 'b.txt'), 'x'.repeat(1000));
+  const listed = ok(fx.pool('doctor', '--json')).json().find((x) => x.action === 'backup');
+  assert.ok(listed.bytes >= 1000, `${listed.bytes}`);
+});
+
 // A seeded run of 500 operations; then every owner is dead and the clock is past the session ttl.
 test('soak: after every owner is gone, only slots with unsaved work or a closed pull request stay', (t) => {
   const size = 5;
@@ -252,6 +313,7 @@ test('soak: after every owner is gone, only slots with unsaved work or a closed 
     else if (op === 15 && s?.lease.branch && !random(3)) rmSync(fx.leaseFile(s.n));
     else if (op === 16 && s && !random(20)) rmSync(s.dir, { recursive: true, force: true });
     else if (op === 17) writeFileSync(path.join(path.dirname(fx.leaseFile(1)), `pool-0${random(size) + 1}.json.tmp`), '{');
+    else if (op === 18 && !random(3)) advanceBase(fx, `m${i}.txt`);
     else if (s) tried(() => release(fx.main, `pool-0${s.n}`));
     else tried(() => acquire(fx.main, { session: `s${i}` }));
   }

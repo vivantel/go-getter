@@ -9,7 +9,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
+import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, makingSlot, readLease, recordSlot, updateLease, writeLease } from './lease.mjs';
 import { baseRef, mainCheckout, operations, poolStatus, slotDir, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
@@ -34,7 +34,12 @@ export function acquire(cwd, { branch, session = process.env.GO_GETTER_SESSION |
     const status = poolStatus(main);
     // The session's own claim is returned again (a session holds one slot; the branch of its own claim is not "already exists").
     const own = status.slots.find((s) => s.state === 'claimed' && ((session && s.lease.session === session && s.lease.sessionFrom !== 'call' && (!branch || s.branch === branch))));
-    if (own) return { slot: own.slot, path: own.dir, ...own.lease };
+    // Coming back is a sign of life: without it a reap could free the slot just handed back.
+    if (own) {
+      const heartbeatAt = clockNow().toISOString();
+      updateLease(main, own.slot, { heartbeatAt });
+      return { slot: own.slot, path: own.dir, ...own.lease, heartbeatAt };
+    }
     // A branch a slot still holds is refused; one left behind by a released slot is resumed (release never deletes branches).
     const exists = branch && tryRun(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
     if (exists && status.slots.some((s) => s.branch === branch)) throw new Error(`branch "${branch}" already exists; release or reuse its slot`);

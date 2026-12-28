@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { poolConfig } from './config.mjs';
 import { reapInBackground } from './reap.mjs';
-import { endFailedAll, endSession, resume, slotOf } from './session.mjs';
+import { beat, endFailedAll, endSession, resume, slotOf } from './session.mjs';
 import { acquire, claimsNote } from './slots.mjs';
 import { mainCheckout, poolStatus } from './state.mjs';
 import { warmInBackground } from './warm.mjs';
@@ -27,6 +27,8 @@ export function poolSessionStart(cwd, payload = {}, env = process.env) {
   const session = payload.session_id ?? payload.sessionId ?? payload.conversation_id;
   if (session) {
     try { resume(main, session); } catch { /* reap sees the next heartbeat */ }
+    // Beaten before the reap below starts: a resumed session's slot may have been silent past the session ttl.
+    try { beat(cwd, payload); } catch { /* the first tool call beats again */ }
   }
   if (config.only && session && !slotOf(cwd)) {
     try {
