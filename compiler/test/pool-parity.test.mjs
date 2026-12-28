@@ -8,6 +8,7 @@ import path from 'node:path';
 import { poolFixture } from './helpers/pool-fixture.mjs';
 import { isolationRefusal } from '../src/pool/gate.mjs';
 import { lockPath, withLock } from '../src/pool/lock.mjs';
+import { release } from '../src/pool/slots.mjs';
 
 let fx;
 afterEach(() => fx?.cleanup());
@@ -97,7 +98,7 @@ test('the isolation gate stops read programs that write a file', () => {
   try {
     const writers = ['sort -o out in', 'sort -uo out in', 'sort -oout in', 'sort --output=out in', 'sort --out out in', 'sort --compress-program=sh in',
       'uniq in out', 'uniq -c -f 1 in out', 'ls | uniq - out', 'tree -o out', 'less -o out in', 'less --log-file=out in', 'file -C -m magic',
-      'git diff --output=out', 'git log -1 --output out'];
+      'git diff --output=out', 'git log -1 --output out', 'find . -fprint0 out'];
     assert.deepEqual(writers.filter((c) => !refused(c)), []);
     const readers = ['sort in', 'sort -k 2 -t o in', 'sort -to in', 'sort -rn in | uniq -c', 'uniq -c in', 'uniq -f 1 -s 2 -w 3 in', 'uniq in 2>/dev/null', 'tree -L 2', 'less in', 'file in', 'git diff --stat'];
     assert.deepEqual(readers.filter(refused), []);
@@ -145,7 +146,7 @@ test('a takeover of a dead lock cannot admit two holders', () => {
   }
   assert.ok(paused, 'the takeover was reached');
   assert.equal(both, false, 'two processes held the lock at once');
-  return new Promise((resolve) => child.on('close', resolve));
+  return new Promise((resolve) => child.on('close', resolve)).then((code) => assert.equal(code, 0, 'B got the lock in its turn'));
 });
 
 test('a takeover that crashed does not block the next one', () => {
@@ -196,3 +197,84 @@ test('adopt keeps a fresh worktree, and removes one that was merged', () => {
   assert.ok(!existsSync(merged));
 });
 
+
+test('release by branch leaves a slot that changed hands before the lock', () => {
+  fx = poolFixture();
+  ok('acquire', '--branch', 'feat/old');
+  const lock = lockPath(fx.main);
+  const env = { ...process.env };
+  process.env.GO_GETTER_TEST_MODE = '1';
+  process.env.GO_GETTER_POOL_CONFIG = JSON.stringify({ size: 3, base: fx.base });
+  const real = fs.mkdirSync;
+  let swapped = false;
+  // The slot is released and claimed again between the look for the branch and the lock.
+  fs.mkdirSync = (dir, ...a) => {
+    if (dir === lock && !swapped) {
+      swapped = true;
+      fx.git(fx.slot(1), 'switch', '-q', '-c', 'feat/new');
+      writeFileSync(fx.leaseFile(1), JSON.stringify({ ...fx.readLease(1), branch: 'feat/new' }));
+    }
+    return real(dir, ...a);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => release(fx.main, 'feat/old', { force: true }), /no longer holds "feat\/old"/);
+  } finally {
+    fs.mkdirSync = real;
+    syncBuiltinESMExports();
+    process.env = env;
+  }
+  assert.equal(fx.readLease(1).branch, 'feat/new');
+});
+
+test('adopt --branch does not write over an ignored file', () => {
+  fx = poolFixture();
+  const w = path.join(fx.parent, 'w');
+  fx.git(fx.main, 'worktree', 'add', '-q', '-b', 'feat/kept', w, 'origin/main');
+  fx.write(w, 'node_modules/x', 'from the branch\n');
+  fx.git(w, 'add', '-f', 'node_modules/x');
+  fx.git(w, 'commit', '-qm', 'feat: x');
+  fx.git(fx.main, 'worktree', 'remove', '--force', w);
+  ok('acquire', '--session', 's-1');
+  fx.write(fx.slot(1), 'node_modules/x', 'mine\n');
+  const claimed = fx.pool('adopt', 'pool-01', '--branch', 'feat/kept', '--session', 's-1');
+  assert.notEqual(claimed.code, 0);
+  assert.equal(readFileSync(path.join(fx.slot(1), 'node_modules/x'), 'utf8'), 'mine\n');
+  const other = path.join(fx.parent, 'other');
+  fx.git(fx.main, 'worktree', 'add', '-q', '--detach', other, 'origin/main');
+  fx.write(other, 'node_modules/x', 'mine too\n');
+  assert.notEqual(fx.pool('adopt', other, '--branch', 'feat/kept').code, 0);
+  const moved = [other, fx.slot(2)].find((d) => existsSync(d));
+  assert.equal(readFileSync(path.join(moved, 'node_modules/x'), 'utf8'), 'mine too\n');
+  assert.equal(moved, other, 'a refused adopt moves nothing');
+});
+
+test('adopt --branch moves nothing when the branch is checked out elsewhere', () => {
+  fx = poolFixture();
+  const other = path.join(fx.parent, 'other');
+  fx.git(fx.main, 'worktree', 'add', '-q', '--detach', other, 'origin/main');
+  fx.commit(other, 'o.txt', 'o\n');
+  fx.git(other, 'branch', 'feat/held');
+  fx.git(fx.main, 'switch', '-q', 'feat/held');
+  assert.match(fx.pool('adopt', other, '--branch', 'feat/held').err, /checked out in/);
+  assert.ok(existsSync(other));
+  assert.ok(!existsSync(fx.slot(1)));
+});
+
+test('doctor forgets a released branch only under the lock, and not on a dry run', () => {
+  fx = poolFixture();
+  const released = path.join(fx.main, '.go-getter', 'pool', 'released');
+  const marker = path.join(released, encodeURIComponent('feat/gone'));
+  mkdirSync(released, { recursive: true });
+  writeFileSync(path.join(fx.main, '.go-getter', 'pool', '.gitignore'), '*\n');
+  writeFileSync(marker, '');
+  ok('doctor', '--dry-run');
+  assert.ok(existsSync(marker), 'a dry run changes nothing');
+  // The branch appears, released again, right after the unlocked look found none.
+  const gitBin = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const shim = path.join(fx.parent, 'bin', 'git');
+  writeFileSync(shim, `#!/bin/sh\n'${gitBin}' "$@"\ncode=$?\ncase "$*" in *refs/heads/feat/gone*) [ -d '${lockPath(fx.main)}' ] || '${gitBin}' -C '${fx.main}' branch -f feat/gone HEAD;; esac\nexit $code\n`);
+  chmodSync(shim, 0o755);
+  ok('doctor');
+  assert.ok(existsSync(marker));
+});

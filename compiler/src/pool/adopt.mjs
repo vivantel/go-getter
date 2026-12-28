@@ -33,6 +33,12 @@ const onBaseLine = (dir, target) => git(dir, 'rev-list', '--first-parent', targe
 function mayTake(main, dir, slot, branch, baseSha) {
   const holder = poolStatus(main).slots.find((s) => s.slot !== slot && s.lease?.branch === branch);
   if (holder) throw new Error(`branch "${branch}" is held by ${holder.slot}`);
+  const elsewhere = listWorktrees(main).find((t) => t.branch === branch && real(t.path) !== dir);
+  if (elsewhere) throw new Error(`branch "${branch}" is checked out in ${elsewhere.path}; switch that checkout away first`);
+  // Asked before anything moves: an ignored file the branch tracks would stop the switch half way.
+  const tracked = new Set(git(dir, 'ls-tree', '-r', '-z', '--name-only', `refs/heads/${branch}`).split('\0'));
+  const clash = git(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard').split('\0').find((f) => f && tracked.has(f));
+  if (clash) throw new Error(`switching to ${branch} would write over the ignored file ${clash}; move it first`);
   if (operations(dir).length) throw new Error(`${dir} has an operation in progress; finish it before switching to ${branch}`);
   const left = git(dir, 'rev-list', 'HEAD', '--not', `refs/heads/${branch}`, baseSha, '--remotes');
   if (left) throw new Error(`${left.split('\n').length} commits on the detached HEAD would be left behind by switching to ${branch}; put them on a branch first`);
@@ -113,7 +119,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
       if (commandIn(main, slot)) throw new Error(`${slot} is ${commandIn(main, slot)}; adopt it when that command has ended`);
       if (heldByAnother(main, held, session)) throw new Error(`${slot} is held by another session that is alive (session ${held.session}); it switches the slot itself`);
       mayTake(main, dir, slot, branch, baseSha);
-      git(dir, 'switch', '-q', branch);
+      git(dir, 'switch', '-q', '--no-overwrite-ignore', branch);
       updateLease(main, slot, { branch, tip: git(dir, 'rev-parse', 'HEAD'), heartbeatAt: clockNow().toISOString() });
       if (session) resume(main, session);
       return { action: 'switched', slot, path: dir, branch };
@@ -142,7 +148,7 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
       slot = cold.slot;
       slotPath = cold.dir;
     }
-    if (name && !tree.branch) git(slotPath, 'switch', '-q', ...(existing ? [name] : ['-c', name]));
+    if (name && !tree.branch) git(slotPath, 'switch', '-q', ...(existing ? ['--no-overwrite-ignore', name] : ['-c', name]));
     let worker = null;
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(slotPath)); } catch { /* no identity */ }

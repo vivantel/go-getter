@@ -95,7 +95,7 @@ function readOnlyWords(words) {
   }
   if (name === 'gh' && args[0] === 'api') return ghApiIsGet(args);
   if (name === 'gh') return GH_READ.test(args[0] ?? '') && GH_READ_VERB.test(args[1] ?? '');
-  if (name === 'find') return !args.some((a) => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)$/.test(a));
+  if (name === 'find') return !args.some((a) => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(a));
   if (name === 'sed') return !args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a));
   if (name === 'env') return args.length === 0;
   return READ_PROGRAMS.has(name) && !WRITES_WHEN[name]?.(args);

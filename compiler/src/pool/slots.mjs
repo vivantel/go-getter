@@ -282,19 +282,20 @@ function landedHead(main, config, slot) {
   return isLanded(main, branch, head, baseRef(main, config)) ? head : undefined;
 }
 
-// The slot `target` names: its number, its name or directory, or the branch it holds (a lease's first, else a slot's HEAD).
+// The slot `target` names: its number, its name or directory, or the branch it holds (a lease's first, else a slot's HEAD). `branch`
+// is set when the branch named it.
 function slotFor(main, config, cwd, target) {
-  if (/^\d+$/.test(target)) return slotName(Number(target));
-  if (/^pool-\d+$/.test(target)) return target;
+  if (/^\d+$/.test(target)) return { slot: slotName(Number(target)) };
+  if (/^pool-\d+$/.test(target)) return { slot: target };
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const dir = path.resolve(cwd, target);
-  if (/^pool-\d+$/.test(path.basename(dir)) && real(path.dirname(dir)) === real(slotsRoot(main))) return path.basename(dir);
+  if (/^pool-\d+$/.test(path.basename(dir)) && real(path.dirname(dir)) === real(slotsRoot(main))) return { slot: path.basename(dir) };
   const slots = slotNumbers(main, config).map(slotName);
   const trees = listWorktrees(main);
   const found = slots.find((s) => readLease(main, s)?.branch === target)
     ?? slots.find((s) => !readLease(main, s) && trees.some((t) => t.branch === target && real(t.path) === real(slotDir(main, s))));
   if (!found) throw new Error(`no pool slot holds "${target}" (give a slot, its number, or its branch)`);
-  return found;
+  return { slot: found, branch: target };
 }
 
 // Is the slot's claim another session's, and that session alive? A caller with no id of its own passes a claim recorded from a tool call.
@@ -306,7 +307,7 @@ export const heldByAnother = (main, lease, caller) => Boolean(lease?.session && 
 export function release(cwd, target, { force = false, backup: doBackup = false, expect, landed } = {}) {
   const main = mainCheckout(cwd);
   const config = poolConfig(main);
-  const slot = slotFor(main, config, cwd, target);
+  const { slot, branch: named } = slotFor(main, config, cwd, target);
   const proven = landed ?? (force || doBackup ? undefined : landedHead(main, config, slot));
   return withReleases(main, config, (releases) => withLock(main, () => {
     if (isReleasing(main, slot)) throw new Error(`${slot} is releasing; its release command has not ended`);
@@ -319,6 +320,8 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
     const baseSha = run(main, 'rev-parse', `${ref}^{commit}`);
     const head = existsSync(dir) ? tryRun(dir, 'branch', '--show-current') || null : null;
     const holds = lease ? lease.branch ?? null : head;
+    // Found by its branch before the lock: the slot may have been released and claimed again since.
+    if (named && holds !== named) throw new Error(`${slot} no longer holds "${named}" (it holds ${holds ?? 'no branch'}); not released`);
     // --expect <branch|-> names what the caller believes the slot holds (`-` for an unnamed slot); a mismatch refuses, --force included.
     if (expect !== undefined && (expect === '-' ? null : expect) !== holds) throw new Error(`${slot} expects ${expect === '-' ? 'an unnamed slot' : expect} but holds ${holds ?? 'no branch'}; not released`);
     // A session recorded from a tool call may be a bystander's: only a caller with no id of its own passes it.

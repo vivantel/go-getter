@@ -14,7 +14,7 @@ import { withReleases } from './project.mjs';
 import { forgetGoneSlots, goneReason } from './gone.mjs';
 import { squashMerged } from './merged.mjs';
 import { baseRef, indexLock, processesIn, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
-import { git } from './git.mjs';
+import { git, tryGit } from './git.mjs';
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
@@ -55,14 +55,19 @@ function leftovers(main, config, act, out) {
 }
 
 // Merged branches of released slots: listed, never deleted.
-function mergedBranches(main, config, out) {
+function mergedBranches(main, config, out, dryRun) {
   const released = releasedBranches(main);
   if (!released.length) return;
   const target = baseRef(main, config);
   const held = new Set(slotNumbers(main, config).map((n) => readLease(main, slotName(n))?.branch));
   for (const branch of released) {
     const ref = `refs/heads/${branch}`;
-    try { git(main, 'rev-parse', '--verify', '--quiet', ref); } catch { forgetReleased(main, branch); continue; }
+    const exists = () => tryGit(main, 'rev-parse', '--verify', '--quiet', ref) !== null;
+    if (!exists()) {
+      // A release may write this marker meanwhile: look again under the lock it holds.
+      if (!dryRun) withLock(main, () => { if (!exists()) forgetReleased(main, branch); });
+      continue;
+    }
     if (held.has(branch)) continue;
     let merged = squashMerged(main, branch, target);
     try { git(main, 'merge-base', '--is-ancestor', ref, target); merged = true; } catch { /* not an ancestor */ }
@@ -151,6 +156,6 @@ export function doctor(cwd, { dryRun = false } = {}) {
     return out;
   }));
   // Only a listing, and a git check per released branch: nothing waits on the lock for it.
-  mergedBranches(main, config, found);
+  mergedBranches(main, config, found, dryRun);
   return found;
 }
