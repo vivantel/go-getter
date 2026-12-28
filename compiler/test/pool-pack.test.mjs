@@ -29,7 +29,7 @@ const poolAnswers = (extra = {}) => {
 test('the pack is valid and every pool question names its default and depends on the pool answer', () => {
   assert.deepEqual(validatePack(loadPackSchema(root), pack, { dirName: 'orchestration' }), []);
   const poolQs = pack.questions.filter((q) => q.id.startsWith('pool-'));
-  assert.equal(poolQs.length, 9);
+  assert.equal(poolQs.length, 10);
   for (const q of poolQs) {
     assert.deepEqual(q.when, { question: 'isolation', in: ['worktree-pool'] }, q.id);
     assert.ok(q.default !== undefined, q.id);

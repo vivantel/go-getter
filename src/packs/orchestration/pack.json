@@ -1,7 +1,7 @@
 {
   "$schema": "../../../compiler/schemas/pack.schema.json",
   "id": "orchestration",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "family": "harness",
   "components": [
     10
@@ -335,6 +335,16 @@
       "since": "0.1.6",
       "when": { "question": "isolation", "in": ["worktree-pool"] },
       "prompt": "Which untracked build-output paths do not make a slot unclean (comma-separated patterns, `none` for none)?"
+    },
+    {
+      "id": "pool-prune-after",
+      "type": "text",
+      "tier": "advanced",
+      "pattern": "^(none|[1-9][0-9]*)$",
+      "default": "none",
+      "since": "0.1.8",
+      "when": { "question": "isolation", "in": ["worktree-pool"] },
+      "prompt": "After how many days does `pool doctor` delete the pool's backups and moved-aside directories (`none` to keep them)?"
     },
     {
       "id": "pool-branch-pattern",
@@ -1142,6 +1152,19 @@
             "tags": ["practice-packs", "agent-roles", "harness"],
             "frontmatter": { "track": "process", "go-getter": { "pool-scratch": "{{answer.pool-scratch}}" } },
             "body": "## Decision\n\nA slot is free when every untracked file is git-ignored or matches `{{answer.pool-scratch}}` (`none` means only git-ignored files); any other untracked file is reported, never freed. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA build leaves output in a free slot; treating it as unsaved work leaves the pool full of slots that cannot be reused.\n"
+          }
+        ]
+      }
+    },
+    "pool-prune-after": {
+      "*": {
+        "decisions": [
+          {
+            "slug": "pool-prune-after",
+            "title": "Pool backups and moved-aside directories are pruned after `{{answer.pool-prune-after}}` days",
+            "tags": ["practice-packs", "agent-roles", "harness"],
+            "frontmatter": { "track": "process", "go-getter": { "pool-prune-after": "{{answer.pool-prune-after}}" } },
+            "body": "## Decision\n\n`go-getter pool doctor` lists backups and `orphan-*` directories with their age and size, and deletes those older than `{{answer.pool-prune-after}}` days (`none` means it deletes nothing). Of the directories, only those the pool moved aside are deleted. (pack {{pack.id}}@{{pack.version}}).\n\n## Why\n\nA backup may be the only copy of the work, so nothing is deleted unless the project sets an age.\n"
           }
         ]
       }
