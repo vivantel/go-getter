@@ -126,5 +126,5 @@ export function poolStatus(cwd, { config: given } = {}) {
   const view = ownerView(main);
   const slots = slotNumbers(main, config).map((n) => classify(main, config, n, { trees, base, baseSha, view }));
   const counts = Object.fromEntries(['cold', 'free', 'claimed', 'unmanaged'].map((s) => [s, slots.filter((x) => x.state === s).length]));
-  return { main, config, slots, counts, available: counts.free + counts.cold };
+  return { main, config, slots, counts, available: counts.free + counts.cold - slots.filter((s) => s.warming).length };
 }

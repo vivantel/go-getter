@@ -200,7 +200,9 @@ export function cleanWorktrees(cwd, { dryRun = false, only, keepBranch = false }
   const main = listWorktrees(cwd)[0].path;
   if (poolMode(main)) {
     // Pool mode: reap decides (never freeing open or closed-unmerged work) and reports in the shape `clean` prints.
-    return reap(main, { dryRun }).filter((r) => !only || poolStatus(main).slots.some((s) => s.slot === r.slot && s.dir === only)).map((r) => ({
+    const reaped = reap(main, { dryRun });
+    if (reaped.busy) return [{ action: 'keep', removed: false, branchDeleted: false, path: '-', branch: '-', reason: 'another reap is running; nothing done' }];
+    return reaped.filter((r) => !only || poolStatus(main).slots.some((s) => s.slot === r.slot && s.dir === only)).map((r) => ({
       action: r.action === 'keep' ? 'keep' : 'remove', removed: r.action === 'freed', branchDeleted: r.action === 'freed', path: r.slot, branch: r.slot, reason: r.keep ? `${r.keep}: ${r.reason}` : r.reason,
     }));
   }

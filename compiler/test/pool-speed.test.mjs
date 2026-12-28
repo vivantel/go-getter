@@ -12,7 +12,7 @@ const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' 
 // A `git` on the fixture's PATH that records each call in GIT_LOG and hangs on the subcommand named by GIT_HANG.
 function shimGit(fx) {
   const file = path.join(fx.parent, 'bin', 'git');
-  writeFileSync(file, `#!/bin/sh\n[ -n "$GIT_LOG" ] && echo "$1" >> "$GIT_LOG"\n[ -n "$GIT_HANG" ] && [ "$1" = "$GIT_HANG" ] && exec sleep 30\nexec ${realGit} "$@"\n`);
+  writeFileSync(file, `#!/bin/sh\n[ -n "$GIT_LOG" ] && echo "$PWD $1" >> "$GIT_LOG"\n[ -n "$GIT_HANG" ] && [ "$1" = "$GIT_HANG" ] && exec sleep 30\nexec ${realGit} "$@"\n`);
   chmodSync(file, 0o755);
 }
 
@@ -50,6 +50,7 @@ test('acquire and status work while the warm command runs, and the warming slot 
   const status = fx.run(['pool', 'status', '--json'], { env });
   assert.equal(status.code, 0, status.err);
   assert.equal(status.json().slots[0].warming, true);
+  assert.equal(status.json().available, 1, 'a warming slot cannot be handed out');
   const adopted = fx.run(['pool', 'adopt', 'pool-01', '--session', 's1'], { env });
   assert.equal(adopted.code, 1);
   assert.match(adopted.err, /warming/);
@@ -108,14 +109,14 @@ test('git and warm output over 1 MiB do not fail', (t) => {
   assert.equal(status.json().slots[0].reason, 'untracked-unknown');
 });
 
-test('at 30 slots with 25 claimed: few git calls, no full status inside acquire, a free slot before a cold one', (t) => {
+test('at 30 slots with 25 claimed: few git calls, no slot but the one handed out is read, a free slot before a cold one', (t) => {
   const fx = poolFixture({ config: { size: 30 } });
   t.after(() => fx.cleanup());
   for (let n = 1; n <= 25; n++) {
     fx.freeSlot(n);
     fx.writeLease(n, { branch: null, session: `s${n}`, claimedAt: new Date().toISOString() });
   }
-  fx.freeSlot(27);
+  for (const n of [27, 28, 29]) fx.freeSlot(n);
   shimGit(fx);
   const log = path.join(fx.parent, 'git.log');
   const calls = (args) => {
@@ -132,7 +133,9 @@ test('at 30 slots with 25 claimed: few git calls, no full status inside acquire,
   const acquired = calls(['pool', 'acquire', '--branch', 'feat/a', '--json']);
   t.diagnostic(`acquire of a warm slot: ${Date.now() - started} ms (with a local fetch), ${acquired.lines.length} git calls`);
   assert.equal(acquired.got.json().slot, 'pool-27');
-  assert.ok(acquired.lines.filter((l) => l === 'status').length <= 1, `${acquired.lines.filter((l) => l === 'status').length} git status calls`);
+  const others = acquired.lines.filter((l) => l.startsWith(`${fx.slots}${path.sep}`) && !l.startsWith(`${fx.slot(27)} `));
+  assert.deepEqual(others, [], 'git calls in slots that were not handed out');
+  assert.ok(acquired.lines.filter((l) => l.endsWith(' status')).length <= 1, 'more than one git status');
 });
 
 function claimedBranches(fx, count) {

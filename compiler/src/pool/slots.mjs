@@ -7,7 +7,7 @@ import { readRecord, updateRecord } from '../work/ledger.mjs';
 import { claimExpired } from '../work/scope-gate.mjs';
 import { fetchOrigin, listWorktrees } from '../worktree.mjs';
 import { withLock } from './lock.mjs';
-import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, makingSlot, readLease, recordSlot, updateLease, writeLease } from './lease.mjs';
+import { backupDir, corruptLease, dropLease, ensurePoolRoot, isRecorded, isWarming, makingSlot, readLease, recordSlot, updateLease, writeLease } from './lease.mjs';
 import { baseRef, classify, mainCheckout, operations, slotDir, slotName, slotNumbers, slotsRoot } from './state.mjs';
 import { reap } from './reap.mjs';
 import { poolConfig } from './config.mjs';
@@ -220,6 +220,8 @@ export function release(cwd, target, { force = false, backup: doBackup = false, 
   const slot = path.basename(target);
   if (!/^pool-\d+$/.test(slot)) throw new Error(`"${target}" is not a pool slot`);
   return withLock(main, () => {
+    // Resetting it under a running warm command would take its files away mid-use, --force or not.
+    if (isWarming(main, slot)) throw new Error(`${slot} is warming; run this again when its warm command is done`);
     const lease = readLease(main, slot);
     const dir = slotDir(main, slot);
     const ref = baseRef(main, config);
