@@ -1,19 +1,19 @@
 // Worktrees of the repository that are not pool slots, and the verbs that take them in or remove them: `outside` for `status`, `adopt`
 // (a worktree becomes a claimed slot; one outside the pool whose work is merged goes instead) and `remove` (the verb that replaces raw
 // `git worktree remove`, with the refusal rules of `release`).
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { clockNow, identity } from '../work/ops.mjs';
 import { listWorktrees } from '../worktree.mjs';
 import { callerSession, namedSession } from './caller.mjs';
 import { poolConfig } from './config.mjs';
 import { withLock } from './lock.mjs';
-import { corruptLease, hasPending, isReleasing, isWarming, makingSlot, readLease, recordSlot, writeLease } from './lease.mjs';
+import { commandIn, corruptLease, hasPending, isReleasing, isWarming, makingSlot, readLease, recordSlot, updateLease, writeLease } from './lease.mjs';
 import { withReleases } from './project.mjs';
 import { squashMerged } from './merged.mjs';
 import { resume } from './session.mjs';
-import { backup, describeWork, holdsWork, unsaved } from './slots.mjs';
-import { baseRef, poolStatus, slotDir, slotsRoot, whyNotFree } from './state.mjs';
+import { backup, describeWork, heldByAnother, holdsWork, unsaved } from './slots.mjs';
+import { baseRef, operations, poolStatus, slotDir, slotsRoot, whyNotFree } from './state.mjs';
 import { git, tryGit } from './git.mjs';
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
@@ -23,6 +23,19 @@ const isSlotPath = (main, p) => real(path.dirname(p)) === real(slotsRoot(main)) 
 function mergedInto(main, dir, branch, target) {
   if (tryGit(dir, 'rev-list', '--count', 'HEAD', '--not', target) === '0') return true;
   return Boolean(branch) && squashMerged(main, branch, target);
+}
+
+// A HEAD on the base's own line is a fresh worktree as much as a finished one: it is no proof that work was done and merged.
+const onBaseLine = (dir, target) => git(dir, 'rev-list', '--first-parent', target).split('\n').includes(git(dir, 'rev-parse', 'HEAD'));
+
+// Refuses to move a detached HEAD onto the existing `branch` when that would leave commits behind or cut an operation off, or when
+// another slot holds the branch.
+function mayTake(main, dir, slot, branch, baseSha) {
+  const holder = poolStatus(main).slots.find((s) => s.slot !== slot && s.lease?.branch === branch);
+  if (holder) throw new Error(`branch "${branch}" is held by ${holder.slot}`);
+  if (operations(dir).length) throw new Error(`${dir} has an operation in progress; finish it before switching to ${branch}`);
+  const left = git(dir, 'rev-list', 'HEAD', '--not', `refs/heads/${branch}`, baseSha, '--remotes');
+  if (left) throw new Error(`${left.split('\n').length} commits on the detached HEAD would be left behind by switching to ${branch}; put them on a branch first`);
 }
 
 // Every worktree of the repository that is neither the main checkout nor a pool slot.
@@ -91,14 +104,29 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
       recordSlot(main, slot, dir);
       return { action: 'recorded-free', slot, path: dir, branch: null };
     }
+    const existing = !tree.branch && branch && tryGit(main, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    if (existing && !new RegExp(config.branchPattern).test(branch)) throw new Error(`branch "${branch}" does not match the pool's branch pattern ${config.branchPattern}`);
+    const held = inSlot ? readLease(main, path.basename(dir)) : null;
+    // A detached claimed slot goes back to the branch it is asked for; the claim stays its owner's.
+    if (held && existing && (!held.branch || held.branch === branch)) {
+      const slot = path.basename(dir);
+      if (commandIn(main, slot)) throw new Error(`${slot} is ${commandIn(main, slot)}; adopt it when that command has ended`);
+      if (heldByAnother(main, held, session)) throw new Error(`${slot} is held by another session that is alive (session ${held.session}); it switches the slot itself`);
+      mayTake(main, dir, slot, branch, baseSha);
+      git(dir, 'switch', '-q', branch);
+      updateLease(main, slot, { branch, tip: git(dir, 'rev-parse', 'HEAD'), heartbeatAt: clockNow().toISOString() });
+      if (session) resume(main, session);
+      return { action: 'switched', slot, path: dir, branch };
+    }
     const done = mergedInto(main, dir, tree.branch, targetRef);
-    if (!inSlot && done && !holdsWork(unsaved(dir, baseSha))) {
+    if (!inSlot && done && !onBaseLine(dir, targetRef) && !holdsWork(unsaved(dir, baseSha))) {
       git(main, 'worktree', 'remove', '--force', dir);
       if (tree.branch) tryGit(main, 'branch', '-d', tree.branch);
       return { action: 'removed', path: dir, reason: 'its work is in the base' };
     }
     // A slot detached on commits the base already holds has nothing to name: it is claimed unnamed.
-    if (!name && !(inSlot && (done || given))) throw new Error(`${dir} is detached with work of its own; give it a name with --branch <name>`);
+    if (!name && !(inSlot && (done || given))) throw new Error(`${dir} is detached ${done ? 'with nothing that shows it is finished' : 'with work of its own'}; give it a name with --branch <name>${done ? ', or remove it with "go-getter pool remove"' : ''}`);
+    if (existing && !held) mayTake(main, dir, inSlot ? path.basename(dir) : null, branch, baseSha);
     if (name && !new RegExp(config.branchPattern).test(name)) throw new Error(`branch "${name}" does not match the pool's branch pattern ${config.branchPattern}`);
     let slot;
     let slotPath;
@@ -109,11 +137,12 @@ export function adopt(cwd, target, { branch, session: given, free = false } = {}
     } else {
       const cold = poolStatus(main).slots.find((s) => s.state === 'cold' && !s.releasing);
       if (!cold) throw new Error('the pool has no cold slot to move this worktree into; release one first');
-      makingSlot(main, cold.slot, cold.dir, () =>git(main, 'worktree', 'move', dir, cold.dir));
+      mkdirSync(slotsRoot(main), { recursive: true }); // a pool with no slot made yet has none
+      makingSlot(main, cold.slot, cold.dir, () => git(main, 'worktree', 'move', dir, cold.dir));
       slot = cold.slot;
       slotPath = cold.dir;
     }
-    if (name && !tree.branch) git(slotPath, 'switch', '-q', '-c', name);
+    if (name && !tree.branch) git(slotPath, 'switch', '-q', ...(existing ? [name] : ['-c', name]));
     let worker = null;
     let workerKind = null;
     try { ({ id: worker, kind: workerKind } = identity(slotPath)); } catch { /* no identity */ }
