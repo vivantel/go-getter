@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { gitRaw } from '../src/pool/git.mjs';
 import { markWarming } from '../src/pool/lease.mjs';
 import { withLock } from '../src/pool/lock.mjs';
 import { poolFixture } from './helpers/pool-fixture.mjs';
@@ -27,6 +28,12 @@ function hungGit(how, subcommand = 'switch') {
   };
   return { fx, env, acquire };
 }
+
+test('a failed writing command is reported as the git command, not the watcher', (t) => {
+  const fx = poolFixture();
+  t.after(() => fx.cleanup());
+  assert.throws(() => gitRaw(fx.main, 'switch', 'no-such-branch'), (err) => /^Command failed: git switch no-such-branch\n/.test(err.message) && !err.message.includes('spawn') && /no-such-branch/.test(err.stderr));
+});
 
 test('release leaves a warming slot alone, with --force too', (t) => {
   const fx = poolFixture();

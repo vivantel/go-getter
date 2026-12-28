@@ -27,7 +27,7 @@ function leftovers(cwd, args) {
     const lock = path.join(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: cleanGitEnv(process.env), timeout: GRACE_MS }).trim(), 'index.lock');
     if (existsSync(lock)) found += `; it left a lock: once no git runs there, remove ${lock}`;
   } catch { /* no repository here to look in */ }
-  const added = args[0] === 'worktree' && args.find((a) => /pool-\d+$/.test(a));
+  const added = args[0] === 'worktree' && args[1] === 'add' && args.find((a) => /pool-\d+$/.test(a));
   if (added) found += `; if the slot is left locked: git worktree unlock ${added} && git worktree remove --force ${added}`;
   return found;
 }
@@ -41,6 +41,8 @@ export function gitRaw(cwd, ...args) {
     return writes ? execFileSync(process.execPath, ['-e', WATCH, '--', String(timeout), String(GRACE_MS), ...args], options) : execFileSync('git', args, options);
   } catch (err) {
     if (err.code === 'ETIMEDOUT' || (writes && err.status === 124)) Object.assign(err, { code: 'ETIMEDOUT', message: `git ${args[0]} timed out after ${timeout / 1000}s in ${cwd}${leftovers(cwd, args)}`, stderr: '' });
+    // Callers report the first line: it names the git command, not the watcher that ran it.
+    else if (writes) err.message = `Command failed: git ${args.join(' ')}\n${err.stderr ?? ''}`;
     throw err;
   }
 }
