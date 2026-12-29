@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.15.0] - 2026-12-29
+
+### Added
+
+- pool: close the gaps left before a project moves off its own pool (#476)
+
 ## [0.14.0] - 2026-12-28
 
 ### Added
